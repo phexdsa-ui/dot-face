@@ -3,13 +3,19 @@
 <script src="test-errors.js"></script>
 <title>dotface face tracking test</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; }
+  /* No scrolling: View mask and face move and scale the canvas past the window,
+     and a page that scrolls makes the bar jump. */
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; }
   #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
          font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
+         display: flex; flex-direction: column; align-items: center; gap: 4px;
          background: #000c; color: #cde; font: 12px monospace; }
-  #bar button { margin: 0 2px; padding: 4px 10px; }
+  #bar .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
+                border: 1px solid #6af; border-radius: 4px; }
+  #bar button:disabled { opacity: 0.5; }
   #side { position: fixed; right: 12px; top: 125px; width: 200px; color: #cde; font: 10px monospace; }
   #live { margin: 0; white-space: pre; }
 </style>
@@ -17,13 +23,16 @@
 <pre id="out">running...</pre>
 <div id="side"><pre id="live"></pre></div>
 <div id="bar">
-  <button id="start">Start camera</button>
-  <button id="stop">Stop</button>
-  <button id="calibrate">Calibrate (hold a neutral face)</button>
-  <button id="mirror">Mirror: on</button>
-  <button id="view">View: small</button>
-  <button id="bg" title="What is behind your face in View: face">Background: dark</button><input id="bgfile" type="file" accept="image/*" hidden>
-  &nbsp; <span id="status">stopped</span>
+  <div class="row">
+    <button id="start">Start camera</button>
+    <button id="stop">Stop</button>
+    <button id="calibrate">Calibrate (hold a neutral face)</button>
+    <button id="mirror">Mirror: on</button>
+    <button id="view">View: small</button>
+    <button id="bg" title="What is behind your face in View: face">Background: dark</button>
+    <input id="bgfile" type="file" accept="image/*" hidden>
+  </div>
+  <div class="row" id="info"><span id="status">stopped</span></div>
 </div>
 <script type="module">
 import { createCore } from './src/core/core.js';
@@ -384,13 +393,24 @@ const check = (label, ok) => {
   check('dispose removes the stage', !stage.isConnected);
 }
 
+// View mask and face move and scale the canvas. The page must not scroll
+// then, or scrollbars come and go and the bar jumps.
+{
+  const moved = document.getElementById('c');
+  const page = document.scrollingElement;
+  moved.style.transform = 'translate(200px, 150px) scale(1.4)';
+  check('a moved canvas does not make the page scroll, so the bar stays put',
+    page.scrollWidth <= page.clientWidth && page.scrollHeight <= page.clientHeight);
+  moved.style.transform = '';
+}
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 document.getElementById('out').textContent = lines.join('\n');
 
 // ---------- live face, driven by the webcam ----------
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3, dots: dotOptions() });
-addDotSlider();
+addDotSlider({ parent: document.getElementById('info') });
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 // alpha: true, so the camera picture can show through in mask view.

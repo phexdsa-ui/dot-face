@@ -4,14 +4,20 @@
 <script src="test-errors.js"></script>
 <title>dotface sing along test</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; }
+  /* No scrolling: View mask and face move and scale the canvas past the window,
+     and a page that scrolls makes the bar jump. */
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; }
   #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px; max-width: 60vw;
          font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
   #out.done { opacity: 0.35; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 6px; text-align: center;
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
+         display: flex; flex-direction: column; align-items: center; gap: 4px;
          background: #000c; color: #cde; font: 12px monospace; }
-  #bar button, #bar label { margin: 2px; padding: 5px 10px; }
+  #bar .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
+                border: 1px solid #6af; border-radius: 4px; }
+  #bar button:disabled { opacity: 0.5; }
   #bar audio { vertical-align: middle; height: 30px; max-width: 100%; }
   #side { position: fixed; right: 8px; top: 120px; width: 140px; color: #cde; font: 10px monospace; }
   #live { margin: 0; white-space: pre; }
@@ -20,16 +26,22 @@
 <pre id="out">running...</pre>
 <div id="side"><pre id="live"></pre></div>
 <div id="bar">
-  <button id="camera">Start camera</button>
-  <button id="calibrate">Calibrate</button>
-  <button id="mouth">Mouth: auto</button>
-  <button id="view">View: small</button><button id="bg" title="What is behind your face in View: face">Background: dark</button><input id="bgfile" type="file" accept="image/*" hidden><br>
-  <label>Music <input id="file" type="file" accept="audio/*"></label>
-  <button id="sample">Sample song</button>
-  <button id="demo">Demo singer</button>
-  <button id="stop">Stop music</button><br>
-  <span id="status">camera stopped · music stopped</span><br>
-  <audio id="audio" controls></audio>
+  <div class="row">
+    <button id="camera">Start camera</button>
+    <button id="calibrate">Calibrate</button>
+    <button id="mouth">Mouth: auto</button>
+    <button id="view">View: small</button>
+    <button id="bg" title="What is behind your face in View: face">Background: dark</button>
+    <input id="bgfile" type="file" accept="image/*" hidden>
+  </div>
+  <div class="row" id="music">
+    <label>Music <input id="file" type="file" accept="audio/*"></label>
+    <button id="sample">Sample song</button>
+    <button id="demo">Demo singer</button>
+    <button id="stop">Stop music</button>
+  </div>
+  <div class="row"><audio id="audio" controls></audio></div>
+  <div class="row" id="info"><span id="status">camera stopped · music stopped</span></div>
 </div>
 <script type="module">
 import { createCore } from './src/core/core.js';
@@ -131,6 +143,15 @@ import { dotOptions, addDotSlider } from './dot-slider.js';
   tick(1);
   check('both stopped: the face rests', Math.abs(P.headYaw) < 0.01 && P.jawOpen < 0.01 && P.smile < 0.01);
 
+  // View mask and face move and scale the canvas. The page must not scroll
+  // then, or scrollbars come and go and the bar jumps.
+  const moved = document.getElementById('c');
+  const page = document.scrollingElement;
+  moved.style.transform = 'translate(200px, 150px) scale(1.4)';
+  check('a moved canvas does not make the page scroll, so the bar stays put',
+    page.scrollWidth <= page.clientWidth && page.scrollHeight <= page.clientHeight);
+  moved.style.transform = '';
+
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
   const out = document.getElementById('out');
   out.textContent = lines.join('\n');
@@ -140,7 +161,7 @@ import { dotOptions, addDotSlider } from './dot-slider.js';
 // ---------- live: your face and your music ----------
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3, dots: dotOptions() });
-addDotSlider();
+addDotSlider({ parent: document.getElementById('info') });
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 // alpha: true, so the camera picture can show through in mask view.
@@ -180,7 +201,7 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
 });
 core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
 // The mouth follows the separated voice when there is one, else the song.
-const voice = createVoiceTrack({ core, audio });
+const voice = createVoiceTrack({ core, audio, bar: document.getElementById('music') });
 audio.addEventListener('play', () => { stopSinger(); voice.play(); });
 audio.addEventListener('pause', applyMouth);
 
