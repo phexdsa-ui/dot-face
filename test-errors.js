@@ -48,6 +48,8 @@
           '\nCheck that every file under src/ is present and saved.'));
       return;
     }
+    // Another element's error (a song or a picture that did not load) is the page's to report.
+    if (el && el !== window && el.tagName) return;
     // Syntax errors (a half-pasted file) and uncaught errors, with the file.
     const where = e.filename ? `\n  in ${here(e.filename)} line ${e.lineno}:${e.colno}` : '';
     show(`${e.message || e.error}${where}`);
