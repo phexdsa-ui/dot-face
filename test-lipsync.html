@@ -212,6 +212,43 @@ import { addFullscreenButton } from './fullscreen-button.js';
     check('removing the plugin before the sound could start leaves no error', rejected === 0);
   }
 
+  // lipsync:volume: a gain on the way to the speakers only; the mouth hears the song at its own level.
+  // On an offline context, where a 700 Hz tone stands in for the song (it has no media elements) and
+  // an analyser stands in for the speakers (headless, a render that reaches the real destination never ends).
+  // The same song twice: at volume 1, and at 0.5 before play, then 0.1.
+  const listen = async (volumes) => {
+    const off = new OfflineAudioContext(2, 44100 * 0.3, 44100);
+    const tone = off.createOscillator();
+    tone.frequency.value = 700;
+    tone.start();
+    off.createMediaElementSource = () => tone;
+    const speakers = off.createAnalyser();
+    Object.defineProperty(off, 'destination', { value: speakers });
+    const analysers = [];
+    const makeAnalyser = off.createAnalyser.bind(off);
+    off.createAnalyser = () => { const a = makeAnalyser(); analysers.push(a); return a; };
+    const c4 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c4.use(lipsync, { audioContext: off });
+    const [before, ...after] = volumes;
+    c4.events.emit('lipsync:volume', { value: before }); // before any play: kept for later
+    c4.events.emit('lipsync:play', { element: new Audio() });
+    for (const value of after) c4.events.emit('lipsync:volume', { value });
+    await off.startRendering();
+    c4.dispose();
+    const wave = new Float32Array(speakers.fftSize);
+    speakers.getFloatTimeDomainData(wave);
+    const mid = analysers[0]; // the plugin's own; none when it made its own context
+    const spectrum = new Float32Array(mid?.frequencyBinCount ?? 0);
+    mid?.getFloatFrequencyData(spectrum);
+    return { out: Math.max(...wave.map(Math.abs)), heard: mid ? Math.max(...spectrum) : NaN };
+  };
+  const full = await listen([1]);
+  const low = await listen([0.5, 0.1]);
+  check(`volume: the speakers get ${full.out.toFixed(2)} at volume 1 and ${low.out.toFixed(2)} at 0.5 before play, then 0.1`,
+    near(full.out, 1, 0.01) && near(low.out, 0.1, 0.01));
+  check(`...while the analysed level stays the same (${full.heard.toFixed(1)} and ${low.heard.toFixed(1)} dB)`,
+    Number.isFinite(full.heard) && Math.abs(full.heard - low.heard) < 0.1);
+
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
   document.getElementById('out').textContent = lines.join('\n');
   window.__checks = { failed, total: lines.length - 2 };

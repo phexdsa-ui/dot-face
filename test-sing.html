@@ -210,6 +210,7 @@ const state = { mouth: 'auto', music: 'stopped' };
 let cameraState = 'stopped'; // facetrack's state
 let singer = null;
 let singerGain = 0;     // the singer's own loudness, before the volume bar
+let volume = 1;         // the volume bar: lip sync's gain to the speakers (iOS ignores audio.volume), and the singer's
 let singerStarting = false;
 let makeSinger = startSinger; // replaced by a stand-in while the page's checks run
 let singerTurn = 0;     // a stop while the singer starts makes its start stale
@@ -261,7 +262,7 @@ const menu = createLiveMenu({
       if (turn !== singerTurn) return made.stop(); // Stop or a song came first
       singer = made;
       singerGain = singer.out.gain.value;
-      singer.out.gain.value = singerGain * audio.volume;
+      singer.out.gain.value = singerGain * volume;
       core.events.emit('lipsync:attach', { node: singer.out });
       menu.set('demo', { on: true });
       applyMouth();
@@ -299,7 +300,7 @@ const menu = createLiveMenu({
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,
       input: (v) => { songDrag = true; if (hasLength()) audio.currentTime = v * audio.duration; },
       change: () => { songDrag = false; } },
-    { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: (v) => { audio.volume = v; } },
+    { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: setVolume },
     { id: 'dots', icon: 'dots', label: 'Dots', min: 0, max: 100, step: 0.5,
       input: (v) => menu.bar('dots', { text: label(fromSlider(v)) }), change: (v) => dotsChanged(fromSlider(v)) },
   ],
@@ -313,7 +314,7 @@ function dotsChanged(count, make) {
   return ok;
 }
 menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
-menu.bar('volume', { value: audio.volume });
+menu.bar('volume', { value: volume });
 menu.bar('song', { hidden: true });
 menu.set('mirror', { on: mirrored });
 menu.set('calibrate', { disabled: true });
@@ -377,10 +378,11 @@ const showSong = () => menu.bar('song', !hasLength() ? { hidden: true }
 audio.addEventListener('durationchange', showSong);
 audio.addEventListener('emptied', showSong);
 audio.addEventListener('timeupdate', showSong);
-audio.addEventListener('volumechange', () => {
-  menu.bar('volume', { value: audio.volume });
-  if (singer) singer.out.gain.value = singerGain * audio.volume;
-});
+function setVolume(value) {
+  volume = value;
+  core.events.emit('lipsync:volume', { value });
+  if (singer) singer.out.gain.value = singerGain * volume;
+}
 function stopSinger() {
   singerTurn++;
   singer?.stop();
@@ -521,7 +523,7 @@ if (liveChecks) {
   const realEmit = core.events.emit;
   const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
   const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted, makeSinger,
-    setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href };
+    setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume };
   // The page as it opened: dot count, no person, scheme blue, the address, the dots bar.
   const putBack = () => {
     dotsChanged(saved.count);
@@ -835,6 +837,17 @@ if (liveChecks) {
   check('...and the old field runs again', keepSpy.n === 1);
   check('a count that is not a number in the dot range is refused and changes nothing',
     [NaN, Infinity, 5, 2e6, '30000'].every((c) => swapDots(c) === false) && dots === keep && config.dots.count === 30000);
+  // The volume bar goes to lip sync's gain, not to audio.volume (which iOS ignores).
+  const sentVolumes = [];
+  const stopVolume = core.events.on('lipsync:volume', ({ value }) => sentVolumes.push(value));
+  range('Volume').value = 0.3;
+  range('Volume').dispatchEvent(new Event('input'));
+  stopVolume();
+  check('the volume bar sends lipsync:volume and leaves audio.volume alone',
+    sentVolumes.join() === '0.3' && audio.volume === 1 && volume === 0.3);
+  setVolume(saved.volume);
+  menu.bar('volume', { value: saved.volume });
+
   putBack();
   check('the page is put back: count, no person, scheme blue, the address, the dots bar',
     config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
@@ -870,6 +883,7 @@ if (liveChecks) {
     if (audio.getAttribute('src')) { audio.removeAttribute('src'); audio.load(); } // no song, as the page opened
     delete audio.duration; // a check's made-up length
     audio.muted = saved.muted;
+    if (volume !== saved.volume) { setVolume(saved.volume); menu.bar('volume', { value: saved.volume }); }
     if (fs.on) fs.leave();
     menu.open(null);
     core.events.emit('camview:mode', { mode: 'mask' });
