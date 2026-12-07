@@ -99,6 +99,11 @@ export const DEFAULTS = {
     retry: 5,          // seconds a capture keeps trying the camera frames, in all
   },
 
+  // Camera view (plugins/camview.js).
+  camview: {
+    dim: 0.45,  // brightness of the camera picture in mask and face view, so the dots stay readable
+  },
+
   expression: { blend: 0.25 }, // seconds for a plain change of expression
 
   // Webcam tracking (plugins/facetrack.js). map: { param: { lo, hi } } to retune.

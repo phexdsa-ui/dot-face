@@ -35,7 +35,7 @@
 </div>
 <script type="module">
 import { createCore } from './src/core/core.js';
-import { createConfig } from './src/config.js';
+import { createConfig, DEFAULTS } from './src/config.js';
 import { createCamera } from './src/render/camera.js';
 import { createRenderer } from './src/render/renderer.js';
 import { PARAMS, GROUPS } from './src/face/params.js';
@@ -232,6 +232,28 @@ const check = (label, ok) => {
 
 }
 
+// ---------- camera lock ----------
+{
+  const cam = createCamera({});
+  cam.resize(400, 300); cam.fit(1); cam.snap();
+  const front = { yaw: cam.current.yaw, pitch: cam.current.pitch, distance: cam.current.distance };
+  cam.lock(true);
+  cam.orbit(0.5, 0.2); cam.zoom(2);
+  cam.update(1);
+  check('camera lock: orbit and zoom do nothing',
+    cam.locked && cam.current.yaw === front.yaw && cam.current.pitch === front.pitch &&
+    Math.abs(cam.current.distance - front.distance) < 1e-9);
+  cam.lock(false);
+  cam.orbit(0.5, 0.2); cam.zoom(2);
+  cam.update(1);
+  check('camera lock: after unlock the same calls change the view',
+    !cam.locked && cam.current.yaw !== front.yaw && cam.current.pitch !== front.pitch && cam.current.distance > front.distance);
+  cam.lock(true);
+  cam.update(10);
+  check('camera lock: locking again goes back to the front view at the fitted distance',
+    Math.abs(cam.current.yaw) < 1e-6 && Math.abs(cam.current.pitch) < 1e-6 && Math.abs(cam.current.distance - front.distance) < 1e-4);
+}
+
 // ---------- camera view checks: the mask fit, with a fake camera ----------
 {
   // 478 landmarks at the centre, then eye corners: one eye around x 0.43,
@@ -312,6 +334,8 @@ const check = (label, ok) => {
       Math.abs(got.size - want.size) < 1);
   };
   fitCheck('mask view');
+  check('mask view: the camera is locked, the picture is dimmed to 0.45',
+    cam.locked && video.style.filter === 'brightness(0.45)');
   matrix = rotX(0.3);
   tick(1);
   fitCheck('mask view, head nodded');
@@ -319,12 +343,32 @@ const check = (label, ok) => {
   tick(1);
   fitCheck('mask view, head turned');
 
+  core.events.emit('camview:mode', { mode: 'follow' });
+  matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1];
+  tick(0.5);
+  check('follow view: no picture, background as in off, the canvas is moved and scaled, camera locked',
+    video.style.display === 'none' && config.render.backgroundAlpha === 1 &&
+    /translate\(.*\) scale\(/.test(box.style.transform) && cam.locked);
+  fitCheck('follow view');
+  box.style.transform = '';
+  dispatchEvent(new Event('resize'));
+  tick(0.1);
+  const fm = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(box.style.transform);
+  check('follow view: after a resize the transform is recomputed and finite', !!fm && fm.slice(1).every((v) => Number.isFinite(+v)));
+
+  core.events.emit('camview:mode', { mode: 'small' });
+  tick(0.1);
+  check('small view: not dimmed, camera free', video.style.filter === '' && !cam.locked);
+
   core.events.emit('camview:mode', { mode: 'off' });
   tick(0.1);
   check('off: no picture, the canvas is back to normal',
-    video.style.display === 'none' && box.style.transform === '' && config.render.backgroundAlpha === 1);
-  check('each change is announced', modes.join() === 'mask,off');
+    video.style.display === 'none' && box.style.transform === '' && config.render.backgroundAlpha === 1 && !cam.locked);
+  check('each change is announced', modes.join() === 'mask,follow,small,off');
+  core.events.emit('camview:mode', { mode: 'mask' });
+  check('mask view locks again', cam.locked);
   core.dispose();
+  check('dispose unlocks the camera', !cam.locked);
   box.remove();
 
 }
@@ -356,7 +400,7 @@ const check = (label, ok) => {
   document.body.append(box);
   const cam = createCamera({});
   cam.resize(400, 300); cam.fit(1); cam.snap();
-  const config = createConfig({ seed: 1 });
+  const config = createConfig({ seed: 1, camview: { dim: 1 } }); // undimmed for the checks below
   const core = createCore({ config, schema: PARAMS });
   core.provide('camera', cam).provide('rig', createRig());
   core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
@@ -379,6 +423,19 @@ const check = (label, ok) => {
     check(`face view: without a backdrop the rest is dark (${corner})`, corner[0] < 20 && corner[2] < 20 && corner[3] === 255);
   }
   check('face view: the dots are lined up on the face too', /translate\(.*\) scale\(/.test(box.style.transform));
+  check('face view: the camera is locked', cam.locked);
+  if (ok) {
+    // Same face pixel and background pixel with dim 1 (now) and the default dim (config change).
+    const lit = pixel(0.5, 0.5), darkBefore = pixel(0.02, 0.02);
+    config.camview.dim = DEFAULTS.camview.dim;
+    tick(0.1);
+    const dimmed = pixel(0.5, 0.5), darkAfter = pixel(0.02, 0.02);
+    const ratio = dimmed[0] / lit[0];
+    check(`face view: the real face is dimmed (red ${lit[0]} to ${dimmed[0]}, ratio ${ratio.toFixed(2)})`, ratio > 0.4 && ratio < 0.5);
+    check('face view: the background behind the face is not dimmed', darkBefore.join() === darkAfter.join());
+    config.camview.dim = 1;
+    tick(0.1);
+  }
 
   // A backdrop: the stage leaves everything but the face clear, so it shows.
   const kinds = [];
@@ -404,6 +461,22 @@ const check = (label, ok) => {
   check(`clearing it: gone, and dark around the face again (${ok ? pixel(0.02, 0.02) : '-'})`,
     !pic.isConnected && (!ok || pixel(0.02, 0.02)[3] === 255));
   check('each backdrop change is announced', kinds.join() === 'color,image,none');
+
+  // Face, then follow: the hidden stage must not be measured (a 0 x 0 box gave scale 0).
+  const scaleOf = () => Number(/scale\(([-\d.]+)\)/.exec(box.style.transform)?.[1]);
+  const faceScale = scaleOf();
+  core.events.emit('camview:mode', { mode: 'follow' });
+  tick(0.5);
+  const followScale = scaleOf();
+  check(`face then follow: the scale is finite and above 0, as in face view (${followScale} vs ${faceScale})`,
+    Number.isFinite(followScale) && followScale > 0 && Math.abs(followScale - faceScale) < 0.01 * faceScale);
+  core.events.emit('backdrop:set', { color: '#00f' });
+  tick(0.1);
+  const withBackdrop = config.render.backgroundAlpha;
+  core.events.emit('backdrop:clear');
+  tick(0.1);
+  check('follow with a backdrop: background alpha 0; 1 again after clearing',
+    withBackdrop === 0 && config.render.backgroundAlpha === 1);
 
   core.events.emit('facetrack:stop');
   core.events.emit('camview:mode', { mode: 'off' });

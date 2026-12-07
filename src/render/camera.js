@@ -1,4 +1,6 @@
 // Projection and orbit maths. No dependencies, no WebGL.
+// camera.lock(true) holds the front view at the last fitted distance: orbit and
+// zoom (and so drag, wheel and pinch) do nothing until lock(false).
 // Matrices are column-major Float32Array(16), ready for gl.uniformMatrix4fv.
 
 const DEG = Math.PI / 180;
@@ -93,12 +95,17 @@ export function createCamera(options = {}) {
     height = Math.max(1, h);
   }
 
+  let locked = false;
+  let fitDistance = distance; // what fit() last set
+
   function orbit(dYaw, dPitch) {
+    if (locked) return;
     goal.yaw += dYaw;
     goal.pitch += dPitch;
   }
 
   function zoom(factor) {
+    if (locked) return;
     goal.distance *= factor;
   }
 
@@ -108,6 +115,14 @@ export function createCamera(options = {}) {
     const halfV = (settings.fov * DEG) / 2;
     const halfH = Math.atan(Math.tan(halfV) * (width / height));
     goal.distance = (radius * margin) / Math.sin(Math.min(halfV, halfH));
+    fitDistance = goal.distance;
+  }
+
+  // Locked: front view at the fitted distance, and no turning or zooming.
+  // Unlocking leaves the view where it is.
+  function lock(on) {
+    locked = !!on;
+    if (locked) { goal.yaw = 0; goal.pitch = 0; goal.distance = fitDistance; }
   }
 
   function limit() {
@@ -239,6 +254,7 @@ export function createCamera(options = {}) {
     get width() { return width; },
     get height() { return height; },
     get focal() { return focal; },
-    resize, orbit, zoom, fit, update, snap, project, attachPointer,
+    get locked() { return locked; },
+    resize, orbit, zoom, fit, lock, update, snap, project, attachPointer,
   };
 }

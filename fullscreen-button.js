@@ -5,6 +5,14 @@
 //
 //   addFullscreenButton();
 //
+// A page with its own button (the live menu) uses the logic alone:
+//
+//   const fs = createFullscreen({ root });  // { on, toggle(), enter(), leave(), onChange(fn) }
+//   fs.onChange((on) => ...);
+//
+// Elements with the class dotface-keep stay visible while the interface is
+// hidden.
+//
 // Where the browser has no fullscreen (iPhone Safari), the interface still
 // collapses.
 
@@ -17,36 +25,53 @@ html.dotface-clean .dotface-full { opacity: 0.25; }
 html.dotface-clean .dotface-full:hover, html.dotface-clean .dotface-full:active { opacity: 1; }
 `;
 
-export function addFullscreenButton({ root = document.documentElement } = {}) {
-  const style = document.createElement('style');
-  style.textContent = STYLE;
-  document.head.append(style);
+export function createFullscreen({ root = document.documentElement } = {}) {
+  if (!document.getElementById('dotface-fullscreen-style')) { // once, however often this is called
+    const style = document.createElement('style');
+    style.id = 'dotface-fullscreen-style';
+    style.textContent = STYLE;
+    document.head.append(style);
+  }
+  const listeners = [];
+  const clean = () => root.classList.contains('dotface-clean');
+  const tell = () => listeners.forEach((fn) => fn(clean()));
 
+  function enter() {
+    if (clean()) return;
+    root.classList.add('dotface-clean');
+    root.requestFullscreen?.({ navigationUI: 'hide' }).catch?.(() => {});
+    tell();
+  }
+  function leave() {
+    if (!clean()) return;
+    root.classList.remove('dotface-clean');
+    if (document.fullscreenElement) document.exitFullscreen?.().catch?.(() => {});
+    tell();
+  }
+  const toggle = () => (clean() ? leave() : enter());
+  // Leaving fullscreen some other way (back gesture, Esc) brings the controls back.
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && clean()) leave();
+  });
+  return {
+    get on() { return clean(); },
+    toggle, enter, leave,
+    onChange: (fn) => { listeners.push(fn); },
+  };
+}
+
+export function addFullscreenButton({ root = document.documentElement } = {}) {
   const button = document.createElement('button');
   button.className = 'dotface-full dotface-keep';
   button.title = 'Fullscreen, without the controls';
   button.setAttribute('aria-label', button.title);
   document.body.append(button);
 
-  const clean = () => root.classList.contains('dotface-clean');
-  const show = () => { button.textContent = clean() ? '×' : '⛶'; };
-
-  function enter() {
-    root.classList.add('dotface-clean');
-    show();
-    root.requestFullscreen?.({ navigationUI: 'hide' }).catch?.(() => {});
-  }
-  function leave() {
-    root.classList.remove('dotface-clean');
-    show();
-    if (document.fullscreenElement) document.exitFullscreen?.().catch?.(() => {});
-  }
-  button.onclick = () => (clean() ? leave() : enter());
-  // Leaving fullscreen some other way (back gesture, Esc) brings the controls back.
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && clean()) leave();
-  });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && clean()) leave(); });
+  const fs = createFullscreen({ root });
+  const show = () => { button.textContent = fs.on ? '×' : '⛶'; };
+  fs.onChange(show);
+  button.onclick = fs.toggle;
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && fs.on) fs.leave(); });
   show();
-  return { button, enter, leave };
+  return { button, enter: fs.enter, leave: fs.leave };
 }

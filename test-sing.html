@@ -5,48 +5,22 @@
 <title>dotface sing along test</title>
 <style>
   /* No scrolling: View mask and face move and scale the canvas past the window,
-     and a page that scrolls makes the bar jump. */
+     and a page that scrolls makes the menu jump. */
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; }
-  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px; max-width: 60vw;
+  /* The check list and the readout, below the hot switches; hidden once every check passed. */
+  #out { position: fixed; left: 8px; top: 64px; margin: 0; padding: 4px; max-width: 60vw; max-height: 60vh; overflow: hidden;
          font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
-  #out.done { opacity: 0.35; }
-  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
-         display: flex; flex-direction: column; align-items: center; gap: 4px;
-         background: #000c; color: #cde; font: 12px monospace; }
-  #bar .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
-  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
-                border: 1px solid #6af; border-radius: 4px; }
-  #bar button:disabled { opacity: 0.5; }
-  #bar audio { vertical-align: middle; height: 30px; max-width: 100%; }
-  #side { position: fixed; right: 8px; top: 120px; width: 140px; color: #cde; font: 10px monospace; }
+  #side { position: fixed; right: 8px; top: 64px; width: 140px; color: #cde; font: 10px monospace; pointer-events: none; }
   #live { margin: 0; white-space: pre; }
 </style>
 <canvas id="c"></canvas>
 <pre id="out">running...</pre>
 <div id="side"><pre id="live"></pre></div>
-<div id="bar">
-  <div class="row">
-    <button id="camera">Start camera</button>
-    <button id="me">Make me the singer</button>
-    <button id="colour">Colour: blue</button>
-    <button id="calibrate">Calibrate</button>
-    <button id="mouth">Mouth: auto</button>
-    <button id="view">View: small</button>
-    <button id="bg">Background: none</button>
-  </div>
-  <div class="row" id="music">
-    <label>Music <input id="file" type="file" accept="audio/*"></label>
-    <button id="sample">Sample song</button>
-    <button id="demo">Demo singer</button>
-    <button id="stop">Stop music</button>
-  </div>
-  <div class="row"><audio id="audio" controls></audio></div>
-  <div class="row" id="info"><span id="status">camera stopped · music stopped</span></div>
-</div>
+<audio id="audio"></audio>
 <script type="module">
 import { createCore } from './src/core/core.js';
-import { createConfig } from './src/config.js';
+import { createConfig, DEFAULTS } from './src/config.js';
 import { createCamera } from './src/render/camera.js';
 import { createRenderer } from './src/render/renderer.js';
 import { PARAMS } from './src/face/params.js';
@@ -58,17 +32,21 @@ import person from './src/plugins/person.js';
 import lipsync from './src/plugins/lipsync.js';
 import backdrop from './src/plugins/backdrop.js';
 import colors from './src/plugins/colors.js';
-import { addBackdropButton } from './backdrop-button.js';
-import { addFullscreenButton } from './fullscreen-button.js';
-import camview, { MODES } from './src/plugins/camview.js';
+import { createFullscreen } from './fullscreen-button.js';
+import { createLiveMenu } from './live-menu.js';
+import camview from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
 import { createVoiceTrack } from './voice-track.js';
-import { dotOptions, addDotSlider } from './dot-slider.js';
+import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from './dot-slider.js';
+import { CANONICAL } from './src/face/person/canonical.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
 // ("Mouth: auto"). "music" or "camera" pins the mouth to one of them.
+// Operated with the live menu (live-menu.js): hot switches along the top,
+// the groups You, Music, Look and Screen at the bottom, and bars for the
+// song, the volume and the dot count. Made for a phone held upright.
 
 // ---------- checks, with a fake camera and made-up spectra ----------
 {
@@ -150,31 +128,28 @@ import { dotOptions, addDotSlider } from './dot-slider.js';
   check('both stopped: the face rests', Math.abs(P.headYaw) < 0.01 && P.jawOpen < 0.01 && P.smile < 0.01);
 
   // View mask and face move and scale the canvas. The page must not scroll
-  // then, or scrollbars come and go and the bar jumps.
+  // then, or scrollbars come and go and the menu jumps.
   const moved = document.getElementById('c');
   const page = document.scrollingElement;
   moved.style.transform = 'translate(200px, 150px) scale(1.4)';
-  check('a moved canvas does not make the page scroll, so the bar stays put',
+  check('a moved canvas does not make the page scroll, so the menu stays put',
     page.scrollWidth <= page.clientWidth && page.scrollHeight <= page.clientHeight);
   moved.style.transform = '';
 
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
-  const out = document.getElementById('out');
-  out.textContent = lines.join('\n');
-  if (!failed) out.classList.add('done');
+  document.getElementById('out').textContent = lines.join('\n');
 }
 
 // ---------- live: your face and your music ----------
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3, dots: dotOptions() });
-addDotSlider({ parent: document.getElementById('info') });
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 // alpha: true, so the camera picture can show through in mask view.
 const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
-const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+let dots = createField({ config, rig, rng: core.rng.fork('dots') }); // let: swapDots replaces it
 
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
@@ -185,129 +160,316 @@ core.use(person);
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
-core.use(camview, { canvas, mode: 'small' });
+core.use(camview, { canvas, mode: 'mask' });
+
+// Swaps in a field of another size while the page runs. The person and the
+// scheme move over; the camera, the song and the colours stay. Returns false
+// (and leaves the old field running) when the new field cannot be made.
+// The core runs every phase over all plugins, so the dots, registered last
+// now, still simulate before the renderer draws.
+function swapDots(count, make = createField) {
+  if (!(Number.isFinite(count) && count >= DOT_RANGE.min && count <= DOT_RANGE.max)) return false;
+  if (count === config.dots.count) return true;
+  const old = dots;
+  const before = { ...config.dots };
+  Object.assign(config.dots, dotOptions(count));
+  core.remove('dots');
+  let field;
+  try {
+    field = make({ config, rig, rng: core.rng.fork('dots') });
+  } catch (err) {
+    console.error(err);
+    Object.assign(config.dots, before);
+    core.provide('dots', old).use(old.system);
+    return false;
+  }
+  core.provide('dots', field).use(field.system);
+  renderer.setSource(field); // cannot fail for a field just made: it has position, fade, heat and seed
+  field.setPerson(old.person);
+  field.setScheme(old.scheme);
+  dots = field;
+  const url = new URL(location.href);
+  url.searchParams.set('dots', count);
+  history.replaceState(null, '', url);
+  return true;
+}
 
 const audio = document.getElementById('audio');
 const live = document.getElementById('live');
-const status = document.getElementById('status');
-const mouthButton = document.getElementById('mouth');
-const state = { camera: 'stopped', music: 'stopped', mouth: 'auto', note: '' };
+const state = { mouth: 'auto', music: 'stopped' };
+let cameraState = 'stopped'; // facetrack's state
 let singer = null;
+let singerGain = 0;     // the singer's own loudness, before the volume bar
+let singerStarting = false;
+let makeSinger = startSinger; // replaced by a stand-in while the page's checks run
+let singerTurn = 0;     // a stop while the singer starts makes its start stale
+let mirrored = true;    // facetrack and camview start mirrored
+let backdropUrl = null;
+const VIEWS = ['mask', 'face', 'follow', 'small', 'off'];
+const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join()})`;
+let songDrag = false;
+const hasLength = () => Number.isFinite(audio.duration) && audio.duration > 0;
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fs = createFullscreen();
+const voice = createVoiceTrack({ core, audio, bar: null });
+const sample = SAMPLES[0]; // a real song from media/ (see media/LICENSE.md)
+
+const toggle = (icon, label, run) => ({ icon, label, kind: 'toggle', run });
+const action = (icon, label, run) => ({ icon, label, kind: 'action', run });
+const choice = (icon, label, run) => ({ icon, label, kind: 'choice', run });
+const menu = createLiveMenu({
+  items: {
+    camera: toggle('camera', 'Camera', () => core.events.emit(cameraState === 'loading' || cameraState === 'running' ? 'facetrack:stop' : 'facetrack:start')),
+    me: toggle('me', 'Make me the singer', tapMe),
+    calibrate: action('calibrate', 'Calibrate', () => core.events.emit('facetrack:calibrate')),
+    mirror: toggle('mirror', 'Mirror', () => core.events.emit('facetrack:mirror', { on: !mirrored })),
+    play: toggle('play', 'Play', () => {
+      if (!audio.getAttribute('src')) return playSong(sample.file, { vocals: sample.vocals });
+      if (audio.paused) play(); else audio.pause();
+    }),
+    stop: action('stop', 'Stop', () => {
+      audio.pause();
+      stopSinger();
+      core.events.emit('lipsync:stop');
+    }),
+    sample: action('song', 'Sample song', () => playSong(sample.file, { vocals: sample.vocals })),
+    music: { icon: 'file', label: 'Music file', kind: 'file', accept: 'audio/*', run: (file) => playSong(URL.createObjectURL(file), { file }) },
+    demo: toggle('demo', 'Demo singer', async () => {
+      if (singerStarting) return; // a second tap while it starts does nothing
+      if (singer) { stopSinger(); core.events.emit('lipsync:stop'); return; }
+      audio.pause();
+      const turn = ++singerTurn;
+      singerStarting = true;
+      menu.set('demo', { busy: true });
+      let made;
+      try {
+        made = await makeSinger();
+      } finally {
+        singerStarting = false;
+        menu.set('demo', { busy: false });
+      }
+      if (turn !== singerTurn) return made.stop(); // Stop or a song came first
+      singer = made;
+      singerGain = singer.out.gain.value;
+      singer.out.gain.value = singerGain * audio.volume;
+      core.events.emit('lipsync:attach', { node: singer.out });
+      menu.set('demo', { on: true });
+      applyMouth();
+    }),
+    split: action('split', 'Split voice', () => voice.split()),
+    save: action('save', 'Save voice', () => {
+      const link = Object.assign(document.createElement('a'), { href: voiceFile.url, download: voiceFile.name });
+      link.click();
+    }),
+    mouth: choice('mouth', 'Mouth from', (value) => { state.mouth = value; applyMouth(); }),
+    colour: choice('palette', 'Colour', (name) => core.events.emit('colors:scheme', { name })),
+    view: choice('viewMask', 'View', (mode) => core.events.emit('camview:mode', { mode })),
+    // A toggle, not a file item: it must show whether a backdrop is set, and a tap then clears it.
+    backdrop: toggle('backdrop', 'Backdrop', () => {
+      if (!backdropUrl) return backdropPicker.click();
+      core.events.emit('backdrop:clear');
+    }),
+    fullscreen: toggle('fullscreen', 'Fullscreen', fs.toggle),
+    checks: toggle('checks', 'Show the checks', () => showChecks(document.getElementById('out').hidden)),
+  },
+  hot: ['camera', 'me', 'play', 'colour', 'view', 'fullscreen'],
+  groups: [
+    { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
+    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
+    { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
+    { id: 'screen', icon: 'screen', label: 'Screen', items: ['fullscreen', 'checks'] },
+  ],
+  bars: [
+    { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,
+      input: (v) => { songDrag = true; if (hasLength()) audio.currentTime = v * audio.duration; },
+      change: () => { songDrag = false; } },
+    { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: (v) => { audio.volume = v; } },
+    { id: 'dots', icon: 'dots', label: 'Dots', min: 0, max: 100, step: 0.5,
+      input: (v) => menu.bar('dots', { text: label(fromSlider(v)) }), change: (v) => dotsChanged(fromSlider(v)) },
+  ],
+});
+
+// The dots bar: a new field without a reload; when it cannot be made, the bar goes back.
+function dotsChanged(count, make) {
+  const ok = swapDots(count, make);
+  if (!ok) menu.status(`not enough memory for ${label(count)} dots`);
+  menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
+  return ok;
+}
+menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
+menu.bar('volume', { value: audio.volume });
+menu.bar('song', { hidden: true });
+menu.set('mirror', { on: mirrored });
+menu.set('calibrate', { disabled: true });
+menu.set('save', { hidden: true });
+
+// The check list and the readout: hidden when every check passed, shown by the tile.
+function showChecks(on) {
+  document.getElementById('out').hidden = !on;
+  document.getElementById('side').hidden = !on;
+  menu.set('checks', { on });
+}
+
+// Esc leaves fullscreen. With a sheet open the menu takes the key first and it never gets here.
+addEventListener('keydown', (e) => { if (e.key === 'Escape') fs.leave(); });
+fs.onChange((on) => menu.set('fullscreen', { on }));
 
 // Who has the mouth: in "auto", the music while it plays, else the camera.
 function applyMouth() {
   const musicOn = state.music === 'listening' && (singer || !audio.paused);
   const toCamera = state.mouth === 'camera' || (state.mouth === 'auto' && !musicOn);
   core.events.emit('facetrack:mouth', { on: toCamera });
-  mouthButton.textContent = `Mouth: ${state.mouth}`;
-  const who = toCamera ? 'camera' : 'music';
-  status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}${state.note}`;
+  menu.choices('mouth', [{ value: 'auto', icon: 'mouth', label: 'auto' }, { value: 'music', icon: 'music', label: 'music' },
+    { value: 'camera', icon: 'camera', label: 'camera' }], state.mouth);
 }
-
-// The camera button starts the camera, or stops it while it loads or runs.
-let cameraOn = false;
-core.events.on('facetrack:status', ({ state: s, error }) => {
-  // A running camera makes this note untrue; other notes (a refused picture) stay.
-  if (s === 'running' && state.note.includes('start the camera first')) state.note = '';
-  state.camera = error ? `error: ${error.message ?? error}` : s;
-  cameraOn = s === 'loading' || s === 'running';
-  document.getElementById('camera').textContent = cameraOn ? 'Stop camera' : 'Start camera';
-  applyMouth();
-});
 core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
-// The mouth follows the separated voice when there is one, else the song.
-const voice = createVoiceTrack({ core, audio, bar: document.getElementById('music') });
-audio.addEventListener('play', () => { stopSinger(); voice.play(); });
-audio.addEventListener('pause', applyMouth);
 
-// Camera picture: small preview, full-screen mask under the dots, or off.
-document.getElementById('view').onclick = (ev) => {
-  const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
-  ev.target.dataset.mode = next;
-  ev.target.textContent = `View: ${next}`;
-  core.events.emit('camview:mode', { mode: next });
-};
-
-// Background: a picture or video behind everything (backdrop.js).
-addBackdropButton({ core, button: document.getElementById('bg') });
-addFullscreenButton();
-
-// Make me the singer: a countdown, then the camera picture gives the dots your colours.
-const me = document.getElementById('me');
-let timer = 0;
-me.onclick = () => {
-  if (dots.person || state.camera !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown
-  clearInterval(timer);
-  let left = config.person.countdown;
-  const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
-  const show = () => { state.note = ` · hold still, look straight: ${left}${hint}`; applyMouth(); };
-  show();
-  timer = setInterval(() => {
-    if (--left > 0) return show();
-    clearInterval(timer);
-    timer = 0;
-    state.note = '';
-    core.events.emit('person:capture');
-  }, 1000);
-};
-// A camera stop cuts a countdown short; the person plugin drops a waiting capture itself.
-core.events.on('facetrack:status', ({ state: s }) => {
-  if (s === 'running' || !timer) return;
-  clearInterval(timer);
-  timer = 0;
-  state.note = ' · no picture taken: the camera stopped';
+// Songs. The mouth follows the separated voice when there is one, else the song.
+function play() {
+  audio.play().catch((err) => menu.status(`the song did not play: ${err.message ?? err}`));
+}
+function playSong(src, options) {
+  stopSinger();
+  voice.setSong(src, options);
+  play();
+}
+audio.addEventListener('play', () => {
+  stopSinger();
+  voice.play();
+  menu.set('play', { on: true, icon: 'pause' });
+});
+audio.addEventListener('pause', () => {
+  menu.set('play', { on: false, icon: 'play' });
   applyMouth();
 });
-core.events.on('person:status', ({ state: s, reason }) => {
-  if (s !== 'waiting') { clearInterval(timer); timer = 0; }
-  state.note = reason ? ` · ${reason}` : '';
-  if (s === 'set') me.textContent = 'Generic face';
-  if (s === 'none') me.textContent = 'Make me the singer';
-  applyMouth();
+// The song bar: shown while a song with a length is loaded.
+// While a finger drags the thumb, timeupdate leaves the thumb alone.
+const showSong = () => menu.bar('song', !hasLength() ? { hidden: true }
+  : { hidden: false, text: clock(audio.currentTime), ...(songDrag ? {} : { value: audio.currentTime / audio.duration }) });
+audio.addEventListener('durationchange', showSong);
+audio.addEventListener('emptied', showSong);
+audio.addEventListener('timeupdate', showSong);
+audio.addEventListener('volumechange', () => {
+  menu.bar('volume', { value: audio.volume });
+  if (singer) singer.out.gain.value = singerGain * audio.volume;
 });
-
-// Colour: the next colour scheme; the person's own colours only while one is set.
-const colourButton = document.getElementById('colour');
-colourButton.onclick = () => core.events.emit('colors:next');
-core.events.on('colors:changed', ({ name }) => { colourButton.textContent = `Colour: ${name}`; });
-
-document.getElementById('camera').onclick = () => core.events.emit(cameraOn ? 'facetrack:stop' : 'facetrack:start');
-document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
-mouthButton.onclick = () => {
-  state.mouth = { auto: 'music', music: 'camera', camera: 'auto' }[state.mouth];
-  applyMouth();
-};
-document.getElementById('file').addEventListener('change', (ev) => {
-  const file = ev.target.files?.[0];
-  if (!file) return;
-  stopSinger();
-  voice.setSong(URL.createObjectURL(file), { file });
-  audio.play();
-});
-// A real song from media/ (see media/LICENSE.md).
-const sample = SAMPLES[0];
-document.getElementById('sample').title = `${sample.title}, ${sample.artist} (${sample.year})`;
-document.getElementById('sample').onclick = () => {
-  stopSinger();
-  voice.setSong(sample.file, { vocals: sample.vocals });
-  audio.play();
-};
-
-document.getElementById('demo').onclick = async () => {
-  audio.pause();
-  stopSinger();
-  singer = await startSinger();
-  core.events.emit('lipsync:attach', { node: singer.out });
-};
-document.getElementById('stop').onclick = () => {
-  audio.pause();
-  stopSinger();
-  core.events.emit('lipsync:stop');
-};
 function stopSinger() {
+  singerTurn++;
   singer?.stop();
   singer = null;
+  menu.set('demo', { on: false });
 }
+
+// Split and Save follow the voice track; its progress goes to the status line.
+let voiceFile = {};
+let splitting = false;
+core.events.on('voice:status', ({ state: s, text, canSplit, saveUrl, saveName }) => {
+  voiceFile = { url: saveUrl, name: saveName };
+  menu.set('split', { disabled: !canSplit, busy: s === 'splitting' });
+  menu.set('save', { hidden: !saveUrl });
+  if (s === 'splitting' || splitting) menu.status(text, { hold: s === 'splitting' }); // the end result fades
+  splitting = s === 'splitting';
+});
+// voice-track announced its first state before this listener; this is the same state.
+menu.set('split', { disabled: !voice.canSplit });
+
+// The camera: lit while it runs, busy while it loads. An error goes to the status line.
+let statusText = '';
+const say = (text, options) => { statusText = text; menu.status(text, options); };
+core.events.on('facetrack:status', ({ state: s, error }) => {
+  cameraState = s;
+  menu.set('camera', { on: s === 'running', busy: s === 'loading' });
+  menu.set('calibrate', { disabled: s !== 'running' });
+  if (s === 'error') return stopMe(`the camera did not start: ${error?.message ?? error}`);
+  if (s === 'running') {
+    if (meStep === 'starting') return countDown();
+    if (statusText.includes('start the camera first')) say(''); // a running camera makes this note untrue
+    return;
+  }
+  if (s === 'stopped' && meStep) stopMe('no picture taken: the camera stopped');
+});
+core.events.on('facetrack:mirror', (e = {}) => {
+  mirrored = e.on ?? !mirrored;
+  menu.set('mirror', { on: mirrored });
+});
+
+// Make me the singer: starts the camera when it is off, counts down, then
+// takes the picture. A tap while it is busy cancels; with a person set, a tap
+// goes back to the generic face.
+let meStep = '';        // '', 'starting' (waits for the camera) or 'counting'
+let capturing = false;  // the person plugin waits for a usable frame
+let personSet = false;
+let timer = 0;
+const showMe = () => menu.set('me', { on: personSet, busy: !!meStep || capturing });
+function stopMe(note = '') {
+  clearInterval(timer);
+  timer = 0;
+  meStep = '';
+  say(note);
+  showMe();
+}
+function countDown() {
+  meStep = 'counting';
+  // Whole seconds; a countdown below one second (the checks use one) is a single step of that length.
+  // A length that is not a number above 0 counts the default instead of firing at once.
+  const length = Number.isFinite(config.person.countdown) && config.person.countdown > 0
+    ? config.person.countdown : DEFAULTS.person.countdown;
+  let left = Math.ceil(length);
+  const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
+  const show = () => say(`hold still, look straight: ${left}${hint}`, { hold: true });
+  show();
+  showMe();
+  timer = setInterval(() => {
+    if (--left > 0) return show();
+    stopMe();
+    core.events.emit('person:capture');
+  }, 1000 * Math.min(1, length));
+}
+function tapMe() {
+  const busy = meStep || capturing; // read first: person:reset below clears capturing at once
+  if (capturing) core.events.emit('person:reset'); // drops the waiting capture; no person was set
+  if (busy) return stopMe();
+  if (personSet) return core.events.emit('person:reset');
+  if (cameraState === 'running') return countDown();
+  meStep = 'starting';
+  say('starting the camera', { hold: true });
+  showMe();
+  core.events.emit('facetrack:start');
+}
+core.events.on('person:status', ({ state: s, reason }) => {
+  if (s === 'waiting') capturing = true;
+  if (s === 'set' || s === 'none') { capturing = false; personSet = s === 'set'; }
+  if (reason) say(reason);
+  showMe();
+});
+
+// Colour: one tile per scheme available now; the person's own colours show a face.
+const schemes = config.render.schemes;
+const showColours = (name, names) => menu.choices('colour', names.map((n) => (schemes[n].color
+  ? { value: n, label: n, color: rgb(schemes[n].color) } : { value: n, label: n, icon: 'face' })), name);
+core.events.on('colors:changed', ({ name, names }) => showColours(name, names));
+showColours(dots.scheme, dots.schemes());
+
+// View: the camera picture full screen (mask), the cut-out face, follow, the small preview, or off.
+const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
+core.events.on('camview:changed', ({ mode }) => showView(mode));
+showView('mask');
+
+// Backdrop: a picture or video behind everything (backdrop.js).
+const backdropPicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*', hidden: true });
+document.body.append(backdropPicker);
+backdropPicker.onchange = () => {
+  const file = backdropPicker.files?.[0];
+  backdropPicker.value = '';
+  if (!file) return;
+  if (backdropUrl) URL.revokeObjectURL(backdropUrl);
+  backdropUrl = URL.createObjectURL(file);
+  core.events.emit('backdrop:set', { src: backdropUrl, kind: file.type.startsWith('video/') ? 'video' : 'image' });
+};
+core.events.on('backdrop:changed', ({ kind }) => {
+  menu.set('backdrop', { on: kind !== 'none' });
+  if (kind === 'none' && backdropUrl) { URL.revokeObjectURL(backdropUrl); backdropUrl = null; }
+});
 
 core.use({
   name: 'sing-readout',
@@ -322,49 +484,360 @@ window.__params = core.ctx.params;
 applyMouth();
 core.start();
 
-// A click with the camera stopped says why; the button and the face stay as they were.
+// ---------- checks of the menu (fake camera statuses; nothing reaches the real camera) ----------
+// They run on the live page, so everything they change is put back in the finally below,
+// also when a check throws: else a real tap on Camera or Me would do nothing afterwards.
+// They must not start real audio or the real camera on the live page.
 {
+  const saved = { emit: core.events.emit, countdown: config.person.countdown, muted: audio.muted, volume: audio.volume, makeSinger };
+  try {
   const results = [];
-  me.click();
-  results.push(['the button with the camera stopped says why, at once, and changes nothing',
-    status.textContent.includes('start the camera first') && me.textContent === 'Make me the singer' && dots.person == null]);
-  // Starting the camera makes that note untrue, so it goes. (A fake status; stopped puts it back.)
-  const cameraButton = document.getElementById('camera');
-  let stops = 0;
-  const stopListen = core.events.on('facetrack:stop', () => stops++);
-  core.events.emit('facetrack:status', { state: 'running' });
-  results.push(['...and the note goes when the camera runs', !status.textContent.includes('start the camera first')]);
-  const running = cameraButton.textContent;
-  cameraButton.click();
-  core.events.emit('facetrack:status', { state: 'stopped' });
-  stopListen();
-  results.push(['the camera button says Stop camera while it runs, a click stops it, and stopped says Start camera',
-    running === 'Stop camera' && stops === 1 && cameraButton.textContent === 'Start camera']);
-  state.note = '';
-  applyMouth();
-  results.push(['...and the status line is as before the click', status.textContent === 'camera stopped · music stopped · mouth from camera']);
-  // The colour button goes through the schemes and wraps; five clicks bring blue back.
-  colourButton.click();
-  const next = colourButton.textContent;
-  for (let i = 0; i < 4; i++) colourButton.click();
-  results.push(['the colour button shows the next scheme, and wraps back to blue',
-    next === 'Colour: amber' && colourButton.textContent === 'Colour: blue' && dots.scheme === 'blue']);
-  // A camera stop during the countdown cuts it short and says why. (Fake statuses.)
-  core.events.emit('facetrack:status', { state: 'running' });
-  me.click();
-  const counting = status.textContent.includes('hold still');
-  core.events.emit('facetrack:status', { state: 'stopped' });
-  await new Promise((resolve) => setTimeout(resolve, 1200));
-  results.push(['a camera stop cuts the countdown short and says so',
-    counting && status.textContent.includes('no picture taken: the camera stopped') && !status.textContent.includes('hold still')]);
-  state.note = '';
-  applyMouth();
+  const check = (label, ok) => results.push([label, !!ok]);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const $ = (sel) => document.querySelector(sel);
+  const hotRow = $('.menu-hot');
+  const hotOf = (label) => [...(hotRow?.querySelectorAll('button') ?? [])].find((b) => b.title === label || b.title.startsWith(`${label}:`));
+  const tile = (label) => [...document.querySelectorAll('.menu-sheet button')].find((b) => b.title === label);
+  const range = (label) => $(`.menu-bar input[aria-label="${label}"]`);
+  const barText = (label) => range(label)?.parentElement.querySelector('span')?.textContent;
+  const shown = (e) => !!e && e.checkVisibility();
+  const statusLine = $('.menu-status');
+  const said = () => (shown(statusLine) ? statusLine.textContent : '');
+  const lit = (b) => b?.getAttribute('aria-pressed') === 'true';
+  const busy = (b) => !!b?.classList.contains('menu-busy');
+
+  // The real camera and the real capture are not reached: the page's emits are counted here instead.
+  // Keep this window short (well under a second): a real tap on Camera or Me in it is swallowed.
+  const sent = [];
+  const realEmit = core.events.emit;
+  core.events.emit = (type, payload) => {
+    sent.push(type);
+    if (type !== 'facetrack:start' && type !== 'person:capture') realEmit.call(core.events, type, payload);
+  };
+  const count = (type) => sent.filter((t) => t === type).length;
+  const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
+
+  check('the menu: six hot switches, four tabs, three bars, the song bar hidden',
+    hotRow?.querySelectorAll('button').length === 6 && document.querySelectorAll('.menu-tabs button').length === 4
+    && document.querySelectorAll('.menu-bar').length === 3 && !shown(range('Song position')) && shown(range('Volume')));
+  check('no element of the old bar is left', document.getElementById('bar') === null && !$('audio[controls]'));
+  const r = hotRow?.getBoundingClientRect();
+  check(`the hot row fits the window (${innerWidth} px) and every switch is 40 x 40 at least`,
+    !!r && r.left >= 0 && r.right <= innerWidth
+    && [...hotRow.querySelectorAll('button')].every((b) => b.offsetWidth >= 40 && b.offsetHeight >= 40));
+
+  // Camera: the switch follows facetrack:status, a tap while it runs sends a stop.
+  fake('running');
+  check('camera running lights the hot switch and the tile', lit(hotOf('Camera')) && lit(tile('Camera')) && !tile('Calibrate')?.disabled);
+  hotOf('Camera')?.click();
+  check('...and a tap sends facetrack:stop', count('facetrack:stop') === 1);
+  fake('stopped');
+  check('camera stopped puts both out, Calibrate is disabled',
+    !lit(hotOf('Camera')) && !lit(tile('Camera')) && tile('Calibrate')?.disabled === true);
+  fake('loading');
+  check('camera loading marks it busy', busy(hotOf('Camera')) && !lit(hotOf('Camera')));
+  fake('stopped');
+
+  // The status line still says what the person plugin refuses, and the refusal goes when the camera runs.
+  realEmit.call(core.events, 'person:capture');
+  check('a capture with the camera stopped: the status line says start the camera first', said().includes('start the camera first'));
+  fake('running');
+  check('...and the note goes when the camera runs', !said().includes('start the camera first'));
+  fake('stopped');
+
+  // Me with the camera stopped: the camera starts first; an error ends it.
+  hotOf('Make me the singer')?.click();
+  check('Me with the camera stopped: starting the camera, a facetrack:start, no countdown',
+    said() === 'starting the camera' && count('facetrack:start') === 1 && busy(hotOf('Make me the singer')));
+  fake('loading');
+  fake('error', new Error('Permission denied'));
+  check('...a camera error says the camera did not start: <message>, Me is not lit and not busy, no capture',
+    said() === 'the camera did not start: Permission denied' && !lit(hotOf('Make me the singer'))
+    && !busy(hotOf('Make me the singer')) && count('person:capture') === 0);
+  fake('stopped');
+  menu.status('');
+
+  // Me while the camera starts: a second tap cancels; the camera running later starts no countdown.
+  hotOf('Make me the singer')?.click();
+  hotOf('Make me the singer')?.click();
+  fake('running');
+  check('a second tap while the camera starts cancels: no countdown once it runs',
+    !said().includes('hold still') && !busy(hotOf('Make me the singer')));
+  fake('stopped');
+
+  // In fullscreen the status line still says why Me stopped.
+  hotOf('Fullscreen')?.click();
+  hotOf('Make me the singer')?.click();
+  fake('error', new Error('Permission denied'));
+  check('in fullscreen a camera error after Me is shown: the camera did not start: <message>',
+    document.documentElement.classList.contains('dotface-clean') && shown(statusLine)
+    && said() === 'the camera did not start: Permission denied');
+  hotOf('Fullscreen')?.click();
+  fake('stopped');
+  menu.status('');
+
+  // Me with a running camera: the countdown; a second tap cancels it. (A countdown of 50 ms, to keep the window short.)
+  config.person.countdown = 0.05;
+  fake('running');
+  hotOf('Make me the singer')?.click();
+  const counting = said().startsWith('hold still, look straight: 1');
+  hotOf('Make me the singer')?.click();
+  await wait(100);
+  check('Me with the camera running counts down; a second tap cancels it, no capture',
+    counting && said() === '' && count('person:capture') === 0 && !busy(hotOf('Make me the singer')));
+
+  // A dot count change during a countdown: the countdown goes on and the capture is sent.
+  const startCount = config.dots.count;
+  const startSearch = location.search;
+  const other = startCount === 20000 ? 25000 : 20000;
+  hotOf('Make me the singer')?.click();
+  range('Dots').value = toSlider(other);
+  range('Dots').dispatchEvent(new Event('change'));
+  const stillCounting = said().startsWith('hold still');
+  await wait(100);
+  check('a dot count change during a countdown keeps it: the capture is sent once',
+    stillCounting && dots.capacity === other && count('person:capture') === 1);
+
+  // A tap while the person plugin waits for a usable frame cancels the capture and starts nothing new.
+  realEmit.call(core.events, 'person:capture');
+  const waiting = busy(hotOf('Make me the singer'));
+  hotOf('Make me the singer')?.click();
+  const afterTap = said();
+  await wait(100);
+  check('a tap while the picture is awaited cancels it: no new countdown, no capture',
+    waiting && afterTap === '' && said() === '' && !busy(hotOf('Make me the singer')) && count('person:capture') === 1);
+
+  // A countdown length that is not a number above 0 counts the default 3 seconds, not none.
+  config.person.countdown = NaN;
+  const capturesBefore = count('person:capture');
+  hotOf('Make me the singer')?.click();
+  const nanText = said();
+  await wait(50);
+  check('a countdown of NaN seconds counts down from 3 and takes no picture at once',
+    nanText.startsWith('hold still, look straight: 3') && count('person:capture') === capturesBefore && said().startsWith('hold still'));
+  hotOf('Make me the singer')?.click();
+
+  // A camera stop during the countdown cuts it short and says so. (The real countdown, for its text.)
+  config.person.countdown = saved.countdown;
+  hotOf('Make me the singer')?.click();
+  const counting2 = said().startsWith('hold still, look straight: 3');
+  fake('stopped');
+  check('a camera stop cuts the countdown short and says so',
+    counting2 && said() === 'no picture taken: the camera stopped' && !busy(hotOf('Make me the singer')));
+  menu.status('');
+  core.events.emit = saved.emit; // the window ends here
+
+  // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
+  // A stand-in singer on a silent offline context, released by the check: no real audio starts.
+  let starts = 0, stops = 0, release;
+  const stand = { out: new OfflineAudioContext(2, 128, 44100).createGain(), stop() { stops++; } };
+  makeSinger = () => { starts++; return new Promise((resolve) => { release = resolve; }); };
+  tile('Demo singer')?.click();
+  tile('Demo singer')?.click();
+  check('two quick taps on Demo singer start one singer, busy while it starts', starts === 1 && busy(tile('Demo singer')));
+  release(stand);
+  await wait(0);
+  check('...once it sings the tile is lit and not busy', lit(tile('Demo singer')) && !busy(tile('Demo singer')));
+  tile('Stop')?.click();
+  check('...and Stop silences it', stops === 1 && !lit(tile('Demo singer')));
+  makeSinger = saved.makeSinger;
+
+  // Colour: the tiles are the schemes; the hot switch goes to the next one.
+  menu.open('look');
+  const colourTiles = [...document.querySelectorAll('.menu-sheet:not([hidden]) .menu-choices button')].map((b) => b.title);
+  check('colour: five tiles without a person', ['blue', 'amber', 'green', 'rose', 'white'].every((n) => colourTiles.includes(n))
+    && !colourTiles.includes('person'));
+  menu.open(null);
+  hotOf('Colour')?.click();
+  check('the colour hot switch goes to the next scheme and the dots follow', dots.scheme === 'amber' && hotOf('Colour')?.title === 'Colour: amber');
+  core.events.emit('colors:scheme', { name: 'blue' });
+
+  // View: mask at the start; the hot switch cycles mask, face, follow, small, off.
+  let viewSaid = 0;
+  const stopView = core.events.on('camview:changed', () => viewSaid++);
+  core.events.emit('camview:mode', { mode: 'mask' });
+  check('the page opens in View mask', viewSaid === 0 && hotOf('View')?.title === 'View: mask');
+  const views = [];
+  for (let i = 0; i < 5; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
+  stopView();
+  check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
+
+  // Play with no song: the sample song; the song bar comes with its duration. Muted: nobody should hear the check.
+  audio.muted = true;
+  hotOf('Play')?.click();
+  check('play with no song loads the sample song', audio.getAttribute('src') === SAMPLES[0].file);
+  // Headless the file does not load (no user gesture, no media fetch): a made-up duration stands in then.
+  await wait(500);
+  const real = audio.duration > 0;
+  if (!real) {
+    Object.defineProperty(audio, 'duration', { value: 125, configurable: true });
+    audio.dispatchEvent(new Event('durationchange'));
+  }
+  check(`...and the song bar is shown once the audio has a duration (${real ? 'the real file' : 'a fake durationchange'})`,
+    shown(range('Song position')) && barText('Song position') === '0:00');
+  if (!real) delete audio.duration;
+  Object.defineProperty(audio, 'duration', { value: Infinity, configurable: true });
+  audio.dispatchEvent(new Event('durationchange'));
+  check('a song of endless duration (a stream) hides the song bar', !shown(range('Song position')));
+  delete audio.duration;
+  audio.pause();
+  audio.removeAttribute('src'); // no song again, as the page opened
+  audio.load();
+  await wait(50);
+  check('...and without a song the song bar is hidden again', !shown(range('Song position')));
+  menu.status('');
+
+  // A file picker closed without a file changes nothing.
+  const src = audio.src;
+  let backdropKind = 'none';
+  const stopBack = core.events.on('backdrop:changed', ({ kind }) => { backdropKind = kind; });
+  for (const input of document.querySelectorAll('input[type=file]')) input.dispatchEvent(new Event('change'));
+  stopBack();
+  check('music and backdrop: a picker closed without a file changes nothing',
+    document.querySelectorAll('input[type=file]').length === 2 && audio.src === src && backdropKind === 'none'
+    && !lit(tile('Backdrop')));
+
+  // The dots bar: a new count without a reload.
+  check('the dots bar changed the count without a reload: core, bar text, address',
+    core.ctx.dots.capacity === other && barText('Dots') === label(other) && location.search.includes(`dots=${other}`));
+
+  // Fullscreen: the hot row stays, the tabs go; Esc leaves it.
+  hotOf('Fullscreen')?.click();
+  check('fullscreen: dotface-clean on the root, the hot row shown, the tabs not',
+    document.documentElement.classList.contains('dotface-clean') && shown(hotOf('Camera')) && !shown($('.menu-tabs'))
+    && lit(hotOf('Fullscreen')));
+  hotOf('Fullscreen')?.click();
+  check('...a second tap undoes it', !document.documentElement.classList.contains('dotface-clean') && shown($('.menu-tabs')));
+  hotOf('Fullscreen')?.click();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  check('...Esc with no sheet open leaves fullscreen', !document.documentElement.classList.contains('dotface-clean'));
+  menu.open('look');
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  check('...Esc with a sheet open closes the sheet only', menu.opened === null && !document.documentElement.classList.contains('dotface-clean'));
+
+  // Nothing sideways with a sheet open.
+  menu.open('music');
+  const page = document.scrollingElement;
+  check('with the Music sheet open nothing overflows sideways', page.scrollWidth <= page.clientWidth
+    && [...document.querySelectorAll('.menu-sheet:not([hidden]) button')].every((b) => b.getBoundingClientRect().right <= innerWidth));
+  menu.open(null);
+
+  // Put the camera back for the swap checks.
+  fake('stopped');
+  menu.status('');
+
+  // The dot count changes without a reload; person and scheme come along.
+  const person = { anchors: [], offset(out) { out[0] = out[1] = out[2] = 0; }, colorAt(out) { out[0] = 1; out[1] = 0; out[2] = 0; } };
+  const first = dots;
+  const fed = [];
+  const realSet = renderer.setSource;
+  renderer.setSource = (f) => { fed.push(f); return realSet(f); };
+  const swapped = swapDots(25000);
+  renderer.setSource = realSet;
+  check('a swap makes a field of the new size, in the core, in the address',
+    swapped && core.ctx.dots !== first && dots === core.ctx.dots && core.ctx.dots.capacity === 25000
+    && location.search.includes('dots=25000') && config.dots.count === 25000);
+  check('...and the renderer draws the new field', fed.length === 1 && fed[0] === dots && (() => { try { renderer.render(0, 0); return true; } catch { return false; } })());
+  check('the same count does nothing and says true', swapDots(25000) && dots === core.ctx.dots && fed.length === 1);
+  dots.setPerson(person);
+  dots.setScheme('amber');
+  swapDots(30000);
+  check('a swap hands over the person and the scheme amber',
+    dots.capacity === 30000 && dots.person === person && dots.scheme === 'amber');
+  dots.setScheme('person');
+  swapDots(25000);
+  check('the scheme person survives a swap', dots.person === person && dots.scheme === 'person');
+  // A capture waits through a swap; a person set afterwards lands on the new field.
+  // (A real frame would need the plugin's grab, which this page does not pass; person:set takes the picture directly.)
+  fake('running');
+  const personSaid = [];
+  const stopSay = core.events.on('person:status', (e) => personSaid.push(e.state));
+  core.events.emit('person:capture');
+  swapDots(30000);
+  const landmarks = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  for (const [i, [x, y, z]] of Object.entries(CANONICAL)) landmarks[i] = { x: (320 + 14 * x) / 640, y: (240 - 14 * y) / 480, z: (-14 * z) / 640 };
+  const data = new Uint8ClampedArray(640 * 480 * 4).fill(180);
+  core.events.emit('person:set', { landmarks, image: { width: 640, height: 480, data }, mirror: false });
+  stopSay();
+  check('a capture waiting during a swap is not refused, and a person set after it lands on the new field',
+    personSaid[0] === 'waiting' && personSaid.at(-1) === 'set' && core.ctx.dots.person != null && dots.capacity === 30000 && dots.person === core.ctx.dots.person);
+  check('...and Me is lit while a person is set', lit(hotOf('Make me the singer')));
+  core.events.emit('person:reset');
+  check('person:reset after a swap clears the new field, Me goes out', dots.person === null && !lit(hotOf('Make me the singer')));
+  fake('stopped');
+  menu.status('');
+  // Which field runs: a spy on a method only that field owns (its step calls physics.step as a property).
+  const spy = (field) => {
+    const real = field.physics.step;
+    const s = { n: 0, undo() { field.physics.step = real; } };
+    field.physics.step = (...a) => { s.n++; return real.apply(field.physics, a); };
+    return s;
+  };
+  const before = dots;
+  swapDots(35000);
+  const oldSpy = spy(before), newSpy = spy(dots);
+  core.tick(0.016);
+  oldSpy.undo(); newSpy.undo();
+  check('after a swap the new field simulates and the old one does not', newSpy.n === 1 && oldSpy.n === 0);
+  swapDots(30000);
+  // A swap that fails keeps the old field and the old numbers; the dots bar says so and goes back.
+  const keep = dots;
+  const spawnsBefore = config.dots.maxSpawnsPerFrame;
+  const boom = () => { throw new Error('no memory (made up by the check)'); };
+  const realError = console.error;
+  console.error = () => {};
+  range('Dots').value = toSlider(40000);
+  const failedSwap = dotsChanged(40000, boom);
+  console.error = realError;
+  check('a swap that throws returns false and leaves the old field and count',
+    failedSwap === false && core.ctx.dots === keep && dots === keep && config.dots.count === 30000
+    && config.dots.maxSpawnsPerFrame === spawnsBefore && location.search.includes('dots=30000'));
+  check('...the status line says not enough memory for 40k dots and the dots bar goes back',
+    said() === 'not enough memory for 40k dots' && fromSlider(Number(range('Dots').value)) === 30000 && barText('Dots') === '30k');
+  menu.status('');
+  const keepSpy = spy(keep);
+  core.tick(0.016);
+  keepSpy.undo();
+  check('...and the old field runs again', keepSpy.n === 1);
+  check('a count that is not a number in the dot range is refused and changes nothing',
+    [NaN, Infinity, 5, 2e6, '30000'].every((c) => swapDots(c) === false) && dots === keep && config.dots.count === 30000);
+  // Put the page back.
+  dotsChanged(startCount);
+  dots.setPerson(null);
+  core.events.emit('colors:scheme', { name: 'blue' });
+  history.replaceState(null, '', location.pathname + startSearch + location.hash);
+  check('the page is put back: count, no person, scheme blue, the address, the dots bar',
+    config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
+    && location.search === startSearch && barText('Dots') === label(startCount));
+
+  // The checks leave no singer behind: nothing starting, nothing singing, the Demo tile at rest.
+  const demoTile = tile('Demo singer');
+  check('after the checks the Demo tile is at rest: not pressed, not busy, no singer',
+    demoTile?.getAttribute('aria-pressed') === 'false' && !demoTile.classList.contains('menu-busy') && !singerStarting && singer === null);
+
+  // The check list: hidden when all passed, the Show the checks tile brings it up.
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
-  for (const [label, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
-  const failed = lines.filter((l) => l.startsWith('FAIL')).length;
-  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
-  out.textContent = lines.join('\n');
-  out.classList.toggle('done', !failed);
+  for (const [l, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
+  const write = () => {
+    const failed = lines.filter((l) => l.startsWith('FAIL')).length;
+    out.textContent = [...lines, '', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`].join('\n');
+    showChecks(failed > 0);
+    return failed;
+  };
+  const allPassed = write() === 0;
+  const listShown = () => shown(out) && shown(document.getElementById('side')) && lit(tile('Show the checks'));
+  const shownBefore = listShown();
+  tile('Show the checks')?.click();
+  const shownAfter = listShown();
+  lines.push(`${shownBefore === !allPassed && shownAfter === allPassed ? 'ok  ' : 'FAIL'} the check list is hidden when all passed and shown when one failed; the tile toggles it`);
+  write();
+  } finally {
+    core.events.emit = saved.emit;
+    config.person.countdown = saved.countdown;
+    makeSinger = saved.makeSinger;
+    audio.muted = saved.muted;
+    audio.volume = saved.volume;
+  }
 }
 </script>
