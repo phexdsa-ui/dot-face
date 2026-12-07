@@ -15,6 +15,8 @@ import { createInterp } from './src/face/person/interp.js';
 import { createConfig } from './src/config.js';
 import { SURFACE } from './src/face/rig/surface.js';
 import { fitAnchors } from './src/face/person/fit.js';
+import { bakeColors } from './src/face/person/bake.js';
+import { FEATURE_ID } from './src/face/regions.js';
 
 const lines = [];
 let failed = 0;
@@ -105,6 +107,58 @@ check('fit: a list without iris points (468) is refused when an anchor needs the
 })());
 check('fit: no landmarks, or a picture of size zero, is refused',
   fitAnchors(null, opt) === null && fitAnchors(fakeLandmarks(none), { ...opt, width: 0 }) === null);
+
+// ---- colour map
+function patchPicture(colourOf) {
+  const width = 640, height = 480, data = new Uint8ClampedArray(width * height * 4);
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    const [r, g, b] = colourOf(px, py), o = (py * width + px) * 4;
+    data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+  }
+  return { width, height, data };
+}
+const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const base = createConfig().render.color;
+const bake = (colourOf, fit = fitAnchors(fakeLandmarks(none), opt)) =>
+  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base });
+const c = [0, 0, 0];
+
+let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
+colorAt(c, -0.3, 0); const left = [...c]; colorAt(c, 0.3, 0);
+check('colour: picture left lands on the viewer\'s left of the face', left[0] > left[1] && c[1] > c[0]);
+
+const flipped = fitAnchors(fakeLandmarks(none, { mirror: true }), { ...opt, mirror: true });
+colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]), flipped);
+colorAt(c, -0.3, 0);
+check('colour: with mirror on, picture left lands on the viewer\'s right', c[1] > c[0]);
+
+for (const [name, rgb] of [['dark', [60, 40, 30]], ['light', [240, 210, 190]]]) {
+  colorAt = bake(() => rgb);
+  colorAt(c, 0.2, -0.2);
+  check(`colour: ${name} skin is as bright as the built-in face`, near(lum(c), lum(base), 0.05));
+  check(`colour: ${name} skin keeps its tint (more red than blue)`, c[0] > c[2]);
+}
+
+colorAt = bake((px, py) => (py < 240 ? [200, 160, 140] : [100, 80, 70]));
+colorAt(c, 0.2, 0.4); const top = lum(c); colorAt(c, 0.2, -0.6);
+check('colour: shadow on the skin stays darker than light', top > lum(c) * 1.3);
+
+colorAt = bake(() => [150, 30, 30]);
+colorAt(c, 0, -0.58, FEATURE_ID.upperLipSeam);
+check('colour: a lip dot takes the tint', c[0] > 2 * c[1]);
+check('colour: ...at the built-in brightness', near(lum(c), lum(base), 0.05));
+colorAt = bake(() => [0, 0, 0]);
+colorAt(c, 0.235, 0.035, FEATURE_ID.irisR);
+check('colour: a feature dot over black is as bright as on the built-in face', near(lum(c), lum(base), 0.02));
+colorAt = bake(() => [255, 20, 20]);
+colorAt(c, 0, -0.58, FEATURE_ID.upperLipSeam);
+check('colour: a strong tint keeps the built-in brightness, within 0..1, and its hue',
+  near(lum(c), lum(base), 0.02) && c.every((x) => x >= 0 && x <= 1) && c[0] > c[1]);
+
+const off = fitAnchors(fakeLandmarks(none, { scale: 600 }), opt);
+colorAt = bake(() => [200, 160, 140], off);
+colorAt(c, 0.6, -0.8);
+check('colour: cells outside the picture take the nearest seen colour', lum(c) > 0.05 && c.every(Number.isFinite));
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
