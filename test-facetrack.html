@@ -22,6 +22,7 @@
   <button id="calibrate">Calibrate (hold a neutral face)</button>
   <button id="mirror">Mirror: on</button>
   <button id="view">View: small</button>
+  <button id="bg" title="What is behind your face in View: face">Background: dark</button><input id="bgfile" type="file" accept="image/*" hidden>
   &nbsp; <span id="status">stopped</span>
 </div>
 <script type="module">
@@ -34,7 +35,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
-import camview, { MODES } from './src/plugins/camview.js';
+import camview, { MODES, FACE_OVAL } from './src/plugins/camview.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // Column-major 4 x 4 from rig angles: R = Ry(yaw) Rx(pitch) Rz(roll), times scale.
@@ -314,6 +315,75 @@ const check = (label, ok) => {
 
 }
 
+// ---------- camera view checks: face mode, the real face cut out ----------
+{
+  // A red "camera picture", and a face outline: a circle in the middle.
+  const marks = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  FACE_OVAL.forEach((i, n) => {
+    const a = (n / FACE_OVAL.length) * 2 * Math.PI;
+    Object.assign(marks[i], { x: 0.5 + 0.15 * Math.sin(a), y: 0.5 - 0.2 * Math.cos(a) });
+  });
+  Object.assign(marks[33], { x: 0.40, y: 0.45 }); Object.assign(marks[133], { x: 0.46, y: 0.45 });
+  Object.assign(marks[362], { x: 0.54, y: 0.45 }); Object.assign(marks[263], { x: 0.60, y: 0.45 });
+  const video = document.createElement('canvas');
+  video.width = 640; video.height = 480;
+  const vg = video.getContext('2d');
+  vg.fillStyle = '#f00'; vg.fillRect(0, 0, 640, 480);
+  Object.assign(video, { readyState: 4, currentTime: 0, videoWidth: 640, videoHeight: 480 });
+  const landmarker = {
+    detectForVideo: () => ({
+      faceLandmarks: [marks],
+      faceBlendshapes: [{ categories: [] }],
+      facialTransformationMatrixes: [{ data: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1] }],
+    }),
+  };
+  const box = document.createElement('canvas');
+  box.style.cssText = 'position:absolute; left:-10000px; top:0; width:400px; height:300px';
+  document.body.append(box);
+  const cam = createCamera({});
+  cam.resize(400, 300); cam.fit(1); cam.snap();
+  const config = createConfig({ seed: 1 });
+  const core = createCore({ config, schema: PARAMS });
+  core.provide('camera', cam).provide('rig', createRig());
+  core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
+  core.use(camview, { canvas: box, mode: 'face', smoothing: 0, background: '#00f' });
+  core.events.emit('facetrack:start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const tick = (s) => { for (let i = 0; i < s * 60; i++) { video.currentTime += 1 / 60; core.tick(1 / 60); } };
+  tick(0.5);
+
+  const stage = document.body.firstChild;
+  const ok = stage instanceof HTMLCanvasElement && stage !== box && stage.width > 0;
+  check('face view: a stage behind the dots, the camera picture itself hidden',
+    ok && video.style.display === 'none' && config.render.backgroundAlpha === 0);
+  const pixel = (fx, fy) => [...stage.getContext('2d').getImageData(Math.round(stage.width * fx), Math.round(stage.height * fy), 1, 1).data];
+  // Where the middle of the face is on screen: the centre of the picture.
+  if (ok) {
+    const mid = pixel(0.5, 0.5), corner = pixel(0.02, 0.02);
+    check(`face view: the real face shows through (${mid.slice(0, 3)})`, mid[0] > 200 && mid[2] < 50);
+    check(`face view: the rest is the background (${corner.slice(0, 3)})`, corner[2] > 200 && corner[0] < 50);
+  }
+  check('face view: the dots are lined up on the face too', /translate\(.*\) scale\(/.test(box.style.transform));
+
+  // A picture as background.
+  const pic = document.createElement('canvas');
+  pic.width = 8; pic.height = 8;
+  const pg = pic.getContext('2d'); pg.fillStyle = '#0f0'; pg.fillRect(0, 0, 8, 8);
+  core.events.emit('camview:background', { image: pic });
+  tick(0.1);
+  if (ok) {
+    const corner = pixel(0.02, 0.02), mid = pixel(0.5, 0.5);
+    check(`face view: a picture as background (${corner.slice(0, 3)}), face still on top`, corner[1] > 200 && corner[0] < 50 && mid[0] > 200);
+  }
+  core.events.emit('facetrack:stop');
+  core.events.emit('camview:mode', { mode: 'off' });
+  tick(0.1);
+  check('off again: the stage is hidden', stage.style.display === 'none');
+  core.dispose();
+  box.remove();
+  check('dispose removes the stage', !stage.isConnected);
+}
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 document.getElementById('out').textContent = lines.join('\n');
 
@@ -360,6 +430,25 @@ document.getElementById('view').onclick = (ev) => {
   ev.target.dataset.mode = next;
   ev.target.textContent = `View: ${next}`;
   core.events.emit('camview:mode', { mode: next });
+};
+// Face view background: dark, or a picture you pick.
+const bgButton = document.getElementById('bg');
+const bgFile = document.getElementById('bgfile');
+let bgUrl = null;
+bgButton.onclick = () => {
+  if (!bgUrl) return bgFile.click();
+  URL.revokeObjectURL(bgUrl);
+  bgUrl = null;
+  core.events.emit('camview:background', { color: '#000' });
+  bgButton.textContent = 'Background: dark';
+};
+bgFile.onchange = () => {
+  const file = bgFile.files?.[0];
+  if (!file) return;
+  bgUrl = URL.createObjectURL(file);
+  core.events.emit('camview:background', { src: bgUrl });
+  bgButton.textContent = 'Background: picture';
+  bgFile.value = '';
 };
 core.events.on('facetrack:face', ({ found }) => { status.textContent = found ? 'running, face found' : 'running, no face'; });
 
