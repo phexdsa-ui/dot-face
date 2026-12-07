@@ -2,9 +2,19 @@
 // The returned object is what gets provided to the core as `dots`.
 //
 // Per-dot data:  see store.js
-// For plugins:   setPerson, person, kick, release, burst, retire, wipe,
-//                regionShift, regionTravel, resetTravel, stats,
-//                sampler.bias, physics.follow
+// For plugins:   setPerson, person, setScheme, scheme, schemes, kick, release,
+//                burst, retire, wipe, regionShift, regionTravel, resetTravel,
+//                stats, sampler.bias, physics.follow
+//
+// Colour schemes (config.render.schemes) say what colour a dot has:
+//   setScheme(name)  recolours every living dot at once and sets flightWhite
+//                    for the renderer; false for an unknown name, or for
+//                    'person' without a person
+//   scheme           the current name, 'blue' at first
+//   schemes()        the names available now, in config order
+// setPerson(person) chooses the person scheme; clearing the person while it
+// is chosen goes back to blue. The person's shape stays in the rig whatever
+// the scheme.
 
 import { createSampler, neutralUV } from '../face/regions.js';
 import { createStore, STATE } from './store.js';
@@ -27,6 +37,9 @@ export function createField({ config, rig, rng, sampler } = {}) {
   const uv = [0, 0];
   const rgb = [0, 0, 0];
   let person = null;
+  const SCHEMES = config.render.schemes;
+  let scheme = 'blue';
+  dots.flightWhite = SCHEMES[scheme].flight;
   const stats = { stepMs: 0, spawns: 0, unborn: N, inFlight: 0 };
 
   // Gives slot i a new place on the face and binds it to the rig.
@@ -39,16 +52,38 @@ export function createField({ config, rig, rng, sampler } = {}) {
     // Bind from the stored (32-bit) values, so the record matches the place
     // the dot keeps, to the last bit.
     rig.bind(dots.record, i * SIZE, dots.feature[i], dots.a[i], dots.b[i]);
-    if (person) {
+    paint(i);
+  }
+
+  // Writes slot i's colour in the current scheme, from its stored place.
+  function paint(i) {
+    const fixed = SCHEMES[scheme].color;
+    if (fixed) {
+      rgb[0] = fixed[0]; rgb[1] = fixed[1]; rgb[2] = fixed[2];
+    } else {
       neutralUV(uv, dots.feature[i], dots.a[i], dots.b[i]);
       person.colorAt(rgb, uv[0], uv[1], dots.feature[i]);
-    } else {
-      rgb[0] = config.render.color[0]; rgb[1] = config.render.color[1]; rgb[2] = config.render.color[2];
     }
     for (let k = 0; k < 3; k++) {
       dots.color[i * 3 + k] = Math.round(Math.min(1, Math.max(0, rgb[k])) * 255);
     }
     dots.colorDirty = true;
+  }
+
+  // A scheme without a colour of its own needs a person.
+  const schemes = () => Object.keys(SCHEMES).filter((name) => SCHEMES[name].color || person);
+
+  function useScheme(name) {
+    scheme = name;
+    dots.flightWhite = SCHEMES[name].flight;
+  }
+
+  function setScheme(name) {
+    if (!schemes().includes(name)) return false;
+    useScheme(name);
+    for (let i = 0; i < N; i++) if (dots.state[i] !== STATE.UNBORN) paint(i);
+    dots.colorDirty = true;
+    return true;
   }
 
   // Each part gets its own random stream; the main one only decides places.
@@ -59,10 +94,12 @@ export function createField({ config, rig, rng, sampler } = {}) {
   const look = createLook({ dots, config, stats });
   const actions = createActions({ dots, config, rig, lifecycle, rng: rng.fork('actions') });
 
-  // Dots take the person's colours as they respawn; wipe makes that happen.
+  // Dots take the new colours as they respawn; wipe makes that happen.
   function setPerson(next) {
     if ((next ?? null) === person) return; // the same person again: keep the face as it is
     person = next ?? null;
+    if (person) useScheme('person');
+    else if (scheme === 'person') useScheme('blue');
     rig.setOffset(person?.offset ?? null);
     actions.wipe();
   }
@@ -85,9 +122,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
   const seedRng = rng.fork('seed');
   for (let i = 0; i < N; i++) dots.seed[i] = seedRng.next();
 
-  for (let i = 0; i < N; i++) {
-    for (let k = 0; k < 3; k++) dots.color[i * 3 + k] = Math.round(config.render.color[k] * 255);
-  }
+  for (let i = 0; i < N; i++) paint(i);
 
   if (cfg.intro === 'instant') lifecycle.fillInstant();
 
@@ -104,6 +139,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
 
   // Object.assign would copy a getter's value, so define it by hand.
   Object.defineProperty(dots, 'person', { get: () => person, enumerable: true });
+  Object.defineProperty(dots, 'scheme', { get: () => scheme, enumerable: true });
 
   return Object.assign(dots, {
     STATE, rig, sampler: pick, physics, lifecycle, look, stats, step, system,
@@ -113,6 +149,8 @@ export function createField({ config, rig, rng, sampler } = {}) {
     retire: actions.retire,
     wipe: actions.wipe,
     setPerson,
+    setScheme,
+    schemes,
     regionShift: actions.regionShift,
     regionTravel: actions.regionTravel,
     resetTravel: actions.resetTravel,

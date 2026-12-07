@@ -13,12 +13,15 @@
          background: #000c; color: #cde; font: 12px monospace; }
   #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
                 border: 1px solid #6af; border-radius: 4px; }
+  #debug { position: fixed; left: 8px; bottom: 56px; z-index: 4; display: flex; gap: 6px; align-items: flex-end; }
+  #debug canvas { position: static; width: 180px; height: auto; z-index: auto; border: 1px solid #6af; }
 </style>
 <canvas id="c"></canvas>
 <pre id="out">running...</pre>
 <div id="bar">
   <button id="start">Start camera</button>
   <button id="me">Make me the singer</button>
+  <button id="colour">Colour: blue</button>
   <button id="view">View: small</button>
   <span id="status">stopped</span>
 </div>
@@ -31,17 +34,18 @@ import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
 import { createPerson } from './src/face/person/person.js';
 import { CANONICAL } from './src/face/person/canonical.js';
-import { FEATURE_ID, LAYOUT } from './src/face/regions.js';
+import { FEATURE_ID, LAYOUT, neutralUV } from './src/face/regions.js';
 import { createCore } from './src/core/core.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
-import { createRenderer } from './src/render/renderer.js';
+import { createRenderer, countFactor } from './src/render/renderer.js';
 import { createCamera } from './src/render/camera.js';
 import { PARAMS } from './src/face/params.js';
 import expression from './src/plugins/expression.js';
 import person from './src/plugins/person.js';
 import facetrack from './src/plugins/facetrack.js';
 import camview, { MODES } from './src/plugins/camview.js';
+import colors from './src/plugins/colors.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
 const lines = [];
@@ -188,7 +192,7 @@ function patchPicture(colourOf) {
 const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 const base = createConfig().render.color;
 const bake = (colourOf, fit = fitAnchors(fakeLandmarks(none), opt)) =>
-  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base });
+  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
 const c = [0, 0, 0];
 
 let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
@@ -250,16 +254,75 @@ check('colour: a cell facing away from the camera takes the nearest seen colour'
 
 // No cell seen at all: the map is the built-in colour, and the bake ends.
 const nowhere = bakeColors(patchPicture(() => [200, 160, 140]),
-  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base });
+  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
 nowhere(c, 0, 0);
 check('colour: a picture that shows no part of the face gives the built-in colour',
   near(c[0], base[0], 1e-4) && near(c[1], base[1], 1e-4) && near(c[2], base[2], 1e-4));
 
-// The skin gain is one for the whole face: the mean over the face lands on the built-in brightness.
-colorAt = bake((px, py) => (py < 240 ? [220, 180, 160] : [70, 55, 45]));
-let sum = 0, cnt = 0;
-for (let u = -0.4; u <= 0.4; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) { colorAt(c, u, v); sum += lum(c); cnt++; }
-check('colour: the mean skin brightness over the face equals the built-in level (two tones)', near(sum / cnt, lum(base), 0.05));
+// ---- the skin gain comes from face skin only
+// A made up face in the picture: an ellipse of skin around the face map,
+// optionally a bright cheek, a forehead band or a beard over the lower third;
+// the room around it is another colour.
+const fitS = fitAnchors(fakeLandmarks(none), opt);
+const toPx = (u, v) => { const q = [0, 0, 0], o = [0, 0]; SURFACE.neutral(q, u, v); fitS.toPicture(o, q[0], q[1], q[2]); return o; };
+const faceTop = toPx(0, 0.8)[1], faceChin = toPx(0, -1)[1], faceX = toPx(0, 0)[0];
+const faceRx = Math.abs(toPx(1, 0)[0] - faceX), faceRy = (faceChin - faceTop) / 2, faceY = (faceTop + faceChin) / 2;
+const cheekPx = toPx(0.35, -0.15), cheekR = Math.abs(toPx(0.5, -0.15)[0] - cheekPx[0]);
+const browY = toPx(0, 0.45)[1], beardY = toPx(0, -0.45)[1]; // the lower third: from hairline (0.65) to chin (-1)
+// outer: the sides (|u| > 0.7) and the top (v > 0.6) of the face map, where
+// the skin density is low but there are many cells: hair, or a bright window.
+const sideDx = Math.abs(toPx(0.7, 0)[0] - faceX), topY = toPx(0, 0.6)[1];
+const SKIN_RGB = [150, 115, 95];
+const facePicture = ({ room = [60, 60, 60], skin = SKIN_RGB, cheek = null, forehead = null, beard = null,
+  beardTo = -0.45, outer = null } = {}) => (px, py) => {
+  if (cheek && Math.hypot(px - cheekPx[0], py - cheekPx[1]) < cheekR) return cheek;
+  if (outer && (Math.abs(px - faceX) > sideDx || py < topY)) return outer;
+  if (((px - faceX) / faceRx) ** 2 + ((py - faceY) / faceRy) ** 2 > 1) return room;
+  if (forehead && py < browY) return forehead;
+  if (beard && py > toPx(0, beardTo)[1]) return beard;
+  return skin;
+};
+const cheekOf = (picture) => { bake(picture, fitS)(c, 0.35, -0.15); return [...c]; };
+const sat = (x) => (Math.max(...x) - Math.min(...x)) / Math.max(...x);
+
+const warm = cheekOf(facePicture({ cheek: [250, 225, 205] }));
+check('colour: a very bright, warm cheek on a darker face keeps its hue, no channel above 1',
+  sat(warm) > 0.1 && warm.every((x) => x <= 1));
+const darkRoom = cheekOf(facePicture({ room: [10, 10, 10] })), whiteWall = cheekOf(facePicture({ room: [255, 255, 255] }));
+check('colour: the same face in a dark room and in front of a white wall gives the same cheek colour',
+  darkRoom.every((x, k) => near(x, whiteWall[k], 0.05)));
+const shaven = cheekOf(facePicture()), bearded = cheekOf(facePicture({ beard: [40, 30, 25] }));
+check('colour: a dark beard over the lower third does not change the cheek\'s brightness',
+  near(lum(shaven), lum(bearded), 0.05));
+check('colour: ...and the skin over most of the face lands on the built-in level', near(lum(shaven), lum(base), 0.02));
+const tipped = cheekOf(facePicture({ beard: [40, 30, 25], beardTo: -0.3, outer: [35, 28, 22] }));
+check('colour: a beard up to v -0.3 with dark hair at the sides and top does not change the cheek\'s brightness',
+  near(lum(shaven), lum(tipped), 0.08));
+const windowPicture = patchPicture(facePicture({ outer: [240, 235, 230] }));
+const weighted = [0, 0, 0], counted = [0, 0, 0];
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(weighted, 0.35, -0.15);
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, skinWeight: () => 1 })(counted, 0.35, -0.15);
+check('colour: the skin density weighting keeps a bright area at the sides and top from moving the cheek, counting cells would not',
+  near(lum(weighted), lum(shaven), 0.02) && lum(counted) < lum(shaven) - 0.1);
+
+// The skin gain is one for the whole face: a brighter forehead keeps its ratio to the rest.
+colorAt = bake(facePicture({ forehead: [220, 180, 160], skin: [140, 110, 95] }), fitS);
+colorAt(c, 0.2, -0.3); const rest = lum(c); colorAt(c, 0.2, 0.6);
+check('colour: one skin gain for the whole face (a brighter forehead keeps its ratio to the rest)',
+  near(lum(c) / rest, lum([220, 180, 160]) / lum([140, 110, 95]), 0.02));
+
+colorAt = bake(() => [12, 10, 8]);
+colorAt(c, 0.2, -0.2);
+check('colour: a very dark picture is lifted by at most config.person.maxGain',
+  near(c[0], (12 / 255) * cfg.maxGain, 1e-4) && lum(c) < lum(base) - 0.1);
+{
+  const picture = patchPicture(facePicture({ beard: [40, 30, 25], outer: [200, 170, 150] }));
+  const given = [0, 0, 0], left = [0, 0, 0];
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, maxGain: 4, skinQuantile: 0.7 })(given, 0.35, -0.15);
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(left, 0.35, -0.15);
+  check('colour: maxGain and skinQuantile left out default to 4 and 0.7, no NaN',
+    left.every((x, k) => Number.isFinite(x) && x === given[k]) && cfg.maxGain === 4 && cfg.skinQuantile === 0.7);
+}
 
 // ---- the average human face (MediaPipe's canonical model)
 // Camera landmarks of the canonical table, 14 pixels per model unit, in the
@@ -411,6 +474,8 @@ core6.provide('dots', fake);
 core6.use(person, { grab: () => pic });
 const seen = [];
 const changed = [];
+const pictures = [];
+core6.events.on('person:picture', (e) => pictures.push(e));
 core6.events.on('person:changed', (e) => changed.push(e.person));
 core6.events.on('person:status', (e) => seen.push(e.state + (e.reason ? `: ${e.reason}` : '')));
 let calibrated = 0;
@@ -457,6 +522,28 @@ core6.events.emit('person:reset');
 core6.events.emit('person:capture');
 core6.events.emit('facetrack:frame', { landmarks: avg(wide), mirror: true, video: {}, scores: {} });
 check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
+check('plugin: without debug no picture is announced', pictures.length === 0);
+core6.events.emit('person:reset');
+core6.events.emit('person:capture');
+const waitingSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'stopped' });
+const stoppedSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'running' });
+frame(avg(wide));
+check('plugin: a camera stop drops a waiting capture and says so; a frame after a restart is not taken',
+  waitingSaid === 'waiting' && stoppedSaid === 'none: no picture taken: the camera stopped' && fake.person === null);
+{
+  const coreD = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
+  coreD.provide('dots', { setPerson() {} });
+  coreD.use(person, { debug: true });
+  const shown = [];
+  coreD.events.on('person:picture', (e) => shown.push(e));
+  const lm = avg(wide);
+  coreD.events.emit('person:set', { landmarks: avg(none, { yaw: 0.4 }), image: pic });
+  coreD.events.emit('person:set', { landmarks: lm, image: pic, mirror: true });
+  check('plugin: with debug a successful set announces its picture, a refused one does not',
+    shown.length === 1 && shown[0].image === pic && shown[0].landmarks === lm && shown[0].mirror === true);
+}
 
 // Task 7: the shape.
 const { SKIN } = await import('./src/face/regions.js');
@@ -549,6 +636,114 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   check('shape: camview rebinds its eye points on person:changed', Math.abs(view.eyeRecords[1] - y0) > 1e-3);
 }
 
+// ---- colour schemes
+{
+  const cfgS = createConfig({ seed: 8, dots: { count: 2000, intro: 'instant' } });
+  const rigS = createRig(), coreS = createCore({ config: cfgS, schema: PARAMS });
+  const fs = createField({ config: cfgS, rig: rigS, rng: coreS.rng.fork('dots') });
+  const steps = (n) => { for (let i = 0; i < n; i++) fs.step(1 / 60, coreS.ctx.params); };
+  const living = () => [...Array(2000).keys()].filter((i) => fs.state[i] !== 0);
+  const bytes = (rgb) => rgb.map((x) => Math.round(x * 255));
+  const all = (rgb) => living().every((i) => [0, 1, 2].every((k) => fs.color[i * 3 + k] === rgb[k]));
+  const schemes = cfgS.render.schemes;
+  const fixed = Object.keys(schemes).filter((n) => schemes[n].color);
+  steps(30);
+  check('schemes: blue is the default, equal to config.render.color, with its flight amount',
+    fs.scheme === 'blue' && schemes.blue.color.join() === cfgS.render.color.join() && fs.flightWhite === schemes.blue.flight);
+  check('schemes: every fixed scheme gives all living dots its colour at once, and its flight amount',
+    fixed.length === 5 && living().length > 1000 && fixed.every((n) => {
+      fs.colorDirty = false;
+      return fs.setScheme(n) === true && fs.scheme === n && all(bytes(schemes[n].color)) && fs.colorDirty
+        && fs.flightWhite === schemes[n].flight;
+    }));
+  fs.setScheme('amber');
+  check('schemes: person is not offered without a person, and an unknown name is ignored',
+    !fs.schemes().includes('person') && fs.setScheme('person') === false && fs.setScheme('purple') === false
+    && fs.scheme === 'amber');
+  const shaped = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic }, config).person;
+  const probeS = () => { const q = [0, 0, 0]; rigS.surface.neutral(q, side.u, side.v); return q[0]; };
+  const xS = probeS();
+  fs.setPerson(shaped);
+  check('schemes: setting a person chooses the person scheme, offered in config order',
+    fs.scheme === 'person' && fs.schemes().join() === Object.keys(schemes).join() && fs.flightWhite === schemes.person.flight);
+  steps(600);
+  fs.setScheme('blue');
+  check('schemes: with a person and scheme blue the dots are blue, and the shape offset is still in the rig',
+    all(bytes(schemes.blue.color)) && fs.person === shaped && near(probeS() - xS, 0.03, 4e-3));
+  fs.setScheme('person');
+  const skinDot = living().find((i) => fs.feature[i] === 0);
+  const want = [0, 0, 0], uvS = [0, 0];
+  neutralUV(uvS, fs.feature[skinDot], fs.a[skinDot], fs.b[skinDot]);
+  shaped.colorAt(want, uvS[0], uvS[1], fs.feature[skinDot]);
+  check('schemes: back to person, the dots take the person\'s colours at once',
+    bytes(want).every((x, k) => x === fs.color[skinDot * 3 + k]));
+  fs.setPerson(null);
+  check('schemes: clearing the person from scheme person gives blue', fs.scheme === 'blue' && !fs.schemes().includes('person'));
+  fs.setPerson(shaped); fs.setScheme('rose'); fs.setPerson(null);
+  check('schemes: clearing the person from another scheme keeps it', fs.scheme === 'rose');
+  steps(600);
+  fs.wipe();
+  steps(27);
+  const leaving = living().filter((i) => fs.state[i] === 4).length;
+  fs.setScheme('green');
+  const greenNow = all(bytes(schemes.green.color));
+  steps(600);
+  check('schemes: a scheme change while a wipe runs colours the leaving dots at once, and the respawned dots take it too',
+    leaving > 1000 && greenNow && living().length > 1000 && all(bytes(schemes.green.color)));
+  // A face still assembling: most dots are unborn when the scheme changes.
+  const fa = createField({ config: createConfig({ seed: 9, dots: { count: 2000 } }), rig: createRig(), rng: coreS.rng.fork('assemble') });
+  fa.step(1 / 60, coreS.ctx.params);
+  const unborn = [...Array(2000).keys()].filter((i) => fa.state[i] === 0).length;
+  fa.setScheme('amber');
+  for (let i = 0; i < 600; i++) fa.step(1 / 60, coreS.ctx.params);
+  const amber = bytes(schemes.amber.color);
+  check('schemes: dots unborn at a scheme change take its colour when they are born',
+    unborn > 1000 && fa.state.filter((st) => st !== 0).length > 1500 && [...Array(2000).keys()].every((i) => fa.state[i] === 0 || [0, 1, 2].every((k) => fa.color[i * 3 + k] === amber[k])));
+  fs.setScheme('rose');
+
+  const cvS = document.createElement('canvas'); cvS.width = cvS.height = 16;
+  const renS = createRenderer(cvS, { config: cfgS, camera: createCamera({ fov: cfgS.render.fov }), fitRadius: 1 });
+  renS.setSource(fs);
+  renS.render(0.016, 0);
+  const glS = renS.gl, prog = glS.getParameter(glS.CURRENT_PROGRAM);
+  check('renderer: the flight amount of the scheme reaches the shader',
+    near(glS.getUniform(prog, glS.getUniformLocation(prog, 'uFlightWhite')), schemes.rose.flight, 1e-6));
+  renS.dispose();
+
+  // The plugin.
+  const coreP = createCore({ config: cfgS, schema: PARAMS });
+  coreP.provide('dots', fs);
+  coreP.use(colors);
+  const said = [];
+  coreP.events.on('colors:changed', (e) => said.push(e));
+  coreP.events.emit('colors:scheme', { name: 'blue' });
+  check('colors: colors:scheme sets the scheme and announces it with the names',
+    fs.scheme === 'blue' && said.at(-1)?.name === 'blue' && said.at(-1).names.join() === fs.schemes().join());
+  const seenNames = [];
+  for (let i = 0; i < fixed.length; i++) { coreP.events.emit('colors:next'); seenNames.push(said.at(-1).name); }
+  check('colors: colors:next goes through the names and wraps', seenNames.join() === [...fixed.slice(1), fixed[0]].join());
+  const n0 = said.length;
+  coreP.events.emit('colors:scheme', { name: 'person' });
+  check('colors: a scheme that is not available changes nothing and announces nothing', said.length === n0 && fs.scheme === 'blue');
+  fs.setPerson(shaped);
+  coreP.events.emit('person:changed', { person: shaped });
+  check('colors: person:changed announces the person scheme', said.at(-1).name === 'person' && said.at(-1).names.includes('person'));
+  fs.setPerson(null);
+  coreP.events.emit('person:changed', { person: null });
+  check('colors: ...and clearing the person announces blue', said.at(-1).name === 'blue' && !said.at(-1).names.includes('person'));
+}
+
+// ---- brightness follows the dot count
+{
+  const r = createConfig().render;
+  check('brightness: config has countRef 50000 and countPower 0.6', r.countRef === 50000 && r.countPower === 0.6);
+  check('brightness: factor 1 at 50000 dots and below', [0, 1, 6000, 50000].every((n) => countFactor(n, r) === 1));
+  check('brightness: about 0.27 at 450000 dots', near(countFactor(450000, r), 0.27, 0.005));
+  check('brightness: falls as the count grows',
+    [60000, 100000, 200000, 450000, 1000000].every((n, i, a) => i === 0 || countFactor(n, r) < countFactor(a[i - 1], r)));
+  check('brightness: factor 1 when countPower is 0', countFactor(450000, { ...r, countPower: 0 }) === 1);
+}
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
 out.textContent = lines.join('\n');
@@ -569,19 +764,58 @@ core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
 core.use(facetrack);
 core.use(dots.system);
-core.use(person);
+core.use(person, { debug: true });
+core.use(colors);
 core.use(renderer.system);
 core.use(camview, { canvas, mode: 'small' });
+
+// Debug view of a capture: the picture with its anchor landmarks, and the
+// baked skin colours over the face map (v up). Shown on the page only.
+const debugBox = document.createElement('div');
+debugBox.id = 'debug';
+document.body.append(debugBox);
+core.events.on('person:changed', ({ person: p }) => {
+  debugBox.replaceChildren();
+  if (!p) return;
+  const W = 116, H = 101, map = document.createElement('canvas');
+  map.width = W; map.height = H;
+  const img = new ImageData(W, H), rgb = [0, 0, 0];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    p.colorAt(rgb, -1.15 + (2.3 * x) / (W - 1), 1 - (2 * y) / (H - 1));
+    const o = (y * W + x) * 4;
+    img.data.set([rgb[0] * 255, rgb[1] * 255, rgb[2] * 255, 255], o);
+  }
+  map.getContext('2d').putImageData(img, 0, 0);
+  map.title = 'baked skin colours';
+  debugBox.append(map);
+});
+core.events.on('person:picture', ({ image, landmarks }) => {
+  const shot = document.createElement('canvas');
+  shot.width = image.width; shot.height = image.height;
+  const g = shot.getContext('2d');
+  g.putImageData(image, 0, 0);
+  const r = Math.max(2, image.width / 160);
+  g.fillStyle = '#0f0';
+  for (const a of ANCHORS) {
+    const m = landmarks[a.landmark];
+    if (m) g.fillRect(m.x * image.width - r, m.y * image.height - r, 2 * r, 2 * r);
+  }
+  shot.title = 'captured picture and anchor landmarks';
+  debugBox.prepend(shot);
+});
 
 const status = document.getElementById('status');
 const me = document.getElementById('me');
 let timer = 0;
 let cameraState = 'stopped';
+// The camera button starts the camera, or stops it while it loads or runs.
+const cameraOn = () => cameraState === 'loading' || cameraState === 'running';
 core.events.on('facetrack:status', (e) => {
   cameraState = e.state;
   if (e.state === 'running' && status.textContent === 'start the camera first') status.textContent = 'running';
+  document.getElementById('start').textContent = cameraOn() ? 'Stop camera' : 'Start camera';
 });
-document.getElementById('start').onclick = () => core.events.emit('facetrack:start');
+document.getElementById('start').onclick = () => core.events.emit(cameraOn() ? 'facetrack:stop' : 'facetrack:start');
 me.onclick = () => {
   if (dots.person || cameraState !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown
   clearInterval(timer);
@@ -590,14 +824,25 @@ me.onclick = () => {
   timer = setInterval(() => {
     if (--left > 0) return (status.textContent = `hold still, look straight: ${left}`);
     clearInterval(timer);
+    timer = 0;
     core.events.emit('person:capture');
   }, 1000);
 };
+// A camera stop cuts a countdown short; the person plugin drops a waiting capture itself.
+core.events.on('facetrack:status', ({ state }) => {
+  if (state === 'running' || !timer) return;
+  clearInterval(timer);
+  timer = 0;
+  status.textContent = 'no picture taken: the camera stopped';
+});
 core.events.on('person:status', ({ state, reason }) => {
   status.textContent = reason ?? state;
   if (state === 'set') me.textContent = 'Generic face';
   if (state === 'none') me.textContent = 'Make me the singer';
 });
+const colour = document.getElementById('colour');
+colour.onclick = () => core.events.emit('colors:next');
+core.events.on('colors:changed', ({ name }) => { colour.textContent = `Colour: ${name}`; });
 document.getElementById('view').onclick = (ev) => {
   const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
   ev.target.dataset.mode = next;

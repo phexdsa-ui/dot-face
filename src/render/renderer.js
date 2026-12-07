@@ -1,4 +1,8 @@
 // WebGL2 setup and the per-frame draw call for the dot cloud.
+//
+// Brightness follows the dot count: config.render.intensity is multiplied by
+// countFactor(count, config.render), so many dots do not glow brighter than
+// config.render.countRef of them.
 
 import { ATTRIBUTES, UNIFORMS, POINT_VERT, POINT_FRAG } from './shaders.js';
 
@@ -6,8 +10,13 @@ const FACE_RADIUS = 1; // convention from camera.js: the face fits a unit sphere
 
 const REQUIRED = [
   'background', 'color', 'flightColor', 'dotSize', 'minSize', 'maxSize',
-  'flightSize', 'depthDim', 'twinkle', 'intensity',
+  'flightSize', 'depthDim', 'twinkle', 'intensity', 'countRef', 'countPower',
 ];
+
+// min(1, (countRef / count) ^ countPower): 1 up to countRef dots, less above.
+export function countFactor(count, { countRef, countPower }) {
+  return Math.min(1, (countRef / count) ** countPower);
+}
 
 function compile(gl, type, source) {
   const shader = gl.createShader(type);
@@ -64,7 +73,7 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
   let uniforms = null;
   let maxPointSize = 1;
 
-  let source = null; // { count, position, fade, heat, seed, color? (Uint8Array n*3), colorDirty? }
+  let source = null; // { count, position, fade, heat, seed, color? (Uint8Array n*3), colorDirty?, flightWhite? }
   let capacity = 0;
   let lost = false;
   let sized = false;
@@ -134,9 +143,12 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
   }
 
   // src: { count, position: Float32Array(n * 3), fade, heat, seed: Float32Array(n),
-  //        color?: Uint8Array(n * 3), colorDirty? }
+  //        color?: Uint8Array(n * 3), colorDirty?, flightWhite? }
   // The arrays are read every frame; call again only if they are replaced.
   // color is uploaded when colorDirty is set; the renderer then clears colorDirty.
+  // flightWhite (0..1, read every frame): how far a dot with its own colour
+  // goes towards white in flight. Without color, dots use config.render.color
+  // and flightColor.
   function setSource(src) {
     if (!src?.position) throw new Error('[dotface] dot source needs a position array');
     source = src;
@@ -182,8 +194,9 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.uniform3fv(uniforms.uColor, r.color);
     gl.uniform1f(uniforms.uColorMix, source.color ? 1 : 0);
     gl.uniform3fv(uniforms.uFlightColor, r.flightColor);
+    gl.uniform1f(uniforms.uFlightWhite, source.flightWhite ?? 0);
     gl.uniform1f(uniforms.uFlightSize, r.flightSize);
-    gl.uniform1f(uniforms.uIntensity, r.intensity);
+    gl.uniform1f(uniforms.uIntensity, r.intensity * countFactor(source.count, r));
     gl.uniform1f(uniforms.uTwinkle, r.twinkle);
     gl.uniform1f(uniforms.uTime, time % 3600); // keeps float precision in the shader
   }

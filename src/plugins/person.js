@@ -10,22 +10,29 @@
 //                                     is set and becomes the resting face. When
 //                                     the time is up, the state from before is
 //                                     announced again with the reason
-//                                     'no picture taken: <last refusal>'
+//                                     'no picture taken: <last refusal>'.
+//                                     A camera stop ends it at once.
 //                 person:set { landmarks, image, mirror, scores }
 //                                     one try, from any source; no calibration
 //                 person:reset        back to the built-in face
 // Announcements:  person:status { state, reason }
 //                   state: waiting, refused (with the reason), set, none
-//                   (set and none carry a reason when a capture ran out of time)
+//                   (set and none carry a reason when a capture ran out of time,
+//                   or was dropped because the camera stopped:
+//                   'no picture taken: the camera stopped')
 //                 person:changed { person }   after the dots have it; null after a reset
+//                 person:picture { image, landmarks, mirror }
+//                                     only with the debug option: the picture and
+//                                     landmarks a successful capture or set used
 //
 // Options:  grab(video)  returns an ImageData of the current frame, or null
 //                        when the video has no size (default: draws the video
 //                        to a scratch canvas)
+//           debug        true: announce person:picture (default false)
 //
 // The picture stays on the device. The scratch canvas is cleared after each
 // grab and the picture is dropped after the try; only the colour map built
-// from it is kept.
+// from it is kept. With debug, person:picture hands it to the page once.
 
 import { createPerson } from '../face/person/person.js';
 
@@ -48,11 +55,15 @@ export default {
   init(ctx) {
     this.ctx = ctx;
     this.grab = ctx.options.grab ?? grabFrame;
+    this.debug = ctx.options.debug === true;
     this.state = 'none';
     this.camera = 'stopped';
     this.capture = null; // { left, reason, before } while waiting for a usable frame
 
-    ctx.events.on('facetrack:status', ({ state }) => { this.camera = state; });
+    ctx.events.on('facetrack:status', ({ state }) => {
+      this.camera = state;
+      if (state !== 'running') this.drop('no picture taken: the camera stopped');
+    });
     ctx.events.on('facetrack:frame', (e) => this.frame(e));
     ctx.events.on('person:capture', () => this.start());
     ctx.events.on('person:set', (e = {}) => this.try(e));
@@ -77,6 +88,7 @@ export default {
     this.state = 'set';
     this.capture = null;
     this.ctx.events.emit('person:changed', { person: made.person });
+    if (this.debug) this.ctx.events.emit('person:picture', { image, landmarks, mirror });
     this.say('set');
     return true;
   },
@@ -105,14 +117,21 @@ export default {
     this.say('none');
   },
 
+  // Ends a waiting capture: back to the state from before, with the reason.
+  drop(reason) {
+    const c = this.capture;
+    if (!c) return;
+    this.capture = null;
+    this.state = c.before;
+    this.say(this.state, reason);
+  },
+
   // The retry clock.
   update(dt) {
     const c = this.capture;
     if (!c) return;
     c.left -= dt;
     if (c.left > 0) return;
-    this.capture = null;
-    this.state = c.before;
-    this.say(this.state, `no picture taken: ${c.reason ?? 'no face found'}`);
+    this.drop(`no picture taken: ${c.reason ?? 'no face found'}`);
   },
 };

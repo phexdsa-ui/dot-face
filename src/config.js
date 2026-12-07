@@ -55,8 +55,19 @@ export const DEFAULTS = {
 
   render: {
     background: [0, 0, 0],
-    color: [0.25, 0.55, 1.0],
-    flightColor: [0.8, 0.9, 1.0],
+    color: [0.25, 0.55, 1.0],      // the dot colour where a source has no colour per dot (equals schemes.blue)
+    flightColor: [0.8, 0.9, 1.0],  // a dot in flight, where a source has no colour per dot
+    // Colour schemes for the dots, in the order they are offered (dots/field.js).
+    // color: every dot's colour; null takes the person's colours (only while a
+    // person is set). flight: how far a dot in flight goes towards white, 0..1.
+    schemes: {
+      blue: { color: [0.25, 0.55, 1.0], flight: 0.73 },
+      person: { color: null, flight: 0.25 },
+      amber: { color: [1.0, 0.62, 0.2], flight: 0.73 },
+      green: { color: [0.3, 1.0, 0.55], flight: 0.73 },
+      rose: { color: [1.0, 0.4, 0.6], flight: 0.73 },
+      white: { color: [0.85, 0.9, 1.0], flight: 0.73 },
+    },
     dotSize: 0.006,       // world units
     minSize: 1,           // pixels
     maxSize: 48,          // pixels
@@ -65,6 +76,8 @@ export const DEFAULTS = {
     depthDim: 0.25,
     twinkle: 0.25,
     intensity: 1,
+    countRef: 50000,      // up to this many dots the brightness is intensity ...
+    countPower: 0.6,      // ... above, times (countRef / count) ^ countPower (renderer.js)
     fov: 35,
   },
 
@@ -76,6 +89,8 @@ export const DEFAULTS = {
     reach: 0.35,       // radius of one measuring point's influence, in map units (u times LAYOUT.aspect);
                        // a place blends the points within it, and is 0 beyond it from all points
     mapSize: 96,       // side of the colour map, in cells
+    maxGain: 4,        // the most the skin colours are brightened, to reach the built-in brightness
+    skinQuantile: 0.7, // the skin's reference brightness: brighter than this share of the face skin
     maxTurn: 0.2,      // largest head turn accepted for the picture, in radians
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
     maxSmile: 0.4,     // largest smile accepted for the picture

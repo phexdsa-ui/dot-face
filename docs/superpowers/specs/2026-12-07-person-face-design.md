@@ -276,3 +276,47 @@ The page also shows the result live with a camera.
 - A phone held close distorts the face (large nose, narrow jaw), and the
   fit takes that for the person's shape. The limit on offsets holds it
   back; the page asks to hold the phone at arm's length.
+
+## After the first look
+
+The first try with a real camera, at 450000 dots, washed the person's
+colours out to white. These changes followed.
+
+- **Colour schemes.** The dot colour is now a choice of schemes, listed in
+  `config.render.schemes`: blue (the original), person (the person's own
+  colours, offered only while a person is set), amber, green, rose and
+  white. The person's shape is separate and stays when the scheme
+  changes. Setting a person chooses the person scheme; clearing the person
+  from there goes back to blue. `field.setScheme(name)` recolours every
+  living dot at once. The `colors` plugin offers `colors:scheme` and
+  `colors:next` and announces `colors:changed`; the pages have a
+  "Colour" button.
+- **Flight.** A dot in flight was mixed towards `flightColor`, also with a
+  person, and warm skin plus cool white gave grey. Now a dot with its own
+  colour goes towards white by the scheme's flight amount: 0.73 for the
+  fixed schemes, which keeps blue as it looked, and 0.25 for the person,
+  which keeps the hue. Sources without colours per dot are as before.
+- **Skin.** The skin gain comes from face skin only. Each seen cell counts
+  by the skin density of the face map. The reference is an upper quantile
+  of the weighted luminance, `config.person.skinQuantile` (0.7), brought
+  to the built-in brightness, at most `config.person.maxGain`. Skin is the
+  bright part of a face; beard, hair, brows, glasses and shadow are darker,
+  so the reference stays on skin while skin is more than about a third of
+  the weight. A median tipped at half: a beard with dark hair at the sides
+  was enough. As the reference is the brighter skin, the typical skin of
+  an evenly lit, clean shaven face lands a little below the built-in
+  brightness. Where a channel would pass 1, the whole colour is divided by
+  its largest channel, so a bright cheek keeps its hue.
+- **Brightness by count.** Dots only add light, so many dots glowed too
+  brightly. The renderer multiplies the intensity by
+  `min(1, (countRef / count) ^ countPower)`, with 50000 and 0.6: up to
+  50000 dots nothing changes, 450000 get about 0.27. The built-in face is
+  dimmer at high counts too.
+- **Camera button.** The camera button on the pages also turns the camera
+  off: it says "Stop camera" while the camera loads or runs. A camera stop
+  cancels a countdown on the page and a capture waiting in the person
+  plugin; both say "no picture taken: the camera stopped", so a restart
+  never takes a picture without a countdown.
+- **Debug view.** With the `debug` option the person plugin announces the
+  picture and landmarks it used. `test-person.html` shows them, and the
+  baked skin colours, so a capture can be judged on the page.
