@@ -13,8 +13,7 @@
          background: #000c; color: #cde; font: 12px monospace; }
   #bar button, #bar label { margin: 2px; padding: 5px 10px; }
   #bar audio { vertical-align: middle; height: 30px; max-width: 100%; }
-  #side { position: fixed; right: 8px; top: 8px; width: 140px; color: #cde; font: 10px monospace; }
-  #side video { width: 140px; border: 1px solid #6af; display: block; margin-bottom: 4px; transform: scaleX(-1); }
+  #side { position: fixed; right: 8px; top: 120px; width: 140px; color: #cde; font: 10px monospace; }
   #live { margin: 0; white-space: pre; }
 </style>
 <canvas id="c"></canvas>
@@ -23,7 +22,8 @@
 <div id="bar">
   <button id="camera">Start camera</button>
   <button id="calibrate">Calibrate</button>
-  <button id="mouth">Mouth: auto</button><br>
+  <button id="mouth">Mouth: auto</button>
+  <button id="view">View: small</button><br>
   <label>Music <input id="file" type="file" accept="audio/*"></label>
   <button id="demo">Demo singer</button>
   <button id="stop">Stop music</button><br>
@@ -41,6 +41,7 @@ import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack from './src/plugins/facetrack.js';
 import lipsync from './src/plugins/lipsync.js';
+import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
@@ -137,7 +138,8 @@ const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3 });
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
-const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+// alpha: true, so the camera picture can show through in mask view.
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
 const dots = createField({ config, rig, rng: core.rng.fork('dots') });
@@ -148,9 +150,9 @@ core.use(facetrack);
 core.use(lipsync);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(camview, { canvas, mode: 'small' });
 
 const audio = document.getElementById('audio');
-const side = document.getElementById('side');
 const live = document.getElementById('live');
 const status = document.getElementById('status');
 const mouthButton = document.getElementById('mouth');
@@ -167,15 +169,21 @@ function applyMouth() {
   status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}`;
 }
 
-core.events.on('facetrack:status', ({ state: s, error, video }) => {
+core.events.on('facetrack:status', ({ state: s, error }) => {
   state.camera = error ? `error: ${error.message ?? error}` : s;
-  if (video && !video.isConnected) side.prepend(video);
   applyMouth();
 });
 core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
 audio.addEventListener('play', () => { stopSinger(); core.events.emit('lipsync:play', { element: audio }); });
 audio.addEventListener('pause', applyMouth);
 
+// Camera picture: small preview, full-screen mask under the dots, or off.
+document.getElementById('view').onclick = (ev) => {
+  const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
+  ev.target.dataset.mode = next;
+  ev.target.textContent = `View: ${next}`;
+  core.events.emit('camview:mode', { mode: next });
+};
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
 mouthButton.onclick = () => {

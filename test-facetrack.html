@@ -10,19 +10,18 @@
   #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
          background: #000c; color: #cde; font: 12px monospace; }
   #bar button { margin: 0 2px; padding: 4px 10px; }
-  #side { position: fixed; right: 12px; top: 12px; width: 200px; color: #cde; font: 10px monospace; }
-  #side video { width: 200px; border: 1px solid #6af; display: block; margin-bottom: 6px; }
-  #side.mirror video { transform: scaleX(-1); }
+  #side { position: fixed; right: 12px; top: 125px; width: 200px; color: #cde; font: 10px monospace; }
   #live { margin: 0; white-space: pre; }
 </style>
 <canvas id="c"></canvas>
 <pre id="out">running...</pre>
-<div id="side" class="mirror"><pre id="live"></pre></div>
+<div id="side"><pre id="live"></pre></div>
 <div id="bar">
   <button id="start">Start camera</button>
   <button id="stop">Stop</button>
   <button id="calibrate">Calibrate (hold a neutral face)</button>
   <button id="mirror">Mirror: on</button>
+  <button id="view">View: small</button>
   &nbsp; <span id="status">stopped</span>
 </div>
 <script type="module">
@@ -35,6 +34,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
+import camview, { MODES } from './src/plugins/camview.js';
 
 // Column-major 4 x 4 from rig angles: R = Ry(yaw) Rx(pitch) Rz(roll), times scale.
 function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
@@ -51,14 +51,16 @@ function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
   return data;
 }
 
+// One report for all checks on this page.
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+
 // ---------- checks, on a core without rendering or camera ----------
 {
-  const lines = [];
-  let failed = 0;
-  const check = (label, ok) => {
-    if (!ok) failed++;
-    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
-  };
   const near = (x, y, eps = 1e-3) => Math.abs(x - y) <= eps;
 
   // pure helpers
@@ -212,17 +214,95 @@ function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
   await settle(); await settle();
   check('a failed start is reported and the camera released', errors === 1 && closedVideo === 3);
 
-  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
-  document.getElementById('out').textContent = lines.join('\n');
-  window.__checks = { failed, total: lines.length - 2 };
 }
+
+// ---------- camera view checks: the mask fit, with a fake camera ----------
+{
+  // 478 landmarks at the centre, then eye corners: one eye around x 0.43,
+  // the other around 0.57, both at y 0.45, in a 640 x 480 picture.
+  const marks = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  Object.assign(marks[33], { x: 0.40, y: 0.45 }); Object.assign(marks[133], { x: 0.46, y: 0.45 });
+  Object.assign(marks[362], { x: 0.54, y: 0.45 }); Object.assign(marks[263], { x: 0.60, y: 0.45 });
+  const video = { readyState: 4, currentTime: 0, videoWidth: 640, videoHeight: 480, style: {} };
+  const landmarker = {
+    detectForVideo: () => ({
+      faceLandmarks: [marks],
+      faceBlendshapes: [{ categories: [] }],
+      facialTransformationMatrixes: [{ data: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1] }],
+    }),
+  };
+  const box = document.createElement('canvas');
+  box.width = 400; box.height = 300;
+  box.style.cssText = 'position:absolute; left:-10000px; top:0; width:400px; height:300px';
+  document.body.append(box);
+  const cam = createCamera({});
+  cam.resize(400, 300); cam.fit(1); cam.snap();
+
+  const config = createConfig({ seed: 1 });
+  const core = createCore({ config, schema: PARAMS });
+  core.provide('camera', cam).provide('rig', createRig());
+  core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
+  core.use(camview, { canvas: box, mode: 'small', smoothing: 0 });
+  const modes = [];
+  core.events.on('camview:changed', (e) => modes.push(e.mode));
+  core.events.emit('facetrack:start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const tick = (s) => { for (let i = 0; i < s * 60; i++) { video.currentTime += 1 / 60; core.tick(1 / 60); } };
+  tick(0.5);
+  check('small view: a corner preview, mirrored, canvas left alone',
+    video.style.width === '140px' && video.style.transform === 'scaleX(-1)' && box.style.transform === '' &&
+    config.render.backgroundAlpha === 1);
+
+  core.events.emit('camview:mode', { mode: 'mask' });
+  tick(0.5);
+  check('mask view: the picture fills the screen and the background is clear',
+    video.style.width === '100vw' && video.style.objectFit === 'cover' && config.render.backgroundAlpha === 0);
+  const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(box.style.transform);
+  check('mask view: the canvas is moved and scaled', !!m);
+  if (m) {
+    const [tx, ty, s] = m.slice(1).map(Number);
+    // Where the real eyes are on screen (picture covers the window, mirrored).
+    const W = innerWidth, H = innerHeight;
+    const k = Math.max(W / 640, H / 480);
+    const sx = (x) => W - ((W - 640 * k) / 2 + x * 640 * k);
+    const sy = (y) => (H - 480 * k) / 2 + y * 480 * k;
+    const want = { x: (sx(0.43) + sx(0.57)) / 2, y: sy(0.45), size: Math.abs(sx(0.43) - sx(0.57)) };
+    // Where the dot face's eyes end up after the transform.
+    const record = new Float32Array(core.ctx.rig.recordSize);
+    const eye = (u) => {
+      core.ctx.rig.bind(record, 0, 0, u, 0.035);
+      const p = [0, 0, 0, 0];
+      cam.project(p, record[0], record[1], record[2]);
+      return [tx + s * p[0], ty + s * p[1]];
+    };
+    const [a, b] = [eye(0.235), eye(-0.235)];
+    const got = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, size: Math.hypot(a[0] - b[0], a[1] - b[1]) };
+    check(`mask view: the dot eyes land on the real eyes (off by ${Math.hypot(got.x - want.x, got.y - want.y).toFixed(1)} px)`,
+      Math.hypot(got.x - want.x, got.y - want.y) < 1);
+    check(`mask view: the dot eyes are as far apart as the real ones (${got.size.toFixed(0)} vs ${want.size.toFixed(0)} px)`,
+      Math.abs(got.size - want.size) < 1);
+  }
+
+  core.events.emit('camview:mode', { mode: 'off' });
+  tick(0.1);
+  check('off: no picture, the canvas is back to normal',
+    video.style.display === 'none' && box.style.transform === '' && config.render.backgroundAlpha === 1);
+  check('each change is announced', modes.join() === 'mask,off');
+  core.dispose();
+  box.remove();
+
+}
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+document.getElementById('out').textContent = lines.join('\n');
 
 // ---------- live face, driven by the webcam ----------
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3 });
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
-const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+// alpha: true, so the camera picture can show through in mask view.
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
 const dots = createField({ config, rig, rng: core.rng.fork('dots') });
@@ -232,6 +312,7 @@ core.use(expression);
 core.use(facetrack);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(camview, { canvas, mode: 'small' });
 
 const side = document.getElementById('side');
 const live = document.getElementById('live');
@@ -245,15 +326,19 @@ document.getElementById('calibrate').onclick = () => core.events.emit('facetrack
 document.getElementById('mirror').onclick = (ev) => {
   mirror = !mirror;
   core.events.emit('facetrack:mirror', { on: mirror });
-  side.classList.toggle('mirror', mirror);
   ev.target.textContent = `Mirror: ${mirror ? 'on' : 'off'}`;
 };
 
 core.events.on('facetrack:status', ({ state, error, video }) => {
   status.textContent = error ? `${state}: ${error.message ?? error}` : state;
-  // The camera video, shown as a preview.
-  if (video && !video.isConnected) side.prepend(video);
 });
+// Camera picture: small preview, full-screen mask under the dots, or off.
+document.getElementById('view').onclick = (ev) => {
+  const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
+  ev.target.dataset.mode = next;
+  ev.target.textContent = `View: ${next}`;
+  core.events.emit('camview:mode', { mode: next });
+};
 core.events.on('facetrack:face', ({ found }) => { status.textContent = found ? 'running, face found' : 'running, no face'; });
 
 // The tracked parameters, as resolved this frame.
