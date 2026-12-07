@@ -1,0 +1,254 @@
+// Lip sync plugin: moves the mouth with the singing in playing music.
+// Owns the "voice" layer, which adds on top of the expression and tracking
+// layers, so the face keeps its expression while it sings.
+//
+// How it listens: the stereo signal is split into mid (L + R) and side
+// (L - R). Lead vocals are usually mixed to the centre, so per frequency the
+// side level is taken away from the mid level, which keeps much of the voice
+// and drops much of the wide-panned band. From what is left:
+//   loudness in the voice band (200 to 4000 Hz)        -> how far the mouth moves
+//   first formant high or low (550-1000 vs 200-450 Hz) -> jaw wide open (ah) or less
+//   strong upper formants (1800 to 3500 Hz)            -> mouthWide (ee, eh)
+//   weak upper formants                                -> mouthRound (oo, oh)
+//   hiss (4500 to 9000 Hz)                             -> jaw nearly shut, lips wide (s, sh)
+// Loudness is measured against a running peak, so quiet and loud songs both
+// use the whole range.
+//
+// Commands (events it listens for):
+//   lipsync:play   { element }        follow an <audio> or <video> element;
+//                                     its sound still plays through the speakers
+//   lipsync:attach { node }           follow any Web Audio node (not routed to
+//                                     the speakers; the caller does that)
+//   lipsync:stop                      stop following; the mouth closes
+// Announcements (events it emits):
+//   lipsync:status { state, error }   state: listening, stopped, error
+//
+// Options (defaults from config.voice): attack, release, gain, focus, range,
+// fall, floor, fftSize, and readSpectra() for tests: () => { mid, side, binHz } in dB, or null.
+
+// ---------- spectrum -> features ----------
+
+export const BANDS = {
+  voice: [200, 4000],
+  close: [200, 450],    // first formant of closed vowels (ee, oo)
+  open: [550, 1000],    // first formant of open vowels (ah, aa)
+  bright: [1800, 3500], // second and third formants of front vowels (ee, eh)
+  hiss: [4500, 9000],   // s, sh, t
+};
+
+const amp = (db) => (Number.isFinite(db) ? 10 ** (db / 20) : 0);
+
+// mid, side: Float32Array of levels in dB, one per bin (as AnalyserNode gives).
+// focus: how much of the side level to take away from the mid (0 = none).
+// Returns the energy (linear amplitude) in each band, voice-focused.
+export function features(mid, side, binHz, focus = 1) {
+  const out = { voice: 0, close: 0, open: 0, bright: 0, hiss: 0 };
+  for (let i = 1; i < mid.length; i++) {
+    const hz = i * binHz;
+    if (hz > BANDS.hiss[1]) break;
+    const m = amp(mid[i]);
+    const v = side ? Math.max(0, m - focus * amp(side[i])) : m;
+    const e = v * v;
+    for (const band in BANDS) {
+      const [lo, hi] = BANDS[band];
+      if (hz >= lo && hz < hi) out[band] += e;
+    }
+  }
+  for (const band in out) out[band] = Math.sqrt(out[band]);
+  return out;
+}
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smoothstep = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+// Band energies + loudness (0..1) -> mouth parameters. The thresholds come
+// from source-filter vowel spectra with textbook formants (Peterson and
+// Barney), at pitches from 110 to 330 Hz:
+//   open - close (dB):   ah +7..+13, oh +4..+11, eh -9..+1, ee and oo -7..-33
+//   bright - F1 (dB):    ee, eh -13..-33, ah -34..-42, oh -46..-49, oo -43..-56
+const db = (x) => (x > 0 ? 20 * Math.log10(x) : -200);
+
+export function shape(f, level) {
+  const openness = smoothstep(-12, 6, db(f.open) - db(f.close));
+  const bright = db(f.bright) - db(Math.hypot(f.open, f.close));
+  const hiss = f.voice > 0 ? f.hiss / (f.voice + f.hiss) : 0;
+  const sibilant = smoothstep(0.35, 0.6, hiss);      // s, sh, t
+  // The lip shape shows fully on any clear note, even a quieter one;
+  // only the jaw follows the loudness all the way.
+  const lips = smoothstep(0.05, 0.3, level) * (0.6 + 0.4 * level);
+  return {
+    jawOpen: level * (0.45 + 0.55 * openness) * (1 - 0.8 * sibilant),
+    mouthWide: lips * Math.max(smoothstep(-40, -30, bright), 0.6 * sibilant),
+    // Open vowels (ah) can be nearly as dull as oh, so they must be duller still to count as round.
+    mouthRound: lips * smoothstep(-36 - 6 * openness, -42 - 4 * openness, bright) * (1 - sibilant),
+  };
+}
+
+export const LIPSYNC_DEFAULTS = {
+  attack: 0.02,   // seconds for the mouth to open
+  release: 0.12,  // seconds for it to close
+  gain: 1,        // scales every mouth movement
+  focus: 1,       // how strongly to favour the centre of the mix (0 = off)
+  range: 30,      // dB below the running peak that counts as silence
+  fall: 4,        // dB per second the running peak sinks in quiet parts
+  floor: -75,     // dB of the voice band below which it is silence, however quiet the song
+  fftSize: 2048,
+};
+
+const KEYS = ['jawOpen', 'mouthWide', 'mouthRound'];
+
+// ---------- plugin ----------
+
+export default {
+  name: 'lipsync',
+  layer: { priority: 20, mode: 'add' },
+
+  init(ctx) {
+    this.ctx = ctx;
+    const o = ctx.options;
+    const c = ctx.config.voice ?? {};
+    const pick = (key) => o[key] ?? c[key] ?? LIPSYNC_DEFAULTS[key];
+    for (const key of Object.keys(LIPSYNC_DEFAULTS)) this[key] = pick(key);
+    this.readSpectra = o.readSpectra ?? null; // tests replace the audio graph
+
+    this.now = {};
+    this.target = {};
+    for (const key of KEYS) this.now[key] = this.target[key] = 0;
+    this.peak = -Infinity;  // running peak of the voice band, dB
+    this.level = 0;         // 0..1, last loudness
+    this.graph = null;      // audio nodes while listening
+    this.sources = new WeakMap(); // element -> MediaElementSource (one per element, ever)
+    this.state = this.readSpectra ? 'listening' : 'stopped';
+
+    ctx.events.on('lipsync:play', (e = {}) => this.play(e.element));
+    ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node));
+    ctx.events.on('lipsync:stop', () => this.stop());
+  },
+
+  status(state, error) {
+    this.state = state;
+    this.ctx.events.emit('lipsync:status', { state, error });
+  },
+
+  // Follows a media element. Its sound is routed through Web Audio to the
+  // speakers, so it keeps playing as before.
+  play(element) {
+    try {
+      if (!element) throw new Error('lipsync:play needs { element }');
+      const context = this.audioContext ??= new AudioContext();
+      context.resume?.();
+      let source = this.sources.get(element);
+      if (!source) {
+        // An element can only ever have one source node.
+        source = context.createMediaElementSource(element);
+        source.connect(context.destination);
+        this.sources.set(element, source);
+      }
+      this.attach(source);
+    } catch (err) {
+      console.error('[dotface] lipsync could not follow the element', err);
+      this.status('error', err);
+    }
+  },
+
+  // Follows any audio node: splits it into mid and side and analyses both.
+  attach(node) {
+    this.detach();
+    const context = node.context;
+    // Always two channels: a mono source is spread to both, so its side is silent.
+    const input = context.createGain();
+    input.channelCount = 2;
+    input.channelCountMode = 'explicit';
+    input.channelInterpretation = 'speakers';
+    const split = context.createChannelSplitter(2);
+    node.connect(input);
+    input.connect(split);
+
+    const analyser = () => {
+      const a = context.createAnalyser();
+      a.fftSize = this.fftSize;
+      a.smoothingTimeConstant = 0.2;
+      return a;
+    };
+    const mid = analyser();
+    const side = analyser();
+    const gains = [[0, mid, 0.5], [1, mid, 0.5], [0, side, 0.5], [1, side, -0.5]].map(([channel, target, value]) => {
+      const g = context.createGain();
+      g.gain.value = value;
+      split.connect(g, channel);
+      g.connect(target);
+      return g;
+    });
+
+    this.graph = {
+      node, input, split, gains, mid, side,
+      midData: new Float32Array(mid.frequencyBinCount),
+      sideData: new Float32Array(side.frequencyBinCount),
+      binHz: context.sampleRate / this.fftSize,
+    };
+    this.peak = -Infinity;
+    this.status('listening');
+  },
+
+  detach() {
+    const g = this.graph;
+    if (!g) return;
+    this.graph = null;
+    try {
+      g.node.disconnect(g.input);
+      g.input.disconnect();
+      g.split.disconnect();
+      for (const gain of g.gains) gain.disconnect();
+    } catch { /* its audio context is already closed */ }
+  },
+
+  stop() {
+    this.detach();
+    this.readSpectra = null;
+    for (const key of KEYS) this.target[key] = 0;
+    if (this.state !== 'stopped') this.status('stopped');
+  },
+
+  read() {
+    if (this.readSpectra) return this.readSpectra();
+    const g = this.graph;
+    if (!g) return null;
+    g.mid.getFloatFrequencyData(g.midData);
+    g.side.getFloatFrequencyData(g.sideData);
+    return { mid: g.midData, side: g.sideData, binHz: g.binHz };
+  },
+
+  update(dt) {
+    const spectra = this.read();
+    if (spectra) {
+      const f = features(spectra.mid, spectra.side, spectra.binHz, this.focus);
+      const db = f.voice > 0 ? 20 * Math.log10(f.voice) : -Infinity;
+      // Running peak: jumps up at once, sinks slowly in quiet parts.
+      this.peak = Math.max(db, this.peak - this.fall * dt);
+      const lower = Math.max(this.peak - this.range, this.floor);
+      this.level = this.peak > lower ? clamp01((db - lower) / (this.peak - lower)) : 0;
+      // Soft knee: the bottom of the range (backing, hum) stays shut, and
+      // quieter vowels still open the mouth well.
+      const target = shape(f, smoothstep(0.15, 0.75, this.level));
+      for (const key of KEYS) this.target[key] = target[key] * this.gain;
+    }
+
+    for (const key of KEYS) {
+      const tau = this.target[key] > this.now[key] ? this.attack : this.release;
+      const k = tau > 0 ? 1 - Math.exp(-dt / tau) : 1;
+      this.now[key] += (this.target[key] - this.now[key]) * k;
+    }
+  },
+
+  params(out) {
+    for (const key of KEYS) out[key] = this.now[key];
+  },
+
+  dispose() {
+    this.stop();
+    this.audioContext?.close?.();
+  },
+};
