@@ -204,10 +204,14 @@ function applyMouth() {
   status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}${state.note}`;
 }
 
+// The camera button starts the camera, or stops it while it loads or runs.
+let cameraOn = false;
 core.events.on('facetrack:status', ({ state: s, error }) => {
   // A running camera makes this note untrue; other notes (a refused picture) stay.
   if (s === 'running' && state.note.includes('start the camera first')) state.note = '';
   state.camera = error ? `error: ${error.message ?? error}` : s;
+  cameraOn = s === 'loading' || s === 'running';
+  document.getElementById('camera').textContent = cameraOn ? 'Stop camera' : 'Start camera';
   applyMouth();
 });
 core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
@@ -258,7 +262,7 @@ const colourButton = document.getElementById('colour');
 colourButton.onclick = () => core.events.emit('colors:next');
 core.events.on('colors:changed', ({ name }) => { colourButton.textContent = `Colour: ${name}`; });
 
-document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
+document.getElementById('camera').onclick = () => core.events.emit(cameraOn ? 'facetrack:stop' : 'facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
 mouthButton.onclick = () => {
   state.mouth = { auto: 'music', music: 'camera', camera: 'auto' }[state.mouth];
@@ -316,9 +320,17 @@ core.start();
   results.push(['the button with the camera stopped says why, at once, and changes nothing',
     status.textContent.includes('start the camera first') && me.textContent === 'Make me the singer' && dots.person == null]);
   // Starting the camera makes that note untrue, so it goes. (A fake status; stopped puts it back.)
+  const cameraButton = document.getElementById('camera');
+  let stops = 0;
+  const stopListen = core.events.on('facetrack:stop', () => stops++);
   core.events.emit('facetrack:status', { state: 'running' });
   results.push(['...and the note goes when the camera runs', !status.textContent.includes('start the camera first')]);
+  const running = cameraButton.textContent;
+  cameraButton.click();
   core.events.emit('facetrack:status', { state: 'stopped' });
+  stopListen();
+  results.push(['the camera button says Stop camera while it runs, a click stops it, and stopped says Start camera',
+    running === 'Stop camera' && stops === 1 && cameraButton.textContent === 'Start camera']);
   state.note = '';
   applyMouth();
   results.push(['...and the status line is as before the click', status.textContent === 'camera stopped · music stopped · mouth from camera']);
