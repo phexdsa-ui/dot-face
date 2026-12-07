@@ -13,6 +13,8 @@
 import { ANCHORS } from './src/face/person/anchors.js';
 import { createInterp } from './src/face/person/interp.js';
 import { createConfig } from './src/config.js';
+import { SURFACE } from './src/face/rig/surface.js';
+import { fitAnchors } from './src/face/person/fit.js';
 
 const lines = [];
 let failed = 0;
@@ -23,6 +25,29 @@ const check = (label, ok) => {
 const near = (x, y, eps = 0.02) => Math.abs(x - y) <= eps;
 
 const cfg = createConfig().person;
+// Landmarks of a made up person: the built-in anchors plus move(anchor, i) in
+// world units, turned by yaw (about y) then roll (about z), scaled to pixels,
+// centred in the picture, written back as normalised MediaPipe values.
+function fakeLandmarks(move, { width = 640, height = 480, scale = 200, roll = 0, yaw = 0, mirror = false } = {}) {
+  const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  const q = [0, 0, 0];
+  const [cy, sy, cr, sr] = [Math.cos(yaw), Math.sin(yaw), Math.cos(roll), Math.sin(roll)];
+  ANCHORS.forEach((a, i) => {
+    SURFACE.neutral(q, a.u, a.v);
+    const m = move(a, i);
+    let [x, y, z] = [q[0] + m[0], q[1] + m[1], q[2] + m[2]];
+    [x, y] = [cr * x - sr * y, sr * x + cr * y];
+    [x, z] = [cy * x + sy * z, -sy * x + cy * z];
+    const X = width / 2 + scale * x;
+    lm[a.landmark] = { x: mirror ? 1 - X / width : X / width, y: 0.5 - (scale * y) / height, z: (-scale * z) / width };
+  });
+  return lm;
+}
+const none = () => [0, 0, 0];
+const wide = (a) => [Math.sign(a.u) * 0.03, 0, 0];
+const S = SURFACE.scale;
+const opt = { width: 640, height: 480, limit: cfg.limit };
+
 check('anchors: about 40, each with a landmark index', ANCHORS.length >= 34 && ANCHORS.length <= 48
   && ANCHORS.every((a) => Number.isInteger(a.landmark) && a.landmark >= 0 && a.landmark < 478));
 check('anchors: both halves of the face', ANCHORS.some((a) => a.u < -0.1) && ANCHORS.some((a) => a.u > 0.1));
@@ -40,6 +65,37 @@ at(o, 5, 5);
 check('interp: nothing far from all points', Math.hypot(o[0], o[1], o[2]) < 1e-3);
 at(o, 0.3, 0.1); const p = [...o]; at(o, 0.301, 0.1);
 check('interp: smooth, no jump between neighbours', Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < 0.01);
+
+let f = fitAnchors(fakeLandmarks(none), opt);
+check('fit: the built-in face has no differences', f.diff.every((d) => Math.abs(d) < 1e-3));
+check('fit: ...and no turn', Math.abs(f.turn.yaw) < 1e-3 && Math.abs(f.turn.roll) < 1e-3);
+
+f = fitAnchors(fakeLandmarks(wide), opt);
+const g = fitAnchors(fakeLandmarks(wide, { scale: 120, roll: 0.1 }), opt);
+check('fit: a tilted, smaller copy gives the same differences', f.diff.every((d, i) => near(d, g.diff[i], 2e-3)));
+check('fit: ...and reports the tilt', near(Math.abs(g.turn.roll), 0.1, 0.01));
+const iR = ANCHORS.findIndex((a) => a.u > 0.3), iL = ANCHORS.findIndex((a) => a.u < -0.3);
+check('fit: a wider face moves the sides apart', f.diff[iR * 3] > 0.005 && f.diff[iL * 3] < -0.005);
+
+f = fitAnchors(fakeLandmarks(() => [0, 0, 0], { yaw: 0.4 }), opt);
+check('fit: a turned head is reported as yaw', near(Math.abs(f.turn.yaw), 0.4, 0.03));
+
+f = fitAnchors(fakeLandmarks((a, i) => (i === 3 ? [2, 0, 0] : [0, 0, 0])), opt);
+check('fit: one wild landmark is cut to the limit',
+  Math.hypot(f.diff[9], f.diff[10], f.diff[11]) <= cfg.limit + 1e-6);
+
+const px = [0, 0]; const w = [0, 0, 0];
+f = fitAnchors(fakeLandmarks(none), opt);
+SURFACE.neutral(w, 0, 0);
+f.toPicture(px, w[0], w[1], w[2]);
+check('fit: toPicture puts the face middle near the picture middle', near(px[0], 320, 40) && near(px[1], 240, 80));
+
+check('fit: a list without iris points (468) is refused when an anchor needs them, never NaN', (() => {
+  const r = fitAnchors(fakeLandmarks(none).slice(0, 468), opt);
+  return r === null || r.diff.every(Number.isFinite);
+})());
+check('fit: no landmarks, or a picture of size zero, is refused',
+  fitAnchors(null, opt) === null && fitAnchors(fakeLandmarks(none), { ...opt, width: 0 }) === null);
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
