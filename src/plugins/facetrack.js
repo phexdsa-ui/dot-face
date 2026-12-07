@@ -153,9 +153,28 @@ async function defaultOpenVideo() {
   const video = document.createElement('video');
   video.playsInline = true;
   video.muted = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('muted', '');
   video.srcObject = stream;
-  await video.play();
+  // Phones can leave play() hanging, for example while another video plays
+  // on the page. Don't wait on it forever: a picture arriving is enough.
+  const playing = video.play().catch(() => {});
+  await Promise.race([playing, wait(3000)]);
+  if (video.readyState < 2) {
+    await Promise.race([new Promise((resolve) => video.addEventListener('loadeddata', resolve, { once: true })), wait(5000)]);
+  }
+  if (video.readyState < 2) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error('the camera gave no picture');
+  }
   return video;
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Rejects if the promise takes longer than ms, so a stuck start can be retried.
+function within(promise, ms, what) {
+  return Promise.race([promise, wait(ms).then(() => { throw new Error(`${what} did not answer in ${ms / 1000} s`); })]);
 }
 
 function defaultCloseVideo(video) {
@@ -227,10 +246,11 @@ export default {
     if (this.state === 'loading' || this.state === 'running') return;
     const session = ++this.session;
     this.status('loading');
+    const opening = this.video ? null : this.openVideo();
     try {
       const [landmarker, video] = await Promise.all([
-        this.landmarker ?? this.createLandmarker(),
-        this.video ?? this.openVideo(),
+        this.landmarker ?? within(this.createLandmarker(), 60000, 'the face model'),
+        this.video ?? within(opening, 20000, 'the camera'),
       ]);
       this.landmarker = landmarker;
       this.video = video;
@@ -238,6 +258,8 @@ export default {
       this.lastVideoTime = -1;
       this.status('running');
     } catch (err) {
+      // A camera that opens after giving up is closed again.
+      opening?.then((v) => { if (v !== this.video) this.closeVideo(v); }, () => {});
       if (session !== this.session) return;
       console.error('[dotface] facetrack could not start', err);
       this.release();
@@ -320,6 +342,8 @@ export default {
   },
 
   update(dt) {
+    // A paused camera picture (a phone may pause it) is started again.
+    if (this.state === 'running' && this.video?.paused && this.video.play) this.video.play().catch(() => {});
     if (this.state === 'running') {
       this.sinceDetect += dt;
       if (this.sinceDetect >= 1 / this.fps) {

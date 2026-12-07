@@ -225,7 +225,7 @@ const check = (label, ok) => {
   });
   core2.events.emit('facetrack:start'); // prints one error in the console, as intended
   await settle(); await settle();
-  check('a failed start is reported and the camera released', errors === 1 && closedVideo === 3);
+  check(`a failed start is reported and the camera released (${closedVideo})`, errors === 1 && closedVideo === 4); // 3 earlier, plus the camera this start opened
 
 }
 
