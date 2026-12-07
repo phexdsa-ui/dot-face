@@ -29,12 +29,21 @@
   .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
              padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
+  #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 10px; }
+  .card { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+          background: #050b14; color: var(--fg); text-decoration: none; }
+  .card:hover, .card:focus { border-color: var(--accent); }
+  .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #000; }
+  .card div { padding: 8px 10px 10px; }
+  .card b { display: block; font-size: 15px; }
+  .card span { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
   #frame { position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; border: 0; }
 </style>
 <main>
   <h1>dotface tests</h1>
   <p class="sub">Tap a name to open its page. "Run" opens it out of sight and reports its result.
     New pages go at the top of <code>tests.js</code>.</p>
+  <div id="cards"></div>
   <div id="bar">
     <button id="runAll">Run all</button>
     <span id="summary"></span>
@@ -188,6 +197,19 @@ runAllButton.onclick = async () => {
 };
 
 // ---------- the lists ----------
+
+// Cards: the pages to play with, in list order, so new ones come first.
+const cards = document.getElementById('cards');
+for (const t of TESTS.filter((t) => t.card)) {
+  const a = document.createElement('a');
+  a.className = 'card';
+  a.href = t.file;
+  a.innerHTML = '<img alt="" loading="lazy"><div><b></b><span></span></div>';
+  a.querySelector('img').src = t.card;
+  a.querySelector('b').textContent = t.title;
+  a.querySelector('span').textContent = t.about ?? '';
+  cards.append(a);
+}
 
 section('Newest', 'The latest pages, newest first', TESTS.slice(0, NEWEST), { tag: 'new' });
 for (const g of GROUPS) section(g.label, g.about, TESTS.filter((t) => t.group === g.id));
