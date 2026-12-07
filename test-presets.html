@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface presets test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button { margin: 0 2px; padding: 4px 10px; }
+  #bar button.on { background: #6af; }
+  #bar input { vertical-align: middle; width: 160px; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<div id="bar">
+  <span id="buttons"></span>
+  &nbsp; intensity <input id="intensity" type="range" min="0" max="1" step="0.01" value="1">
+</div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createRng } from './src/core/rng.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createSampler } from './src/face/regions.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import { PRESETS, PRESET_NAMES } from './src/plugins/presets.js';
+
+const rig = createRig();
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+
+// ---------- checks ----------
+const problems = [];
+const expected = ['neutral', 'joy', 'sadness', 'anger', 'surprise', 'fear', 'disgust'];
+for (const name of expected) if (!PRESETS[name]) problems.push(`preset "${name}" is missing`);
+if (Object.keys(PRESETS.neutral?.params ?? {}).length) problems.push('neutral should not set any parameter');
+
+for (const name of PRESET_NAMES) {
+  const preset = PRESETS[name];
+  if (!preset.label) problems.push(`${name}: label is missing`);
+  if (!Array.isArray(preset.mood) || preset.mood.length !== 2 || preset.mood.some((m) => !(m >= -1 && m <= 1))) {
+    problems.push(`${name}: mood must be two numbers from -1 to 1`);
+  }
+  for (const [param, value] of Object.entries(preset.params)) {
+    const p = PARAMS[param];
+    if (!p) problems.push(`${name}: unknown parameter "${param}"`);
+    else if (!(value >= p.min && value <= p.max)) problems.push(`${name}: ${param} = ${value} is outside ${p.min}..${p.max}`);
+  }
+}
+for (let i = 0; i < PRESET_NAMES.length; i++) {
+  for (let j = i + 1; j < PRESET_NAMES.length; j++) {
+    const a = PRESETS[PRESET_NAMES[i]].mood;
+    const b = PRESETS[PRESET_NAMES[j]].mood;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2) {
+      problems.push(`${PRESET_NAMES[i]} and ${PRESET_NAMES[j]} sit too close on the mood pad`);
+    }
+  }
+}
+
+// Shape of each preset on a fixed set of dots, head pose left out, so the
+// comparison is about the face only.
+const M = 3000;
+const SIZE = rig.recordSize;
+const record = new Float32Array(M * SIZE);
+const sampler = createSampler();
+const rng = createRng(11);
+const spot = { feature: 0, a: 0, b: 0, region: 0 };
+for (let i = 0; i < M; i++) {
+  sampler.spawn(rng, spot);
+  rig.bind(record, i * SIZE, spot.feature, spot.a, spot.b);
+}
+const shape = {};
+for (const name of PRESET_NAMES) {
+  const params = { ...neutral, ...PRESETS[name].params, headYaw: 0, headPitch: 0, headRoll: 0 };
+  shape[name] = new Float32Array(M * 3);
+  rig.pose(params);
+  rig.placeAll(shape[name], record, M);
+}
+const mm = 115 / HEAD_FORM.scale;
+// Largest distance by which any single dot differs between two shapes.
+const differ = (p, q) => {
+  let most = 0;
+  for (let i = 0; i < M * 3; i += 3) {
+    most = Math.max(most, Math.hypot(p[i] - q[i], p[i + 1] - q[i + 1], p[i + 2] - q[i + 2]));
+  }
+  return most * mm;
+};
+
+let text = 'largest dot movement from neutral\n';
+let closest = { value: Infinity, pair: '' };
+for (let i = 0; i < PRESET_NAMES.length; i++) {
+  const a = PRESET_NAMES[i];
+  if (a !== 'neutral') text += `${a.padEnd(9)} ${differ(shape[a], shape.neutral).toFixed(1).padStart(5)} mm\n`;
+  for (let j = i + 1; j < PRESET_NAMES.length; j++) {
+    const b = PRESET_NAMES[j];
+    const d = differ(shape[a], shape[b]);
+    if (d < closest.value) closest = { value: d, pair: `${a} / ${b}` };
+    if (d < 3) problems.push(`${a} and ${b} look almost the same (differ by ${d.toFixed(1)} mm at most)`);
+  }
+}
+text += `\nmost alike: ${closest.pair} (${closest.value.toFixed(1)} mm)\n\n`;
+text += problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems';
+document.getElementById('out').textContent = text;
+
+// ---------- live face ----------
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3 });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+const layer = core.layers.add('expression');
+const intensity = document.getElementById('intensity');
+const buttons = {};
+let current = 'neutral';
+
+function show(name) {
+  current = name;
+  layer.clear();
+  const k = Number(intensity.value);
+  for (const [param, value] of Object.entries(PRESETS[name].params)) layer.set(param, value * k);
+  for (const [key, button] of Object.entries(buttons)) button.classList.toggle('on', key === name);
+}
+
+for (const name of PRESET_NAMES) {
+  const button = document.createElement('button');
+  button.textContent = PRESETS[name].label;
+  button.addEventListener('click', () => show(name));
+  document.getElementById('buttons').append(button);
+  buttons[name] = button;
+}
+intensity.addEventListener('input', () => show(current));
+show('neutral');
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(dots.system);
+core.use(renderer.system);
+core.start();
+</script>
