@@ -1,0 +1,123 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface eyes test</title>
+<pre id="out"></pre>
+<script type="module">
+import { LAYOUT as L, FEATURE_ID as F, SKIN } from './src/face/regions.js';
+import { PARAMS } from './src/face/params.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
+import { createRig } from './src/face/rig.js';
+
+const rig = createRig();
+const SIZE = rig.recordSize;
+const mm = 115 / HEAD_FORM.scale; // millimetres per world unit, for a 230 mm head
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+const eu = L.eye.center[0];
+const top = L.eye.center[1] + L.eye.upper;
+const bottom = L.eye.center[1] - L.eye.lower;
+const rv = L.eye.iris.rv;
+
+// name: [feature, a, b]
+const probes = {
+  upperMid: [F.upperLidR, 0.5, 0],
+  lowerMid: [F.lowerLidR, 0.5, 0],
+  upperQuarter: [F.upperLidR, 0.25, 0],
+  lowerQuarter: [F.lowerLidR, 0.25, 0],
+  upperCorner: [F.upperLidR, 0, 0],
+  irisTop: [F.irisR, 0.25, 0],
+  irisBottom: [F.irisR, 0.75, 0],
+  irisR: [F.irisR, 0, rv],          // centre of the viewer's right iris
+  irisL: [F.irisL, 0, rv],
+  upperMidL: [F.upperLidL, 0.5, 0],
+  skinAbove: [SKIN, eu, top + 0.01],
+  skinFarAbove: [SKIN, eu, top + 0.1],
+  skinBelow: [SKIN, eu, bottom - 0.02],
+  noseTip: [SKIN, 0, L.nose.tip[1]],
+  mouth: [SKIN, 0, L.mouth.center[1]],
+};
+const names = Object.keys(probes);
+const index = Object.fromEntries(names.map((name, i) => [name, i]));
+const record = new Float32Array(names.length * SIZE);
+names.forEach((name, i) => rig.bind(record, i * SIZE, ...probes[name]));
+
+const posed = (change) => {
+  const out = new Float32Array(names.length * 3);
+  rig.pose({ ...neutral, ...change });
+  rig.placeAll(out, record, names.length);
+  return out;
+};
+const rest = posed({});
+const at = (set, name) => set.subarray(index[name] * 3, index[name] * 3 + 3);
+const gap = (set, a, b) => Math.hypot(...[0, 1, 2].map((k) => at(set, a)[k] - at(set, b)[k])) * mm;
+const moved = (set, name) => Math.hypot(...[0, 1, 2].map((k) => at(set, name)[k] - at(rest, name)[k])) * mm;
+const up = (set, name) => (at(set, name)[1] - at(rest, name)[1]) * mm;
+const right = (set, name) => (at(set, name)[0] - at(rest, name)[0]) * mm;
+
+const problems = [];
+const expect = (ok, message) => { if (!ok) problems.push(message); };
+const between = (x, lo, hi) => x >= lo && x <= hi;
+
+expect(rig.slotsInUse >= 5, `only ${rig.slotsInUse} slots have a deformer: check the change to rig.js`);
+
+// ---------- eyeClose ----------
+const closed = posed({ eyeClose: 1 });
+expect(gap(closed, 'upperMid', 'lowerMid') < 2.5, 'close: lids should meet in the middle');
+expect(gap(closed, 'upperQuarter', 'lowerQuarter') < 2.5, 'close: lids should meet at a quarter');
+expect(moved(closed, 'upperCorner') < 0.2, 'close: the corner of the eye should not move');
+expect(up(closed, 'upperMid') < -6, 'close: upper lid should come down by more than 6 mm');
+expect(between(up(closed, 'lowerMid'), 0.5, 3), 'close: lower lid should rise slightly');
+expect(Math.abs(at(closed, 'irisTop')[1] - at(closed, 'irisBottom')[1]) * mm < 1, 'close: iris should be squashed flat');
+expect(up(closed, 'skinAbove') < -5, 'close: skin just above the lid should follow it');
+expect(moved(closed, 'skinFarAbove') < 0.2, 'close: skin near the brow should not move');
+expect(moved(closed, 'noseTip') < 0.01 && moved(closed, 'mouth') < 0.01, 'close: nose and mouth should not move');
+const half = posed({ eyeClose: 0.5 });
+expect(between(up(half, 'upperMid') / up(closed, 'upperMid'), 0.45, 0.55), 'close: half strength should move the lid halfway');
+
+// Left eye mirrors the right.
+const mirrorError = Math.hypot(
+  at(closed, 'upperMidL')[0] + at(closed, 'upperMid')[0],
+  at(closed, 'upperMidL')[1] - at(closed, 'upperMid')[1],
+  at(closed, 'upperMidL')[2] - at(closed, 'upperMid')[2],
+) * mm;
+expect(mirrorError < 0.01, 'close: left eye should mirror the right');
+
+// ---------- eyeWide ----------
+const wide = posed({ eyeWide: 1 });
+expect(between(up(wide, 'upperMid'), 1.5, 4), 'wide: upper lid should rise by 1.5 to 4 mm');
+expect(between(up(wide, 'lowerMid'), -1.5, -0.3), 'wide: lower lid should drop slightly');
+expect(moved(wide, 'irisR') < 0.01, 'wide: iris should not move');
+
+// ---------- eyeSquint ----------
+const squint = posed({ eyeSquint: 1 });
+expect(between(up(squint, 'lowerMid'), 1.5, 3.5), 'squint: lower lid should rise by 1.5 to 3.5 mm');
+expect(between(up(squint, 'upperMid'), -2.5, -0.8), 'squint: upper lid should drop slightly');
+expect(up(squint, 'skinBelow') > 0.5, 'squint: skin under the eye should push up');
+
+// ---------- gaze ----------
+const lookRight = posed({ gazeX: 1 });
+const lookLeft = posed({ gazeX: -1 });
+const lookUp = posed({ gazeY: 1 });
+expect(between(right(lookRight, 'irisR'), 3, 8) && between(right(lookRight, 'irisL'), 3, 8), 'gazeX: both irises should move 3 to 8 mm to the viewer\'s right');
+expect(right(lookLeft, 'irisR') < -3 && right(lookLeft, 'irisL') < -3, 'gazeX: negative values should look the other way');
+expect(moved(lookRight, 'upperMid') < 0.01, 'gazeX: lids should not move');
+expect(between(up(lookUp, 'irisR'), 1.5, 4) && between(up(lookUp, 'irisL'), 1.5, 4), 'gazeY: both irises should move up by 1.5 to 4 mm');
+expect(up(lookUp, 'upperMid') > 0.3, 'gazeY: upper lid should follow the gaze a little');
+
+// Dots away from the eyes must not be touched by any eye slot.
+expect(record[index.noseTip * SIZE + rig.RECORD.MASK] === 0, 'nose tip should not be bound to any eye slot');
+
+let text = 'movement in mm          up      right\n';
+const row = (label, set, name) => {
+  text += `${label.padEnd(20)} ${up(set, name).toFixed(1).padStart(6)} ${right(set, name).toFixed(1).padStart(8)}\n`;
+};
+row('close: upper lid', closed, 'upperMid');
+row('close: lower lid', closed, 'lowerMid');
+row('wide: upper lid', wide, 'upperMid');
+row('squint: lower lid', squint, 'lowerMid');
+row('gazeX: right iris', lookRight, 'irisR');
+row('gazeX: left iris', lookRight, 'irisL');
+row('gazeY: right iris', lookUp, 'irisR');
+text += `\nlid gap when closed: ${gap(closed, 'upperMid', 'lowerMid').toFixed(1)} mm\n\n`;
+text += problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems';
+document.getElementById('out').textContent = text;
+</script>
