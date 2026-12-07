@@ -240,7 +240,7 @@ bgFile.onchange = () => {
 const me = document.getElementById('me');
 let timer = 0;
 me.onclick = () => {
-  if (dots.person) return core.events.emit('person:reset');
+  if (dots.person || state.camera !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown
   clearInterval(timer);
   let left = config.person.countdown;
   const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
@@ -311,4 +311,17 @@ core.use({
 window.__params = core.ctx.params;
 applyMouth();
 core.start();
+
+// A click with the camera stopped says why at once; the button and the face stay as they were.
+{
+  me.click();
+  const ok = status.textContent.includes('start the camera first') && me.textContent === 'Make me the singer' && dots.person == null;
+  const out = document.getElementById('out');
+  const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} the button with the camera stopped says why, at once, and changes nothing`);
+  const failed = lines.filter((l) => l.startsWith('FAIL')).length;
+  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+  out.textContent = lines.join('\n');
+  out.classList.toggle('done', !failed);
+}
 </script>

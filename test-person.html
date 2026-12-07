@@ -375,9 +375,11 @@ core.use(camview, { canvas, mode: 'small' });
 const status = document.getElementById('status');
 const me = document.getElementById('me');
 let timer = 0;
+let cameraState = 'stopped';
+core.events.on('facetrack:status', (e) => { cameraState = e.state; });
 document.getElementById('start').onclick = () => core.events.emit('facetrack:start');
 me.onclick = () => {
-  if (dots.person) return core.events.emit('person:reset');
+  if (dots.person || cameraState !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown
   clearInterval(timer);
   let left = config.person.countdown;
   status.textContent = `hold still, look straight: ${left}`;
