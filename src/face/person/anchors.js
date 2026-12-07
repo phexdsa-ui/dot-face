@@ -1,9 +1,10 @@
 // Measuring points on the face map, each tied to the same place on the
 // MediaPipe Face Mesh (478 points with iris). Data only.
 //
-// ANCHORS: array of { name, u, v, landmark }. u, v come from LAYOUT, u signed:
+// ANCHORS: array of { name, u, v, landmark, partner }. u, v come from LAYOUT, u signed:
 // u < 0 is the viewer's left, u > 0 the viewer's right; midline points (u = 0)
-// are listed once. Names end in L or R for that side.
+// are listed once. Names end in L or R for that side. partner is the index of
+// the same point on the other side (a midline point is its own partner).
 // Convention: the camera picture is not mirrored. The subject's right eye
 // (mesh 33, 133) is on the picture's left, which is the viewer's left (u < 0).
 //
@@ -14,11 +15,12 @@ import { LAYOUT as L } from '../regions/layout.js';
 
 const list = [];
 // Midline point.
-const mid = (name, [u, v], landmark) => list.push({ name, u, v, landmark });
+const mid = (name, [u, v], landmark) => list.push({ name, u, v, landmark, partner: list.length });
 // Pair: viewer's left (u < 0) with landmark lm[0], viewer's right with lm[1].
 const pair = (name, [u, v], lm) => {
-  list.push({ name: `${name}L`, u: -u, v, landmark: lm[0] });
-  list.push({ name: `${name}R`, u, v, landmark: lm[1] });
+  const i = list.length;
+  list.push({ name: `${name}L`, u: -u, v, landmark: lm[0], partner: i + 1 });
+  list.push({ name: `${name}R`, u, v, landmark: lm[1], partner: i });
 };
 
 pair('eyeInner', L.eye.inner, [133, 362]);

@@ -55,7 +55,8 @@ const cfg = createConfig().person;
 // Landmarks of a made up person: the built-in anchors plus move(anchor, i) in
 // world units, turned by yaw (about y) then roll (about z), scaled to pixels,
 // centred in the picture, written back as normalised MediaPipe values.
-function fakeLandmarks(move, { width = 640, height = 480, scale = 200, roll = 0, yaw = 0, mirror = false } = {}) {
+// Always a raw camera picture: the subject's right side on the picture's left.
+function fakeLandmarks(move, { width = 640, height = 480, scale = 200, roll = 0, yaw = 0 } = {}) {
   const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
   const q = [0, 0, 0];
   const [cy, sy, cr, sr] = [Math.cos(yaw), Math.sin(yaw), Math.cos(roll), Math.sin(roll)];
@@ -66,7 +67,7 @@ function fakeLandmarks(move, { width = 640, height = 480, scale = 200, roll = 0,
     [x, y] = [cr * x - sr * y, sr * x + cr * y];
     [x, z] = [cy * x + sy * z, -sy * x + cy * z];
     const X = width / 2 + scale * x;
-    lm[a.landmark] = { x: mirror ? 1 - X / width : X / width, y: 0.5 - (scale * y) / height, z: (-scale * z) / width };
+    lm[a.landmark] = { x: X / width, y: 0.5 - (scale * y) / height, z: (-scale * z) / width };
   });
   return lm;
 }
@@ -117,14 +118,25 @@ SURFACE.neutral(w, 0, 0);
 f.toPicture(px, w[0], w[1], w[2]);
 check('fit: toPicture puts the face middle near the picture middle', near(px[0], 320, 40) && near(px[1], 240, 80));
 
-const fm = fitAnchors(fakeLandmarks(none, { mirror: true }), { ...opt, mirror: true });
-check('fit: a mirrored capture fitted with mirror gives no differences', fm.diff.every((d) => Math.abs(d) < 1e-3));
+// Mirror: the dot face is the person's mirror image. The picture stays raw.
+const fm = fitAnchors(fakeLandmarks(none), { ...opt, mirror: true });
+check('fit: a raw built-in face fitted with mirror gives no differences', fm.diff.every((d) => Math.abs(d) < 1e-3));
+check('fit: ...and no turn', Math.abs(fm.turn.yaw) < 1e-3 && Math.abs(fm.turn.pitch) < 1e-3 && Math.abs(fm.turn.roll) < 1e-3);
 const sideW = [0, 0, 0], pu = [0, 0], pm = [0, 0];
 SURFACE.neutral(sideW, 0.4, 0);
 fitAnchors(fakeLandmarks(none), opt).toPicture(pu, sideW[0], sideW[1], sideW[2]);
 fm.toPicture(pm, sideW[0], sideW[1], sideW[2]);
-check('fit: with mirror, toPicture lands on the other side of the picture middle (original picture)',
+check('fit: with mirror, toPicture lands on the other side of the picture middle (raw picture)',
   Math.abs(pu[0] - 320) > 20 && near(pm[0], 640 - pu[0], 1) && near(pm[1], pu[1], 1));
+{
+  const jR = ANCHORS.findIndex((a) => a.name === 'jawCornerR'), jL = ANCHORS.findIndex((a) => a.name === 'jawCornerL');
+  const out = (a) => (a.name === 'jawCornerR' ? [0.03, 0, 0] : [0, 0, 0]);
+  const plain = fitAnchors(fakeLandmarks(out), opt), mirrored = fitAnchors(fakeLandmarks(out), { ...opt, mirror: true });
+  const dR = plain.diff.subarray(jR * 3, jR * 3 + 3), dL = mirrored.diff.subarray(jL * 3, jL * 3 + 3);
+  check('fit: with mirror, a side anchor\'s difference shows on the other side, mirrored in x',
+    dR[0] > 0.01 && near(dL[0], -dR[0], 1e-3) && near(dL[1], dR[1], 1e-3) && near(dL[2], dR[2], 1e-3)
+    && Math.hypot(...mirrored.diff.subarray(jR * 3, jR * 3 + 3)) < 0.01);
+}
 
 check('fit: a list without iris points (468) is refused when an anchor needs them, never NaN', (() => {
   const r = fitAnchors(fakeLandmarks(none).slice(0, 468), opt);
@@ -152,10 +164,10 @@ let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
 colorAt(c, -0.3, 0); const left = [...c]; colorAt(c, 0.3, 0);
 check('colour: picture left lands on the viewer\'s left of the face', left[0] > left[1] && c[1] > c[0]);
 
-const flipped = fitAnchors(fakeLandmarks(none, { mirror: true }), { ...opt, mirror: true });
+const flipped = fitAnchors(fakeLandmarks(none), { ...opt, mirror: true });
 colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]), flipped);
-colorAt(c, -0.3, 0);
-check('colour: with mirror on, picture left lands on the viewer\'s right', c[1] > c[0]);
+colorAt(c, 0.3, 0); const right = [...c]; colorAt(c, -0.3, 0);
+check('colour: with mirror on, the raw picture\'s left lands on the viewer\'s right', right[0] > right[1] && c[1] > c[0]);
 
 for (const [name, rgb] of [['dark', [60, 40, 30]], ['light', [240, 210, 190]]]) {
   colorAt = bake(() => rgb);
@@ -347,6 +359,11 @@ check('plugin: a frame after the time is up is not taken', fake.person === null)
 
 core6.events.emit('person:set', { landmarks: fakeLandmarks(wide), image: pic, mirror: false });
 check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
+
+core6.events.emit('person:reset');
+core6.events.emit('person:capture');
+core6.events.emit('facetrack:frame', { landmarks: fakeLandmarks(wide), mirror: true, video: {}, scores: {} });
+check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
 
 // Task 7: the shape.
 const { SKIN } = await import('./src/face/regions.js');

@@ -1,7 +1,10 @@
 // Lays a person's face landmarks onto the built-in face. Pure maths.
 //
 // fitAnchors(landmarks, { width, height, mirror, limit, surface, anchors })
-//   landmarks: MediaPipe list of { x, y, z }, normalised, y down, z in picture widths.
+//   landmarks: MediaPipe list of { x, y, z }, normalised, y down, z in picture widths,
+//              always from the raw (unmirrored) camera picture.
+//   mirror:    the dot face becomes the person's mirror image, as in a mirrored
+//              preview: x is flipped and each anchor takes its partner's landmark.
 //   Returns null when the input is unusable (missing list, missing or
 //   non finite value, size not above 0). Else { diff, turn, toPicture }:
 //   diff:  Float32Array n * 3, person minus built-in per anchor, in head units,
@@ -9,8 +12,8 @@
 //          each vector cut to length `limit`.
 //   turn:  { yaw, pitch, roll } in radians, the rotation the fit removed
 //          (same angle order and signs as poseFromMatrix in plugins/facetrack.js).
-//   toPicture(out, x, y, z): a world point of the built-in face to picture
-//          pixels [px, py].
+//   toPicture(out, x, y, z): a world point of the built-in face to pixels
+//          [px, py] of the raw picture, also under mirror.
 // The fit is a least squares similarity (scale, rotation, shift) from the
 // built-in anchors to the person's, found with Horn's quaternion method.
 
@@ -78,7 +81,7 @@ export function fitAnchors(landmarks, {
   const A = [], P = []; // built-in (world units) and person (picture pixels, head axes)
   const tmp = [0, 0, 0];
   for (const a of anchors) {
-    const l = landmarks[a.landmark];
+    const l = landmarks[mirror && a.partner !== undefined ? anchors[a.partner].landmark : a.landmark];
     if (!l) return null;
     const p = [((mirror ? 1 - l.x : l.x)) * width, -l.y * height, -l.z * width];
     if (!p.every(Number.isFinite)) return null;
