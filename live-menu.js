@@ -310,7 +310,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   }
 
   const onKey = (e) => {
-    if (e.key !== 'Escape' || opened === null || !sheets[opened].checkVisibility()) return;
+    if (e.key !== 'Escape' || opened === null || !(sheets[opened].checkVisibility?.() ?? true)) return; // Safari before 17.4 lacks it
     open(null);
     e.preventDefault();
     e.stopImmediatePropagation(); // the sheet took the key: fullscreen stays

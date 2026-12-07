@@ -186,6 +186,13 @@ const check = (label, ok) => {
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   check('menu: Esc with no sheet open is left alone', escBelow === 1);
   removeEventListener('keydown', below);
+  // Safari before 17.4 has no checkVisibility: Esc must still close the sheet, not throw.
+  menu.open('look');
+  const oldSheet = parent.querySelector('.menu-sheet:not([hidden])');
+  oldSheet.checkVisibility = undefined;
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  delete oldSheet.checkVisibility;
+  check('menu: Esc closes the sheet where the browser has no checkVisibility', menu.opened === null);
   menu.open('you');
   parent.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   check('menu: a pointer down outside the sheet and tabs closes it', menu.opened === null);
