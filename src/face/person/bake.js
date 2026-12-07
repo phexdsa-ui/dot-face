@@ -1,26 +1,43 @@
 // Bakes one camera picture into a colour map over the face map.
 //
-// bakeColors(image, { toPicture, residual, size, base, surface }) -> colorAt(out, u, v, feature)
+// bakeColors(image, { toPicture, residual, size, base, maxGain, surface }) -> colorAt(out, u, v, feature)
 //   image:     { width, height, data } as an ImageData (RGBA bytes).
 //   toPicture: from fitAnchors, world point -> picture pixels.
 //   residual:  (out, u, v) the person's offset in head units, or null.
 //   size:      cells per side. The map covers u -1.15..1.15, v -1..1.
 //   base:      the built-in dot colour [r, g, b].
+//   maxGain:   the largest skin gain (config.person.maxGain).
 // colorAt writes r, g, b in 0..1 into out.
-//   Skin: the picture's colour times one gain for the whole face, so the mean
-//   skin luminance equals that of base. Clamped to 0..1.
+//   Skin: the picture's colour times one gain for the whole face. The gain
+//   brings the median luminance of the face skin to that of base, at most
+//   maxGain. Each seen cell counts by the skin density of the face map, so
+//   hair, the room, beard, brows and glasses do not pull it. Where the
+//   largest channel would pass 1, the colour is divided by it: the hue stays.
 //   Other features: tint only. Scaled to the luminance of base; where that
 //   would pass 1, the colour is blended towards white instead. A colour too
 //   dark for a tint (luminance under 0.02) becomes base.
 // Cells outside the picture or facing away take the nearest seen cell.
 
 import { SURFACE } from '../rig/surface.js';
-import { SKIN } from '../regions.js';
+import { SKIN, density } from '../regions.js';
 
 const U_MAX = 1.15, V_MAX = 1;
 const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-export function bakeColors(image, { toPicture, residual = null, size, base, surface = SURFACE }) {
+// The luminance below which half of the weight lies.
+function weightedMedian(lums, weights) {
+  const order = [...lums.keys()].sort((a, b) => lums[a] - lums[b]);
+  let total = 0;
+  for (const w of weights) total += w;
+  let acc = 0;
+  for (const k of order) {
+    acc += weights[k];
+    if (acc >= total / 2) return lums[k];
+  }
+  return 0;
+}
+
+export function bakeColors(image, { toPicture, residual = null, size, base, maxGain, surface = SURFACE }) {
   const { width, height, data } = image;
   const map = new Float32Array(size * size * 3);
   const seen = new Uint8Array(size * size);
@@ -46,10 +63,20 @@ export function bakeColors(image, { toPicture, residual = null, size, base, surf
     }
   }
 
+  // The gain, from the face skin among the seen cells.
+  const lums = [], weights = [];
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const c = j * size + i, w = density(uOf(i), vOf(j));
+      if (seen[c] && w > 0) { lums.push(lum(map[c * 3], map[c * 3 + 1], map[c * 3 + 2])); weights.push(w); }
+    }
+  }
+  const gain = lums.length
+    ? Math.min(maxGain, lum(base[0], base[1], base[2]) / Math.max(weightedMedian(lums, weights), 1e-6)) : 1;
+
   // Spread the seen cells outwards, ring by ring, so every cell has a colour.
-  let sum = 0, count = 0;
-  for (let c = 0; c < size * size; c++) if (seen[c]) { sum += lum(map[c * 3], map[c * 3 + 1], map[c * 3 + 2]); count++; }
-  const gain = count ? lum(base[0], base[1], base[2]) / Math.max(sum / count, 1e-6) : 1;
+  let count = 0;
+  for (let c = 0; c < size * size; c++) count += seen[c];
   if (count === 0) { for (let c = 0; c < size * size; c++) map.set(base, c * 3); seen.fill(1); count = size * size; }
   for (let left = size * size - count; left > 0;) {
     const grown = [];
@@ -78,7 +105,8 @@ export function bakeColors(image, { toPicture, residual = null, size, base, surf
     const o = (j * size + i) * 3;
     const cr = map[o], cg = map[o + 1], cb = map[o + 2];
     if (feature === SKIN) {
-      out[0] = Math.min(1, cr * gain); out[1] = Math.min(1, cg * gain); out[2] = Math.min(1, cb * gain);
+      const k = gain / Math.max(1, Math.max(cr, cg, cb) * gain);
+      out[0] = cr * k; out[1] = cg * k; out[2] = cb * k;
       return out;
     }
     const l = lum(cr, cg, cb);

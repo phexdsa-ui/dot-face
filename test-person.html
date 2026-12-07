@@ -190,7 +190,7 @@ function patchPicture(colourOf) {
 const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 const base = createConfig().render.color;
 const bake = (colourOf, fit = fitAnchors(fakeLandmarks(none), opt)) =>
-  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base });
+  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain });
 const c = [0, 0, 0];
 
 let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
@@ -252,16 +252,53 @@ check('colour: a cell facing away from the camera takes the nearest seen colour'
 
 // No cell seen at all: the map is the built-in colour, and the bake ends.
 const nowhere = bakeColors(patchPicture(() => [200, 160, 140]),
-  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base });
+  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain });
 nowhere(c, 0, 0);
 check('colour: a picture that shows no part of the face gives the built-in colour',
   near(c[0], base[0], 1e-4) && near(c[1], base[1], 1e-4) && near(c[2], base[2], 1e-4));
 
-// The skin gain is one for the whole face: the mean over the face lands on the built-in brightness.
-colorAt = bake((px, py) => (py < 240 ? [220, 180, 160] : [70, 55, 45]));
-let sum = 0, cnt = 0;
-for (let u = -0.4; u <= 0.4; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) { colorAt(c, u, v); sum += lum(c); cnt++; }
-check('colour: the mean skin brightness over the face equals the built-in level (two tones)', near(sum / cnt, lum(base), 0.05));
+// ---- the skin gain comes from face skin only
+// A made up face in the picture: an ellipse of skin around the face map,
+// optionally a bright cheek, a forehead band or a beard over the lower third;
+// the room around it is another colour.
+const fitS = fitAnchors(fakeLandmarks(none), opt);
+const toPx = (u, v) => { const q = [0, 0, 0], o = [0, 0]; SURFACE.neutral(q, u, v); fitS.toPicture(o, q[0], q[1], q[2]); return o; };
+const faceTop = toPx(0, 0.8)[1], faceChin = toPx(0, -1)[1], faceX = toPx(0, 0)[0];
+const faceRx = Math.abs(toPx(1, 0)[0] - faceX), faceRy = (faceChin - faceTop) / 2, faceY = (faceTop + faceChin) / 2;
+const cheekPx = toPx(0.35, -0.15), cheekR = Math.abs(toPx(0.5, -0.15)[0] - cheekPx[0]);
+const browY = toPx(0, 0.45)[1], beardY = toPx(0, -0.45)[1]; // the lower third: from hairline (0.65) to chin (-1)
+const SKIN_RGB = [150, 115, 95];
+const facePicture = ({ room = [60, 60, 60], skin = SKIN_RGB, cheek = null, forehead = null, beard = null } = {}) => (px, py) => {
+  if (cheek && Math.hypot(px - cheekPx[0], py - cheekPx[1]) < cheekR) return cheek;
+  if (((px - faceX) / faceRx) ** 2 + ((py - faceY) / faceRy) ** 2 > 1) return room;
+  if (forehead && py < browY) return forehead;
+  if (beard && py > beardY) return beard;
+  return skin;
+};
+const cheekOf = (picture) => { bake(picture, fitS)(c, 0.35, -0.15); return [...c]; };
+const sat = (x) => (Math.max(...x) - Math.min(...x)) / Math.max(...x);
+
+const warm = cheekOf(facePicture({ cheek: [250, 225, 205] }));
+check('colour: a very bright, warm cheek on a darker face keeps its hue, no channel above 1',
+  sat(warm) > 0.1 && warm.every((x) => x <= 1));
+const darkRoom = cheekOf(facePicture({ room: [10, 10, 10] })), whiteWall = cheekOf(facePicture({ room: [255, 255, 255] }));
+check('colour: the same face in a dark room and in front of a white wall gives the same cheek colour',
+  darkRoom.every((x, k) => near(x, whiteWall[k], 0.05)));
+const shaven = cheekOf(facePicture()), bearded = cheekOf(facePicture({ beard: [40, 30, 25] }));
+check('colour: a dark beard over the lower third does not change the cheek\'s brightness',
+  near(lum(shaven), lum(bearded), 0.05));
+check('colour: ...and the skin over most of the face lands on the built-in level', near(lum(shaven), lum(base), 0.02));
+
+// The skin gain is one for the whole face: a brighter forehead keeps its ratio to the rest.
+colorAt = bake(facePicture({ forehead: [220, 180, 160], skin: [140, 110, 95] }), fitS);
+colorAt(c, 0.2, -0.3); const rest = lum(c); colorAt(c, 0.2, 0.6);
+check('colour: one skin gain for the whole face (a brighter forehead keeps its ratio to the rest)',
+  near(lum(c) / rest, lum([220, 180, 160]) / lum([140, 110, 95]), 0.02));
+
+colorAt = bake(() => [12, 10, 8]);
+colorAt(c, 0.2, -0.2);
+check('colour: a very dark picture is lifted by at most config.person.maxGain',
+  near(c[0], (12 / 255) * cfg.maxGain, 1e-4) && lum(c) < lum(base) - 0.1);
 
 // ---- the average human face (MediaPipe's canonical model)
 // Camera landmarks of the canonical table, 14 pixels per model unit, in the

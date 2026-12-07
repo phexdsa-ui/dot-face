@@ -67,7 +67,7 @@ export function createPerson({ landmarks, image, mirror = false, scores = null }
     return out;
   };
   const colorAt = bakeColors(image, {
-    toPicture: fit.toPicture, residual, size: p.mapSize, base: config.render.color,
+    toPicture: fit.toPicture, residual, size: p.mapSize, base: config.render.color, maxGain: p.maxGain,
   });
   return { ok: true, person: { anchors: ANCHORS, offset, colorAt } };
 }

@@ -76,6 +76,7 @@ export const DEFAULTS = {
     reach: 0.35,       // radius of one measuring point's influence, in map units (u times LAYOUT.aspect);
                        // a place blends the points within it, and is 0 beyond it from all points
     mapSize: 96,       // side of the colour map, in cells
+    maxGain: 4,        // the most the skin colours are brightened, to reach the built-in brightness
     maxTurn: 0.2,      // largest head turn accepted for the picture, in radians
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
     maxSmile: 0.4,     // largest smile accepted for the picture
