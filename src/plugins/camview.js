@@ -9,8 +9,10 @@
 //   follow no picture at all, but the dot face is still moved and scaled onto
 //          the real face (the page behind it is as in off)
 // In mask and face the picture is dimmed to config.camview.dim, as the dots
-// only add light. In mask, face and follow the camera is locked to the front
-// view (camera.lock), as turning or zooming would break the fit.
+// only add light. In mask, face and follow, while the camera runs, the camera
+// is locked to the front view (camera.lock), as turning or zooming would break
+// the fit. When the camera stops the fit is dropped: the canvas goes back to
+// its place and the camera is free again.
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
 // canvas, made with contextAttributes { alpha: true } so the picture can show
@@ -78,6 +80,7 @@ export default {
     this.mode = MODES.includes(ctx.options.mode) ? ctx.options.mode : 'small';
     this.smoothing = ctx.options.smoothing ?? 0.06; // seconds
     this.video = null;
+    this.running = false; // facetrack's camera; the fit and the lock need it
     this.mirror = true;
     this.target = null; // { x, y, size } of the real eyes, in CSS pixels
     this.fit = null;    // { tx, ty, s }, smoothed canvas transform
@@ -96,11 +99,12 @@ export default {
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
     ctx.events.on('camview:background', (e = {}) => ctx.events.emit('backdrop:set', e));
     ctx.events.on('backdrop:changed', () => this.apply());
-    ctx.events.on('facetrack:status', ({ video }) => {
-      if (video && video !== this.video) {
-        this.video = video;
-        this.apply();
-      }
+    ctx.events.on('facetrack:status', ({ state, video }) => {
+      const changed = (video && video !== this.video) || this.running !== (state === 'running');
+      if (video) this.video = video;
+      this.running = state === 'running';
+      if (!this.running) { this.target = null; this.fit = null; this.landmarks = null; }
+      if (changed) this.apply();
     });
     ctx.events.on('facetrack:mirror', (e = {}) => {
       this.mirror = e.on ?? !this.mirror;
@@ -148,10 +152,11 @@ export default {
       config.render.cameraLayer = picture;
       config.render.backgroundAlpha = picture || backdrop ? 0 : 1;
     }
-    this.ctx.camera?.lock?.(mask);
+    const fitting = mask && this.running;
+    this.ctx.camera?.lock?.(fitting);
     const canvas = this.canvas;
     canvas.style.position = mask || backdrop ? 'relative' : '';
-    if (!mask) canvas.style.transform = '';
+    if (!fitting) canvas.style.transform = '';
     canvas.style.transformOrigin = '0 0';
 
     const video = this.video;

@@ -373,6 +373,56 @@ const check = (label, ok) => {
 
 }
 
+// ---------- camera view checks: the lock and the fit follow the running camera ----------
+{
+  const marks = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  Object.assign(marks[33], { x: 0.40, y: 0.45 }); Object.assign(marks[133], { x: 0.46, y: 0.45 });
+  Object.assign(marks[362], { x: 0.54, y: 0.45 }); Object.assign(marks[263], { x: 0.60, y: 0.45 });
+  const video = { readyState: 4, currentTime: 0, videoWidth: 640, videoHeight: 480, style: {} };
+  const landmarker = {
+    detectForVideo: () => ({
+      faceLandmarks: [marks],
+      faceBlendshapes: [{ categories: [] }],
+      facialTransformationMatrixes: [{ data: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1] }],
+    }),
+  };
+  const box = document.createElement('canvas');
+  box.width = 400; box.height = 300;
+  box.style.cssText = 'position:absolute; left:-10000px; top:0; width:400px; height:300px';
+  document.body.append(box);
+  const cam = createCamera({});
+  cam.resize(400, 300); cam.fit(1); cam.snap();
+  const core = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+  core.provide('camera', cam).provide('rig', createRig());
+  core.use({ name: 'poser', simulate() { core.ctx.rig.pose(core.ctx.params); } });
+  core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
+  core.use(camview, { canvas: box, mode: 'mask', smoothing: 0 });
+  const tick = (s) => { for (let i = 0; i < s * 60; i++) { video.currentTime += 1 / 60; core.tick(1 / 60); } };
+
+  // A drag turns the camera with orbit(); the check calls it directly.
+  cam.orbit(0.4, 0);
+  cam.update(1);
+  check('mask view with the camera stopped: not locked, and a drag turns the face', !cam.locked && Math.abs(cam.current.yaw) > 0.1);
+  core.events.emit('facetrack:start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  tick(0.5);
+  check('the camera running in mask view locks it and fits the canvas', cam.locked && /translate\(.*\) scale\(/.test(box.style.transform));
+  core.events.emit('facetrack:stop');
+  check('the camera stopping clears the canvas transform and unlocks', !cam.locked && box.style.transform === '');
+  tick(0.5);
+  check('...and the canvas stays where it is, free to turn', !cam.locked && box.style.transform === '');
+  core.events.emit('facetrack:start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  tick(0.5);
+  check('the camera running again locks and fits again', cam.locked && /translate\(.*\) scale\(/.test(box.style.transform));
+  core.events.emit('camview:mode', { mode: 'small' });
+  core.events.emit('facetrack:stop');
+  core.events.emit('camview:mode', { mode: 'follow' });
+  check('follow view with the camera stopped: not locked, no transform', !cam.locked && box.style.transform === '');
+  core.dispose();
+  box.remove();
+}
+
 // ---------- camera view checks: face mode, the real face cut out ----------
 {
   // A red "camera picture", and a face outline: a circle in the middle.

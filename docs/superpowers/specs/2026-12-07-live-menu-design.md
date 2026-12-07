@@ -125,11 +125,15 @@ Always on screen, one tap, lit when on:
   camera running; without a face in view the dot face stays where it last
   was, as in the other fitted views. Order when cycling: mask, face,
   follow, small, off.
-- **No turning or zooming in the fitted views.** While the view is mask,
-  face or follow the orbit camera returns to the straight front view and ignores
-  drag, wheel and pinch: there the dot face is laid onto the real one, and
-  a turned or zoomed dot face no longer fits. In small and off it works as
-  today.
+- **No turning or zooming in the fitted views while the camera runs.**
+  (Changed after the review, the controller's ruling: before, the lock held
+  in these views always.) While the view is mask, face or follow and the
+  camera runs, the orbit camera returns to the straight front view and
+  ignores drag, wheel and pinch: there the dot face is laid onto the real
+  one, and a turned or zoomed dot face no longer fits. When the camera
+  stops, the fit is dropped: the dot face goes back to its own place and
+  can be turned again; when the camera runs again it is locked and fitted
+  again. In small and off it works as today.
 - **Dot count without a reload.** Releasing the dots bar builds a new dot
   field of the new size inside the running page and hands it the person and
   the colour scheme; camera, song, view and everything else are untouched.
@@ -204,7 +208,7 @@ Phex left the how to the builder; these are the controller's picks.
   when its announcement arrives; a sheet opens and closes; Esc closes it;
   the swap keeps person and scheme and changes the count; with the camera
   off "Me" sends a camera start before any countdown; in mask view a drag
-  does not turn the camera, in small view it does; in follow view no
+  does not turn the camera while it runs, in small view it does; in follow view no
   picture and no stage is shown and the canvas is moved to the face; in fullscreen only the
   hot switches are shown.
 
