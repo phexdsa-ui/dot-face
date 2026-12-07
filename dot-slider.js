@@ -7,6 +7,9 @@
 //   const config = createConfig({ seed: 3, dots: dotOptions() });
 //   addDotSlider();
 //
+// A menu with its own slider uses toSlider(count) (0 to 100), fromSlider(position)
+// and label(count) for the log scale and the text.
+//
 // The range is 10k to 1M on a log scale. The default stays what config.js
 // says (50k) when the address has no ?dots.
 
@@ -36,8 +39,8 @@ export function dotOptions(count = dotCount()) {
   return { count, maxSpawnsPerFrame: Math.round(base.maxSpawnsPerFrame * Math.max(1, scale)) };
 }
 
-const toSlider = (n) => (Math.log(n / DOT_RANGE.min) / Math.log(DOT_RANGE.max / DOT_RANGE.min)) * 100;
-const fromSlider = (t) => roundCount(DOT_RANGE.min * (DOT_RANGE.max / DOT_RANGE.min) ** (t / 100));
+export const toSlider = (n) => (Math.log(n / DOT_RANGE.min) / Math.log(DOT_RANGE.max / DOT_RANGE.min)) * 100;
+export const fromSlider = (t) => roundCount(DOT_RANGE.min * (DOT_RANGE.max / DOT_RANGE.min) ** (t / 100));
 export const label = (n) => (n >= 1e6 ? `${n / 1e6}M` : `${n / 1000}k`);
 
 // Adds the slider to #bar when the page has one, else to the bottom left.

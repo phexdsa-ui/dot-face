@@ -9,6 +9,13 @@
 //   voice.setSong(sample.file, { vocals: sample.vocals });
 //   voice.setSong(URL.createObjectURL(file), { file });
 //   audio.addEventListener('play', () => voice.play());
+//
+// bar: where the Split voice button, Save voice link and note go (default:
+// the element #bar). With bar: null nothing is built; a menu then uses
+// voice.split(), voice.state ('mixed' | 'splitting' | 'separated'),
+// voice.canSplit and the announcement
+// core.events 'voice:status' { state, text, canSplit, saveUrl, saveName }
+// (saveUrl and saveName only when a split made a voice file).
 
 import { splitVocals } from './src/audio/split.js';
 
@@ -18,6 +25,8 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
   let file = null;      // the song to split: an uploaded File, or a URL
   let owned = null;     // blob URL we made, to release later
   let busy = false;
+  let text = '';        // the line the note shows
+  let saveName = '';
 
   const button = document.createElement('button');
   button.textContent = 'Split voice';
@@ -27,7 +36,7 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
   save.style.cssText = 'margin:0 4px; color:#8cf; display:none;';
   const note = document.createElement('span');
   note.style.cssText = 'margin:0 4px; font:11px monospace; color:#cde;';
-  bar?.append(button, save, note);
+  if (bar) bar.append(button, save, note);
 
   // While splitting, everything else stops (music, camera, the face), so the
   // phone gives the split all it has. A cover says how far it is.
@@ -58,10 +67,20 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
     if (was.camera) core.events.emit('facetrack:start');
   }
 
+  const has = () => !!vocals.getAttribute('src');
+  const state = () => (busy ? 'splitting' : has() ? 'separated' : 'mixed');
+  const canSplit = () => !!file && !busy && !has();
+  const announce = () => {
+    note.textContent = text;
+    core.events.emit('voice:status', {
+      state: state(), text, canSplit: canSplit(),
+      ...(owned ? { saveUrl: owned, saveName } : {}),
+    });
+  };
   const show = () => {
-    const has = !!vocals.getAttribute('src');
-    button.disabled = busy || !file || has;
-    if (!busy) note.textContent = has ? 'voice: separated' : file ? 'voice: mixed (press Split voice)' : 'voice: mixed';
+    button.disabled = !canSplit();
+    if (!busy) text = has() ? 'voice: separated' : file ? 'voice: mixed (press Split voice)' : 'voice: mixed';
+    announce();
   };
 
   function setVocals(src) {
@@ -78,7 +97,8 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
     audio.src = src;
     file = upload ?? src; // a sample can be split too
     const name = (upload?.name ?? src.split('/').pop()).replace(/\.[^.]+$/, '');
-    save.download = `${name}-voice.wav`;
+    saveName = `${name}-voice.wav`;
+    save.download = saveName;
     setVocals(voiceSrc);
   }
 
@@ -87,12 +107,13 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
     core.events.emit('lipsync:play', { element: audio, vocals: voice });
   }
 
-  button.onclick = async () => {
-    if (!file || busy) return;
+  async function split() {
+    if (!canSplit()) return;
     busy = true;
     show();
     const was = pauseAll();
-    note.textContent = 'loading splitter';
+    text = 'loading splitter';
+    announce();
     coverText.textContent = 'Separating the voice: loading splitter';
     const started = performance.now();
     const names = { download: 'downloading model', decode: 'reading song', split: 'separating', encode: 'saving' };
@@ -100,23 +121,31 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
       const song = typeof file === 'string' ? await (await fetch(file)).blob() : file;
       const { vocals: wav } = await splitVocals(song, {
         onProgress: ({ stage, progress }) => {
-          note.textContent = `${names[stage] ?? stage} ${Math.round(progress * 100)}%`;
-          coverText.textContent = `Separating the voice: ${note.textContent}`;
+          text = `${names[stage] ?? stage} ${Math.round(progress * 100)}%`;
+          announce();
+          coverText.textContent = `Separating the voice: ${text}`;
         },
       });
       busy = false;
       resumeAll(was);
       setVocals(URL.createObjectURL(wav));
-      note.textContent = `voice: separated in ${Math.round((performance.now() - started) / 1000)} s`;
+      text = `voice: separated in ${Math.round((performance.now() - started) / 1000)} s`;
+      announce();
     } catch (err) {
       busy = false;
       resumeAll(was);
       console.error('[dotface] voice split failed', err);
-      note.textContent = `split failed: ${err.message ?? err}`;
+      text = `split failed: ${err.message ?? err}`;
+      announce();
       button.disabled = false;
     }
-  };
+  }
+  button.onclick = split;
 
   show();
-  return { setSong, play, vocals, button };
+  return {
+    setSong, play, split, vocals, button,
+    get state() { return state(); },
+    get canSplit() { return canSplit(); },
+  };
 }

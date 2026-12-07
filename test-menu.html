@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="test-errors.js"></script>
+<title>dotface live menu test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
+  #out.done { opacity: 0.35; }
+</style>
+<pre id="out">running...</pre>
+<div id="bar"></div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createVoiceTrack } from './voice-track.js';
+import { createFullscreen } from './fullscreen-button.js';
+import { toSlider, fromSlider, label, roundCount } from './dot-slider.js';
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+
+// ---------- voice track ----------
+{
+  const bar = document.getElementById('bar');
+  const buttons = () => document.querySelectorAll('button').length;
+  const core = createCore();
+  const audio = new Audio();
+  const before = buttons();
+  const voice = createVoiceTrack({ core, audio, bar: null });
+  const seen = [];
+  core.events.on('voice:status', (s) => seen.push(s));
+  check('voice: bar null builds no button', buttons() === before);
+  check('voice: state is mixed', voice.state === 'mixed');
+  check('voice: cannot split before a song', voice.canSplit === false);
+  voice.setSong('media/drunkards-special-coley-jones-1929.mp3');
+  check('voice: can split after a song', voice.canSplit === true);
+  check('voice: announces the status with text', seen.length > 0 && seen.at(-1).state === 'mixed'
+    && seen.at(-1).canSplit === true && typeof seen.at(-1).text === 'string');
+  voice.setSong('media/drunkards-special-coley-jones-1929.mp3',
+    { vocals: 'media/drunkards-special-coley-jones-1929-voice.mp3' });
+  check('voice: song with vocals announces separated', seen.at(-1).state === 'separated' && voice.state === 'separated');
+  check('voice: separated cannot split again', voice.canSplit === false);
+
+  const withBar = createVoiceTrack({ core: createCore(), audio: new Audio(), bar });
+  check('voice: with a bar element, the bar gets its button', bar.querySelectorAll('button').length === 1);
+  check('voice: default bar still exposes the button', withBar.button instanceof HTMLButtonElement);
+}
+
+// ---------- fullscreen ----------
+{
+  const root = document.documentElement;
+  const fs = createFullscreen({ root });
+  const calls = [];
+  fs.onChange((on) => calls.push(on));
+  check('fullscreen: off at the start', fs.on === false);
+  fs.toggle();
+  check('fullscreen: toggle turns it on', fs.on === true);
+  check('fullscreen: root gets dotface-clean', root.classList.contains('dotface-clean'));
+  check('fullscreen: onChange called with true', calls.at(-1) === true);
+  fs.toggle();
+  check('fullscreen: toggle again turns it off', fs.on === false && !root.classList.contains('dotface-clean'));
+  check('fullscreen: onChange called with false', calls.at(-1) === false && calls.length === 2);
+}
+
+// ---------- dot slider ----------
+{
+  check('slider: fromSlider(toSlider(n)) is roundCount(n)',
+    [10000, 50000, 450000, 1000000].every((n) => fromSlider(toSlider(n)) === roundCount(n)));
+  check('slider: label 450k', label(450000) === '450k');
+  check('slider: label 1M', label(1000000) === '1M');
+}
+
+// ---- Task 3 adds its checks above this line ----
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+const out = document.getElementById('out');
+out.textContent = lines.join('\n');
+if (!failed) out.classList.add('done');
+</script>
