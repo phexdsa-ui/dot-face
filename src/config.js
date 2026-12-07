@@ -68,6 +68,20 @@ export const DEFAULTS = {
     fov: 35,
   },
 
+  // Person face (face/person/): the dots take a person's colours and shape from one picture.
+  person: {
+    shape: 1,          // how much of the person's proportions the dots take, 0 to 1
+    depth: 0.5,        // how much of the person's depth relief the dots take, 0 to 1
+    limit: 0.12,       // largest shift of a dot from the neutral face, in head units
+    reach: 0.35,       // width of one measuring point's influence, in map units
+    mapSize: 96,       // side of the colour map, in cells
+    maxTurn: 0.2,      // largest head turn accepted for the picture, in radians
+    maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
+    maxSmile: 0.4,     // largest smile accepted for the picture
+    countdown: 3,      // seconds from the button to the picture
+    retry: 5,          // seconds before a refused picture is tried again
+  },
+
   expression: { blend: 0.25 }, // seconds for a plain change of expression
 
   // Webcam tracking (plugins/facetrack.js). map: { param: { lo, hi } } to retune.

@@ -30,6 +30,7 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'test-person.html', title: 'Person face', group: 'plugins', about: 'The dots take a person\'s colours and shape from one camera picture' },
   { file: 'test-sing.html', title: 'Sing along', group: 'plugins', about: 'Webcam and music together: your face drives the head, the song drives the mouth', card: 'thumbs/sing.jpg' },
   { file: 'test-lipsync.html', title: 'Lip sync', group: 'plugins', about: 'The mouth sings along with music; demo singer and music file picker', card: 'thumbs/lipsync.jpg' },
   { file: 'test-facetrack.html', title: 'Face tracking', group: 'plugins', about: 'Your webcam drives the face (MediaPipe); calibrate and mirror', card: 'thumbs/facetrack.jpg' },

@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="test-errors.js"></script>
+<title>dotface person face test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
+  #out.done { opacity: 0.35; }
+</style>
+<pre id="out">running...</pre>
+<script type="module">
+import { ANCHORS } from './src/face/person/anchors.js';
+import { createInterp } from './src/face/person/interp.js';
+import { createConfig } from './src/config.js';
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const near = (x, y, eps = 0.02) => Math.abs(x - y) <= eps;
+
+const cfg = createConfig().person;
+check('anchors: about 40, each with a landmark index', ANCHORS.length >= 34 && ANCHORS.length <= 48
+  && ANCHORS.every((a) => Number.isInteger(a.landmark) && a.landmark >= 0 && a.landmark < 478));
+check('anchors: both halves of the face', ANCHORS.some((a) => a.u < -0.1) && ANCHORS.some((a) => a.u > 0.1));
+check('anchors: no landmark used twice', new Set(ANCHORS.map((a) => a.landmark)).size === ANCHORS.length);
+
+const pts = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
+const vals = new Float32Array(ANCHORS.flatMap((a, i) => [i * 0.01, -i * 0.02, 0.5]));
+const at = createInterp(pts, vals, 3, { reach: cfg.reach });
+const o = [0, 0, 0];
+check('interp: passes through every point', ANCHORS.every((a, i) => {
+  at(o, a.u, a.v);
+  return near(o[0], i * 0.01, 1e-3) && near(o[1], -i * 0.02, 1e-3) && near(o[2], 0.5, 1e-3);
+}));
+at(o, 5, 5);
+check('interp: nothing far from all points', Math.hypot(o[0], o[1], o[2]) < 1e-3);
+at(o, 0.3, 0.1); const p = [...o]; at(o, 0.301, 0.1);
+check('interp: smooth, no jump between neighbours', Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < 0.01);
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+const out = document.getElementById('out');
+out.textContent = lines.join('\n');
+if (!failed) out.classList.add('done');
+</script>
