@@ -1,5 +1,9 @@
 // Sample media for the test pages. Data only. Where each file comes from and
 // its license: media/LICENSE.md.
+//
+// vocals (optional): the singing voice alone, same length as the song. Lip
+// sync follows it while the full song plays. Make one on test-lipsync.html:
+// Sample song, Split voice, Save voice, then put the file here and name it.
 
 export const SAMPLES = [
   {

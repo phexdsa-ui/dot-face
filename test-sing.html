@@ -45,6 +45,7 @@ import lipsync from './src/plugins/lipsync.js';
 import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
+import { createVoiceTrack } from './voice-track.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
@@ -178,7 +179,9 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
   applyMouth();
 });
 core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
-audio.addEventListener('play', () => { stopSinger(); core.events.emit('lipsync:play', { element: audio }); });
+// The mouth follows the separated voice when there is one, else the song.
+const voice = createVoiceTrack({ core, audio });
+audio.addEventListener('play', () => { stopSinger(); voice.play(); });
 audio.addEventListener('pause', applyMouth);
 
 // Camera picture: small preview, full-screen mask under the dots, or off.
@@ -198,7 +201,7 @@ document.getElementById('file').addEventListener('change', (ev) => {
   const file = ev.target.files?.[0];
   if (!file) return;
   stopSinger();
-  audio.src = URL.createObjectURL(file);
+  voice.setSong(URL.createObjectURL(file), { file });
   audio.play();
 });
 // A real song from media/ (see media/LICENSE.md).
@@ -206,7 +209,7 @@ const sample = SAMPLES[0];
 document.getElementById('sample').title = `${sample.title}, ${sample.artist} (${sample.year})`;
 document.getElementById('sample').onclick = () => {
   stopSinger();
-  audio.src = sample.file;
+  voice.setSong(sample.file, { vocals: sample.vocals });
   audio.play();
 };
 

@@ -109,6 +109,24 @@ export const LIPSYNC_DEFAULTS = {
 
 const KEYS = ['jawOpen', 'mouthWide', 'mouthRound'];
 
+// Keeps a silent copy (the separated voice) in step with the playing song.
+// Returns a function that stops following.
+export function follow(main, copy, { tolerance = 0.08 } = {}) {
+  const sync = () => {
+    if (Math.abs(copy.currentTime - main.currentTime) > tolerance) copy.currentTime = main.currentTime;
+    copy.playbackRate = main.playbackRate;
+    if (main.paused && !copy.paused) copy.pause();
+    if (!main.paused && copy.paused) copy.play?.().catch?.(() => {});
+  };
+  const events = ['play', 'pause', 'seeked', 'ratechange', 'timeupdate', 'ended'];
+  for (const e of events) main.addEventListener(e, sync);
+  sync();
+  return () => {
+    for (const e of events) main.removeEventListener(e, sync);
+    copy.pause?.();
+  };
+}
+
 // ---------- plugin ----------
 
 export default {
@@ -133,7 +151,7 @@ export default {
     this.sources = new WeakMap(); // element -> MediaElementSource (one per element, ever)
     this.state = this.readSpectra ? 'listening' : 'stopped';
 
-    ctx.events.on('lipsync:play', (e = {}) => this.play(e.element));
+    ctx.events.on('lipsync:play', (e = {}) => this.play(e.element, e.vocals));
     ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node));
     ctx.events.on('lipsync:stop', () => this.stop());
   },
@@ -145,27 +163,43 @@ export default {
 
   // Follows a media element. Its sound is routed through Web Audio to the
   // speakers, so it keeps playing as before.
-  play(element) {
+  //
+  // With vocals (a second media element holding only the singing voice, for
+  // example from src/audio/split.js), the mouth follows that instead: it is
+  // kept in step with the element and analysed, but never heard.
+  play(element, vocals = null) {
     try {
       if (!element) throw new Error('lipsync:play needs { element }');
       const context = this.audioContext ??= new AudioContext();
       context.resume?.();
-      let source = this.sources.get(element);
-      if (!source) {
-        // An element can only ever have one source node.
-        source = context.createMediaElementSource(element);
-        source.connect(context.destination);
-        this.sources.set(element, source);
+      const source = this.sourceFor(element, context);
+      source.connect(context.destination); // connecting twice is harmless
+      if (!vocals) {
+        this.attach(source);
+        return;
       }
-      this.attach(source);
+      const voice = this.sourceFor(vocals, context); // not connected to the speakers
+      this.attach(voice, { clean: true });
+      this.graph.unfollow = follow(element, vocals);
     } catch (err) {
       console.error('[dotface] lipsync could not follow the element', err);
       this.status('error', err);
     }
   },
 
+  // An element can only ever have one source node, so they are kept.
+  sourceFor(element, context) {
+    let source = this.sources.get(element);
+    if (!source) {
+      source = context.createMediaElementSource(element);
+      this.sources.set(element, source);
+    }
+    return source;
+  },
+
   // Follows any audio node: splits it into mid and side and analyses both.
-  attach(node) {
+  // clean: the node is the voice alone, so the centre-of-mix trick is off.
+  attach(node, { clean = false } = {}) {
     this.detach();
     const context = node.context;
     // Always two channels: a mono source is spread to both, so its side is silent.
@@ -194,7 +228,7 @@ export default {
     });
 
     this.graph = {
-      node, input, split, gains, mid, side,
+      node, input, split, gains, mid, side, clean, unfollow: null,
       midData: new Float32Array(mid.frequencyBinCount),
       sideData: new Float32Array(side.frequencyBinCount),
       binHz: context.sampleRate / this.fftSize,
@@ -208,6 +242,7 @@ export default {
     const g = this.graph;
     if (!g) return;
     this.graph = null;
+    g.unfollow?.();
     try {
       g.node.disconnect(g.input);
       g.input.disconnect();
@@ -235,7 +270,8 @@ export default {
   update(dt) {
     const spectra = this.read();
     if (spectra) {
-      const f = features(spectra.mid, spectra.side, spectra.binHz, this.focus);
+      const focus = this.graph?.clean ? 0 : this.focus;
+      const f = features(spectra.mid, spectra.side, spectra.binHz, focus);
       const db = f.voice > 0 ? 20 * Math.log10(f.voice) : -Infinity;
       // Running peak: jumps up at once, sinks slowly in quiet parts.
       this.peak = Math.max(db, this.peak - this.fall * dt);

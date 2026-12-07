@@ -35,9 +35,11 @@ import { PARAMS } from './src/face/params.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
-import lipsync, { features, shape } from './src/plugins/lipsync.js';
+import lipsync, { features, shape, follow } from './src/plugins/lipsync.js';
+import { encodeWav } from './src/audio/split.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
+import { createVoiceTrack } from './voice-track.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // ---------- checks, with made-up spectra instead of audio ----------
@@ -155,6 +157,50 @@ import { dotOptions, addDotSlider } from './dot-slider.js';
   core.events.emit('lipsync:play', {}); // prints one error in the console, as intended
   check('play without an element reports an error', states.at(-1) === 'error');
 
+  // ---- a separated voice track ----
+  // follow(): the silent voice copy keeps in step with the song.
+  const fake = () => {
+    const el = new EventTarget();
+    Object.assign(el, { currentTime: 0, paused: true, playbackRate: 1 });
+    el.play = () => { el.paused = false; el.dispatchEvent(new Event('play')); return Promise.resolve(); };
+    el.pause = () => { el.paused = true; el.dispatchEvent(new Event('pause')); };
+    return el;
+  };
+  const song = fake(), copy = fake();
+  const unfollow = follow(song, copy);
+  song.currentTime = 12.5; song.play();
+  check('the voice copy starts with the song, at the same place', !copy.paused && copy.currentTime === 12.5);
+  song.currentTime = 40; song.dispatchEvent(new Event('seeked'));
+  song.playbackRate = 1.5; song.dispatchEvent(new Event('ratechange'));
+  check('...follows a seek and a speed change', copy.currentTime === 40 && copy.playbackRate === 1.5);
+  song.pause();
+  check('...and pauses with it', copy.paused);
+  unfollow();
+  song.play();
+  check('after unfollow it is left alone', copy.paused);
+
+  // encodeWav: a valid mono 16-bit file of the right length.
+  const wav = new DataView(await encodeWav(new Float32Array([0, 1, -1, 0.5]), 44100).arrayBuffer());
+  const tag = (at) => String.fromCharCode(...[0, 1, 2, 3].map((i) => wav.getUint8(at + i)));
+  check('the voice is saved as a WAV file',
+    tag(0) === 'RIFF' && tag(8) === 'WAVE' && wav.getUint16(22, true) === 1 && wav.getUint32(24, true) === 44100 &&
+    wav.getUint32(40, true) === 8 && wav.getInt16(46, true) === 32767 && wav.getInt16(48, true) === -32768);
+
+  // lipsync:play with vocals: the voice is analysed on its own, no mid/side trick.
+  {
+    const c3 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c3.use(lipsync);
+    const tone = URL.createObjectURL(encodeWav(new Float32Array(44100), 44100));
+    const a = new Audio(tone), v = new Audio(tone);
+    const seen = [];
+    c3.events.on('lipsync:status', (e) => seen.push(e.state));
+    c3.events.emit('lipsync:play', { element: a, vocals: v });
+    check('play with a voice track listens to it', seen.at(-1) === 'listening');
+    c3.events.emit('lipsync:play', { element: a });
+    check('play without one goes back to the song', seen.at(-1) === 'listening' && seen.length === 2);
+    c3.dispose();
+  }
+
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
   document.getElementById('out').textContent = lines.join('\n');
   window.__checks = { failed, total: lines.length - 2 };
@@ -192,11 +238,12 @@ document.getElementById('file').addEventListener('change', (ev) => {
   const file = ev.target.files?.[0];
   if (!file) return;
   stopDemo();
-  audio.src = URL.createObjectURL(file);
-  core.events.emit('lipsync:play', { element: audio });
+  voice.setSong(URL.createObjectURL(file), { file });
   audio.play();
 });
-audio.addEventListener('play', () => core.events.emit('lipsync:play', { element: audio }));
+// The mouth follows the separated voice when there is one, else the song.
+const voice = createVoiceTrack({ core, audio });
+audio.addEventListener('play', () => voice.play());
 
 document.getElementById('stop').onclick = () => {
   audio.pause();
@@ -210,8 +257,7 @@ const sample = SAMPLES[0];
 document.getElementById('sample').title = `${sample.title}, ${sample.artist} (${sample.year})`;
 document.getElementById('sample').onclick = () => {
   stopDemo();
-  audio.src = sample.file;
-  core.events.emit('lipsync:play', { element: audio });
+  voice.setSong(sample.file, { vocals: sample.vocals });
   audio.play();
 };
 
