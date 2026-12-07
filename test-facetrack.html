@@ -411,6 +411,8 @@ const check = (label, ok) => {
   check('the camera stopping clears the canvas transform and unlocks', !cam.locked && box.style.transform === '');
   tick(0.5);
   check('...and the canvas stays where it is, free to turn', !cam.locked && box.style.transform === '');
+  check('mask chosen, camera stopped: it looks as View off (no picture, background drawn)',
+    video.style.display === 'none' && core.ctx.config.render.backgroundAlpha === 1 && core.ctx.config.render.cameraLayer === false);
   core.events.emit('facetrack:start');
   await new Promise((resolve) => setTimeout(resolve, 0));
   tick(0.5);

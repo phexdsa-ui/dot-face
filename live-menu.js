@@ -10,16 +10,17 @@
 //     groups: [{ id: 'you', icon: 'you', label: 'You', items: ['camera', ...] }, ...],
 //     bars: [{ id, icon, label, min, max, step, input(v), change(v) }, ...],  // bottom up
 //   });
-//   menu.set('camera', { on, busy, hidden, disabled, icon, label, color });  // any subset
+//   menu.set('camera', { on, busy, hidden, disabled, dim, icon, label, color });  // any subset
+//     dim: dimmed, for an item that waits for something (still works)
 //   menu.choices('view', [{ value, icon, label, color }, ...], current);
 //   menu.bar('dots', { value, text, hidden });
 //   menu.status('text', { hold });  // fades after 4 seconds unless held; '' clears
 //   menu.open('you'); menu.opened; menu.open(null); menu.dispose();
 //
 // Kinds: 'action' (tap calls run()), 'toggle' (run(); lit while on),
-// 'choice' (one tile per choice; run(value); in the hot row a tap runs the
-// next value, or the first entry when the current value is not in the
-// list), 'file' (a picker with the item's accept; run(file) only when
+// 'choice' (one tile per choice; run(value); in the hot row a tap runs
+// run(next, { hot: true }) with the next value, or the first entry when the
+// current value is not in the list), 'file' (a picker with the item's accept; run(file) only when
 // a file was chosen).
 //
 // The hot row carries dotface-keep, so it stays in fullscreen
@@ -63,6 +64,7 @@ const MENU_STYLE = `
   background: #6af; border-color: #9cf; color: #012; box-shadow: 0 0 12px #6af9; }
 .menu-hot button:disabled, .menu-dock button:disabled { opacity: .35; cursor: default; }
 .menu-hot button:focus-visible, .menu-dock button:focus-visible, .menu-bar input:focus-visible { outline: 2px solid #9cf; outline-offset: 2px; }
+.menu-hot .menu-dim, .menu-dock .menu-dim { opacity: .5; }
 .menu-busy { animation: menu-pulse .8s ease-in-out infinite alternate; }
 @keyframes menu-pulse { from { box-shadow: 0 0 0 0 #6af0; } to { box-shadow: 0 0 0 5px #6af9; border-color: #9cf; } }
 .menu-swatch { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #fff5; box-sizing: border-box; }
@@ -177,7 +179,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
     const { list, current } = lists[id];
     if (!list.length) return;
     const at = list.findIndex((c) => c.value === current);
-    item.run(list[(at + 1) % list.length].value);
+    item.run(list[(at + 1) % list.length].value, { hot: true });
   }
 
   function place(id, holder, withLabel) {
@@ -265,10 +267,15 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
       button.hidden = !!s.hidden;
       button.disabled = !!s.disabled;
       button.classList.toggle('menu-busy', !!s.busy);
+      button.classList.toggle('menu-dim', !!s.dim);
     }
     for (const section of lists[id]?.sections ?? []) section.hidden = !!s.hidden;
     for (const grid of lists[id]?.grids ?? []) {
-      for (const b of grid.children) { b.disabled = !!s.disabled; b.classList.toggle('menu-busy', !!s.busy); }
+      for (const b of grid.children) {
+        b.disabled = !!s.disabled;
+        b.classList.toggle('menu-busy', !!s.busy);
+        b.classList.toggle('menu-dim', !!s.dim);
+      }
     }
   }
 

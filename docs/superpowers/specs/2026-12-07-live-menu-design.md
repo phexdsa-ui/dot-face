@@ -100,7 +100,7 @@ Always on screen, one tap, lit when on:
 | Me | Make me the singer / Generic face | a person is set |
 | Play | play / pause; with no song loaded, loads and plays the sample song | music plays |
 | Colour | next colour scheme | never lit; shows the current scheme's colour |
-| View | next view: mask, face, follow, small, off | shows the current view's icon |
+| View | next view: mask, face, follow, small, off; with the camera off and a camera view chosen, starts the camera instead (added after the first use) | shows the current view's icon; dimmed while the chosen view waits for the camera |
 | Fullscreen | on / off | fullscreen is on |
 
 ## Behaviour
@@ -113,6 +113,19 @@ Always on screen, one tap, lit when on:
   picture behind the dots). Until the camera runs there is no picture, so
   it looks like the plain dot face. (Controller's call: mask, not face.
   Phex chose "the picture fills the screen" and did not say which.)
+- **Camera views start the camera.** (Added after the first use, Phex's
+  decision.) The views mask, face, follow and small need the camera; off
+  does not. Picking one while the camera is off (a View tile, or the View
+  hot switch) starts the camera inside the tap, as Me does; the status
+  says `starting the camera`, or `the camera did not start: <reason>`, and
+  the chosen view stays chosen. The hot switch's first tap with the camera
+  off starts the camera with the view already chosen; once it runs, a tap
+  steps to the next view. While the camera does not run, every view looks
+  and behaves as View: off (the plain dot face, centred, no picture, no
+  preview, free to turn and zoom); the View switch and tiles are dimmed
+  then, so "mask chosen, camera off" reads apart from "mask on". The page
+  still opens with mask chosen and the camera off, and does not start the
+  camera by itself. Stopping the camera keeps the chosen view.
 - **The picture is dimmed in the full views.** Dots only add light, so on a
   bright camera picture they burn out, as the first look showed. In mask
   and face view the picture is shown at reduced brightness (a config value,

@@ -250,6 +250,28 @@ const check = (label, ok) => {
   check('menu: a current value missing from the list makes the hot tap run the first entry',
     calls.length === 1 && calls[0][1] === 'amber');
   menu.choices('colour', COLOURS.slice(0, 2), 'blue');
+  // A page can tell a hot tap from a tile tap; dim marks both places of an item.
+  {
+    const seen = [];
+    const box2 = document.createElement('div');
+    document.body.append(box2);
+    const m = createLiveMenu({ parent: box2, items: { v: { icon: 'viewMask', label: 'View', kind: 'choice', run: (...a) => seen.push(a) } },
+      hot: ['v'], groups: [{ id: 'g', icon: 'look', label: 'Look', items: ['v'] }] });
+    m.choices('v', [{ value: 'a', label: 'a', icon: 'viewMask' }, { value: 'b', label: 'b', icon: 'viewOff' }], 'a');
+    m.open('g');
+    box2.querySelector('.menu-hot button').click();
+    box2.querySelector('.menu-choices button').click();
+    check('menu: a hot choice tap runs (next, { hot: true }), a tile tap runs (value) alone',
+      seen.length === 2 && seen[0][0] === 'b' && seen[0][1]?.hot === true && seen[1].length === 1 && seen[1][0] === 'a');
+    m.set('v', { dim: true });
+    const dimmed = () => [box2.querySelector('.menu-hot button'), ...box2.querySelectorAll('.menu-choices button')];
+    const allDim = dimmed().every((b) => b.classList.contains('menu-dim') && getComputedStyle(b).opacity === '0.5');
+    m.set('v', { dim: false });
+    check('menu: dim marks the hot switch and every tile of the item; dim false clears it',
+      allDim && dimmed().every((b) => !b.classList.contains('menu-dim')));
+    m.dispose();
+    box2.remove();
+  }
 
   menu.open('you');
   const input = parent.querySelector('input[type=file]');

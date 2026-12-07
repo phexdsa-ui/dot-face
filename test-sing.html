@@ -282,7 +282,7 @@ const menu = createLiveMenu({
     }),
     mouth: choice('mouth', 'Mouth from', (value) => { state.mouth = value; applyMouth(); }),
     colour: choice('palette', 'Colour', (name) => core.events.emit('colors:scheme', { name })),
-    view: choice('viewMask', 'View', (mode) => core.events.emit('camview:mode', { mode })),
+    view: choice('viewMask', 'View', pickView),
     // A toggle, not a file item: it must show whether a backdrop is set, and a tap then clears it.
     backdrop: toggle('backdrop', 'Backdrop', () => {
       if (!backdropUrl) return backdropPicker.click();
@@ -422,10 +422,12 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
   cameraState = s;
   menu.set('camera', { on: s === 'running', busy: s === 'loading' });
   menu.set('calibrate', { disabled: s !== 'running' });
+  menu.set('view', { dim: s !== 'running' }); // the chosen view waits for the camera
   if (s === 'error') return stopMe(`the camera did not start: ${error?.message ?? error}`);
   if (s === 'running') {
     if (meStep === 'starting') return countDown();
-    if (statusText.includes('start the camera first')) say(''); // a running camera makes this note untrue
+    // A running camera makes these notes untrue.
+    if (statusText.includes('start the camera first') || statusText === 'starting the camera') say('');
     return;
   }
   if (s === 'stopped' && meStep) stopMe('no picture taken: the camera stopped');
@@ -494,8 +496,21 @@ showColours(dots.scheme, dots.schemes());
 
 // View: the camera picture full screen (mask), the cut-out face, follow, the small preview, or off.
 const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
-core.events.on('camview:changed', ({ mode }) => showView(mode));
+let view = 'mask';
+core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); });
 showView('mask');
+menu.set('view', { dim: true }); // the camera is off: mask waits for it
+
+// The camera views (all but off) start the camera when picked while it is off, inside the tap,
+// as Me does. The hot switch's first tap then starts the camera with the chosen view;
+// once the camera runs, a tap steps to the next view. Stopping the camera keeps the view.
+function pickView(mode, { hot = false } = {}) {
+  const running = cameraState === 'running';
+  if (!(hot && !running && view !== 'off')) core.events.emit('camview:mode', { mode });
+  if (running || cameraState === 'loading' || view === 'off') return;
+  say('starting the camera', { hold: true });
+  core.events.emit('facetrack:start');
+}
 
 // Backdrop: a picture or video behind everything (backdrop.js).
 const backdropPicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*', hidden: true });
@@ -675,6 +690,30 @@ if (liveChecks) {
   check('a camera stop cuts the countdown short and says so',
     counting2 && said() === 'no picture taken: the camera stopped' && !busy(hotOf('Make me the singer')));
   say('');
+  // The camera views start the camera; while it is off the page looks as in View: off.
+  fake('stopped');
+  const startsBefore = count('facetrack:start');
+  hotOf('View')?.click();
+  check('camera off, View mask chosen: a tap on the View hot switch starts the camera and keeps mask',
+    count('facetrack:start') === startsBefore + 1 && hotOf('View')?.title === 'View: mask' && said() === 'starting the camera');
+  check('...the View switch and its tiles look as waiting for the camera',
+    hotOf('View')?.classList.contains('menu-dim') && [...document.querySelectorAll('.menu-sheet .menu-choices button')]
+      .filter((b) => ['mask', 'face', 'follow', 'small', 'off'].includes(b.title)).every((b) => b.classList.contains('menu-dim')));
+  check('camera off, mask chosen: the camera is free and the canvas has no transform',
+    !camera.locked && canvas.style.transform === '');
+  tile('follow')?.click();
+  check('a tap on the follow tile with the camera off sets follow and starts the camera',
+    hotOf('View')?.title === 'View: follow' && count('facetrack:start') === startsBefore + 2);
+  tile('off')?.click();
+  check('...the off tile starts no camera', hotOf('View')?.title === 'View: off' && count('facetrack:start') === startsBefore + 2);
+  core.events.emit('camview:mode', { mode: 'mask' });
+  fake('running');
+  hotOf('View')?.click();
+  check('with the camera running the View hot switch steps (mask to face) and starts nothing',
+    hotOf('View')?.title === 'View: face' && count('facetrack:start') === startsBefore + 2 && !hotOf('View')?.classList.contains('menu-dim'));
+  core.events.emit('camview:mode', { mode: 'mask' });
+  fake('stopped');
+  say('');
   core.events.emit = saved.emit; // the window ends here
 
   // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
@@ -708,7 +747,9 @@ if (liveChecks) {
   core.events.emit('camview:mode', { mode: 'mask' });
   check('the page opens in View mask', viewSaid === 0 && hotOf('View')?.title === 'View: mask');
   const views = [];
+  fake('running'); // with the camera off the first tap would start it instead
   for (let i = 0; i < 5; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
+  fake('stopped');
   stopView();
   check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
 
