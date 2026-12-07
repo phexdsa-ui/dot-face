@@ -8,6 +8,7 @@
 export const SAMPLES = [
   {
     file: 'media/drunkards-special-coley-jones-1929.mp3',
+    vocals: 'media/drunkards-special-coley-jones-1929-voice.mp3',
     title: "Drunkard's Special",
     artist: 'Coley Jones',
     year: 1929,

@@ -21,6 +21,12 @@ redistribute it in a US product.
 
 The song itself is traditional and in the public domain.
 
+## drunkards-special-coley-jones-1929-voice.mp3
+
+The singing voice of the recording above, separated with Demucs (htdemucs,
+the model `src/audio/split.js` uses) and saved as a mono MP3. Same recording,
+same terms.
+
 ## Adding media
 
 Add each new file to `media/samples.js` and give it a section here with its
