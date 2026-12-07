@@ -21,6 +21,7 @@ export function createStore(capacity, recordSize) {
     seed: new Float32Array(capacity),   // fixed random value per slot
     color: new Uint8Array(capacity * 3), // r, g, b 0..255 per dot
     colorDirty: true,                   // set whenever color changed; the renderer clears it
+    flightWhite: 0,                     // how far a dot in flight goes towards white, 0..1 (set by the field's scheme)
 
     // Identity: where on the face the dot belongs (from the sampler).
     feature: new Uint8Array(capacity),

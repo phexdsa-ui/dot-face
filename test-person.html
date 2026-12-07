@@ -21,6 +21,7 @@
 <div id="bar">
   <button id="start">Start camera</button>
   <button id="me">Make me the singer</button>
+  <button id="colour">Colour: blue</button>
   <button id="view">View: small</button>
   <span id="status">stopped</span>
 </div>
@@ -33,7 +34,7 @@ import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
 import { createPerson } from './src/face/person/person.js';
 import { CANONICAL } from './src/face/person/canonical.js';
-import { FEATURE_ID, LAYOUT } from './src/face/regions.js';
+import { FEATURE_ID, LAYOUT, neutralUV } from './src/face/regions.js';
 import { createCore } from './src/core/core.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
@@ -44,6 +45,7 @@ import expression from './src/plugins/expression.js';
 import person from './src/plugins/person.js';
 import facetrack from './src/plugins/facetrack.js';
 import camview, { MODES } from './src/plugins/camview.js';
+import colors from './src/plugins/colors.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
 const lines = [];
@@ -603,6 +605,84 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   check('shape: camview rebinds its eye points on person:changed', Math.abs(view.eyeRecords[1] - y0) > 1e-3);
 }
 
+// ---- colour schemes
+{
+  const cfgS = createConfig({ seed: 8, dots: { count: 2000, intro: 'instant' } });
+  const rigS = createRig(), coreS = createCore({ config: cfgS, schema: PARAMS });
+  const fs = createField({ config: cfgS, rig: rigS, rng: coreS.rng.fork('dots') });
+  const steps = (n) => { for (let i = 0; i < n; i++) fs.step(1 / 60, coreS.ctx.params); };
+  const living = () => [...Array(2000).keys()].filter((i) => fs.state[i] !== 0);
+  const bytes = (rgb) => rgb.map((x) => Math.round(x * 255));
+  const all = (rgb) => living().every((i) => [0, 1, 2].every((k) => fs.color[i * 3 + k] === rgb[k]));
+  const schemes = cfgS.render.schemes;
+  const fixed = Object.keys(schemes).filter((n) => schemes[n].color);
+  steps(30);
+  check('schemes: blue is the default, equal to config.render.color, with its flight amount',
+    fs.scheme === 'blue' && schemes.blue.color.join() === cfgS.render.color.join() && fs.flightWhite === schemes.blue.flight);
+  check('schemes: every fixed scheme gives all living dots its colour at once, and its flight amount',
+    fixed.length === 5 && living().length > 1000 && fixed.every((n) => {
+      fs.colorDirty = false;
+      return fs.setScheme(n) === true && fs.scheme === n && all(bytes(schemes[n].color)) && fs.colorDirty
+        && fs.flightWhite === schemes[n].flight;
+    }));
+  fs.setScheme('amber');
+  check('schemes: person is not offered without a person, and an unknown name is ignored',
+    !fs.schemes().includes('person') && fs.setScheme('person') === false && fs.setScheme('purple') === false
+    && fs.scheme === 'amber');
+  const shaped = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic }, config).person;
+  const probeS = () => { const q = [0, 0, 0]; rigS.surface.neutral(q, side.u, side.v); return q[0]; };
+  const xS = probeS();
+  fs.setPerson(shaped);
+  check('schemes: setting a person chooses the person scheme, offered in config order',
+    fs.scheme === 'person' && fs.schemes().join() === Object.keys(schemes).join() && fs.flightWhite === schemes.person.flight);
+  steps(600);
+  fs.setScheme('blue');
+  check('schemes: with a person and scheme blue the dots are blue, and the shape offset is still in the rig',
+    all(bytes(schemes.blue.color)) && fs.person === shaped && near(probeS() - xS, 0.03, 4e-3));
+  fs.setScheme('person');
+  const skinDot = living().find((i) => fs.feature[i] === 0);
+  const want = [0, 0, 0], uvS = [0, 0];
+  neutralUV(uvS, fs.feature[skinDot], fs.a[skinDot], fs.b[skinDot]);
+  shaped.colorAt(want, uvS[0], uvS[1], fs.feature[skinDot]);
+  check('schemes: back to person, the dots take the person\'s colours at once',
+    bytes(want).every((x, k) => x === fs.color[skinDot * 3 + k]));
+  fs.setPerson(null);
+  check('schemes: clearing the person from scheme person gives blue', fs.scheme === 'blue' && !fs.schemes().includes('person'));
+  fs.setPerson(shaped); fs.setScheme('rose'); fs.setPerson(null);
+  check('schemes: clearing the person from another scheme keeps it', fs.scheme === 'rose');
+
+  const cvS = document.createElement('canvas'); cvS.width = cvS.height = 16;
+  const renS = createRenderer(cvS, { config: cfgS, camera: createCamera({ fov: cfgS.render.fov }), fitRadius: 1 });
+  renS.setSource(fs);
+  renS.render(0.016, 0);
+  const glS = renS.gl, prog = glS.getParameter(glS.CURRENT_PROGRAM);
+  check('renderer: the flight amount of the scheme reaches the shader',
+    near(glS.getUniform(prog, glS.getUniformLocation(prog, 'uFlightWhite')), schemes.rose.flight, 1e-6));
+  renS.dispose();
+
+  // The plugin.
+  const coreP = createCore({ config: cfgS, schema: PARAMS });
+  coreP.provide('dots', fs);
+  coreP.use(colors);
+  const said = [];
+  coreP.events.on('colors:changed', (e) => said.push(e));
+  coreP.events.emit('colors:scheme', { name: 'blue' });
+  check('colors: colors:scheme sets the scheme and announces it with the names',
+    fs.scheme === 'blue' && said.at(-1)?.name === 'blue' && said.at(-1).names.join() === fs.schemes().join());
+  const seenNames = [];
+  for (let i = 0; i < fixed.length; i++) { coreP.events.emit('colors:next'); seenNames.push(said.at(-1).name); }
+  check('colors: colors:next goes through the names and wraps', seenNames.join() === [...fixed.slice(1), fixed[0]].join());
+  const n0 = said.length;
+  coreP.events.emit('colors:scheme', { name: 'person' });
+  check('colors: a scheme that is not available changes nothing and announces nothing', said.length === n0 && fs.scheme === 'blue');
+  fs.setPerson(shaped);
+  coreP.events.emit('person:changed', { person: shaped });
+  check('colors: person:changed announces the person scheme', said.at(-1).name === 'person' && said.at(-1).names.includes('person'));
+  fs.setPerson(null);
+  coreP.events.emit('person:changed', { person: null });
+  check('colors: ...and clearing the person announces blue', said.at(-1).name === 'blue' && !said.at(-1).names.includes('person'));
+}
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
 out.textContent = lines.join('\n');
@@ -624,6 +704,7 @@ core.use(expression);
 core.use(facetrack);
 core.use(dots.system);
 core.use(person, { debug: true });
+core.use(colors);
 core.use(renderer.system);
 core.use(camview, { canvas, mode: 'small' });
 
@@ -687,6 +768,9 @@ core.events.on('person:status', ({ state, reason }) => {
   if (state === 'set') me.textContent = 'Generic face';
   if (state === 'none') me.textContent = 'Make me the singer';
 });
+const colour = document.getElementById('colour');
+colour.onclick = () => core.events.emit('colors:next');
+core.events.on('colors:changed', ({ name }) => { colour.textContent = `Colour: ${name}`; });
 document.getElementById('view').onclick = (ev) => {
   const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
   ev.target.dataset.mode = next;

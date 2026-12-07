@@ -29,6 +29,7 @@
   <div class="row">
     <button id="camera">Start camera</button>
     <button id="me">Make me the singer</button>
+    <button id="colour">Colour: blue</button>
     <button id="calibrate">Calibrate</button>
     <button id="mouth">Mouth: auto</button>
     <button id="view">View: small</button>
@@ -56,6 +57,7 @@ import facetrack from './src/plugins/facetrack.js';
 import person from './src/plugins/person.js';
 import lipsync from './src/plugins/lipsync.js';
 import backdrop from './src/plugins/backdrop.js';
+import colors from './src/plugins/colors.js';
 import { addBackdropButton } from './backdrop-button.js';
 import { addFullscreenButton } from './fullscreen-button.js';
 import camview, { MODES } from './src/plugins/camview.js';
@@ -180,6 +182,7 @@ core.use(facetrack);
 core.use(lipsync);
 core.use(dots.system);
 core.use(person);
+core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
 core.use(camview, { canvas, mode: 'small' });
@@ -250,6 +253,11 @@ core.events.on('person:status', ({ state: s, reason }) => {
   applyMouth();
 });
 
+// Colour: the next colour scheme; the person's own colours only while one is set.
+const colourButton = document.getElementById('colour');
+colourButton.onclick = () => core.events.emit('colors:next');
+core.events.on('colors:changed', ({ name }) => { colourButton.textContent = `Colour: ${name}`; });
+
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
 mouthButton.onclick = () => {
@@ -314,6 +322,12 @@ core.start();
   state.note = '';
   applyMouth();
   results.push(['...and the status line is as before the click', status.textContent === 'camera stopped · music stopped · mouth from camera']);
+  // The colour button goes through the schemes and wraps; five clicks bring blue back.
+  colourButton.click();
+  const next = colourButton.textContent;
+  for (let i = 0; i < 4; i++) colourButton.click();
+  results.push(['the colour button shows the next scheme, and wraps back to blue',
+    next === 'Colour: amber' && colourButton.textContent === 'Colour: blue' && dots.scheme === 'blue']);
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
   for (const [label, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
