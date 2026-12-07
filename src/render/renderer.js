@@ -1,4 +1,8 @@
 // WebGL2 setup and the per-frame draw call for the dot cloud.
+//
+// Brightness follows the dot count: config.render.intensity is multiplied by
+// countFactor(count, config.render), so many dots do not glow brighter than
+// config.render.countRef of them.
 
 import { ATTRIBUTES, UNIFORMS, POINT_VERT, POINT_FRAG } from './shaders.js';
 
@@ -6,8 +10,13 @@ const FACE_RADIUS = 1; // convention from camera.js: the face fits a unit sphere
 
 const REQUIRED = [
   'background', 'color', 'flightColor', 'dotSize', 'minSize', 'maxSize',
-  'flightSize', 'depthDim', 'twinkle', 'intensity',
+  'flightSize', 'depthDim', 'twinkle', 'intensity', 'countRef', 'countPower',
 ];
+
+// min(1, (countRef / count) ^ countPower): 1 up to countRef dots, less above.
+export function countFactor(count, { countRef, countPower }) {
+  return Math.min(1, (countRef / count) ** countPower);
+}
 
 function compile(gl, type, source) {
   const shader = gl.createShader(type);
@@ -187,7 +196,7 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.uniform3fv(uniforms.uFlightColor, r.flightColor);
     gl.uniform1f(uniforms.uFlightWhite, source.flightWhite ?? 0);
     gl.uniform1f(uniforms.uFlightSize, r.flightSize);
-    gl.uniform1f(uniforms.uIntensity, r.intensity);
+    gl.uniform1f(uniforms.uIntensity, r.intensity * countFactor(source.count, r));
     gl.uniform1f(uniforms.uTwinkle, r.twinkle);
     gl.uniform1f(uniforms.uTime, time % 3600); // keeps float precision in the shader
   }

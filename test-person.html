@@ -38,7 +38,7 @@ import { FEATURE_ID, LAYOUT, neutralUV } from './src/face/regions.js';
 import { createCore } from './src/core/core.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
-import { createRenderer } from './src/render/renderer.js';
+import { createRenderer, countFactor } from './src/render/renderer.js';
 import { createCamera } from './src/render/camera.js';
 import { PARAMS } from './src/face/params.js';
 import expression from './src/plugins/expression.js';
@@ -681,6 +681,17 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   fs.setPerson(null);
   coreP.events.emit('person:changed', { person: null });
   check('colors: ...and clearing the person announces blue', said.at(-1).name === 'blue' && !said.at(-1).names.includes('person'));
+}
+
+// ---- brightness follows the dot count
+{
+  const r = createConfig().render;
+  check('brightness: config has countRef 50000 and countPower 0.6', r.countRef === 50000 && r.countPower === 0.6);
+  check('brightness: factor 1 at 50000 dots and below', [0, 1, 6000, 50000].every((n) => countFactor(n, r) === 1));
+  check('brightness: about 0.27 at 450000 dots', near(countFactor(450000, r), 0.27, 0.005));
+  check('brightness: falls as the count grows',
+    [60000, 100000, 200000, 450000, 1000000].every((n, i, a) => i === 0 || countFactor(n, r) < countFactor(a[i - 1], r)));
+  check('brightness: factor 1 when countPower is 0', countFactor(450000, { ...r, countPower: 0 }) === 1);
 }
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);

@@ -76,6 +76,8 @@ export const DEFAULTS = {
     depthDim: 0.25,
     twinkle: 0.25,
     intensity: 1,
+    countRef: 50000,      // up to this many dots the brightness is intensity ...
+    countPower: 0.6,      // ... above, times (countRef / count) ^ countPower (renderer.js)
     fov: 35,
   },
 
