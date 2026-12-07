@@ -1,6 +1,6 @@
 # Live menu: icons, hot switches, bars
 
-Design, 7 December 2026. Status: waiting for approval.
+Design, 7 December 2026. Status: approved by Phex on 7 December 2026; built.
 
 ## Intent
 

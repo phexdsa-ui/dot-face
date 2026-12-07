@@ -26,9 +26,16 @@
 // (fullscreen-button.js); there it rests dimmed and is fully shown while
 // pressed and for 2 seconds after a tap. The status line stays in fullscreen
 // too while it has something to say, just below the hot row; the sheets,
-// bars and tabs hide there. Esc closes an open, shown sheet and
-// goes no further; otherwise the menu leaves the key alone. The clean state
+// bars and tabs hide there. Esc closes an open, shown sheet, gives the focus
+// back to its tab and goes no further; otherwise the menu leaves the key
+// alone. Opening a sheet with its tab moves the focus to its first tile.
+// A tap on the open tab, on another tab or outside the menu closes the
+// sheet; a tap on a hot switch or a bar leaves it open. The clean state
 // (dotface-clean on <html>) closes the open sheet.
+//
+// The status line is a live region: it stays in the page and is emptied,
+// so screen readers announce each text; empty, it takes no room. A bar's
+// text is also its aria-valuetext.
 
 import { MENU_ICONS, MENU_SOLID } from './live-icons.js';
 
@@ -46,7 +53,8 @@ const MENU_STYLE = `
 .menu-dock > * { pointer-events: auto; width: calc(100% - 16px); max-width: 480px; box-sizing: border-box; }
 .menu-hot button, .menu-dock button { pointer-events: auto; font: inherit; color: inherit; cursor: pointer;
   border: 1px solid #6af6; background: #0b1626cc; padding: 0; transition: background .15s, box-shadow .15s;
-  touch-action: manipulation; }
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.menu-hot button > *, .menu-dock button > * { pointer-events: none; } /* repainted on every set: the button keeps the finger */
 .menu-hot button { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; }
 .menu-hot svg { width: 22px; height: 22px; }
 .menu-dock svg, .menu-hot svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
@@ -75,19 +83,20 @@ const MENU_STYLE = `
 
 .menu-status { flex: none; padding: 6px 10px; border-radius: 8px; background: #000c; text-align: center;
   white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+.menu-status:empty { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .menu-fade { animation: menu-fade ${MENU_STATUS_MS}ms linear forwards; }
 @keyframes menu-fade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
 
-.menu-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 18px;
+.menu-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 10px; border-radius: 22px;
   background: #ffffff14; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .menu-bar svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75;
   stroke-linecap: round; stroke-linejoin: round; }
-.menu-bar input { flex: 1; min-width: 0; height: 36px; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; touch-action: none; }
+.menu-bar input { flex: 1; min-width: 0; height: 44px; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; touch-action: none; }
 .menu-bar input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #cde5; }
 .menu-bar input::-moz-range-track { height: 3px; border-radius: 2px; background: #cde5; }
-.menu-bar input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8.5px;
+.menu-bar input::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -12.5px;
   border-radius: 50%; background: #6af; border: 0; box-shadow: 0 0 8px #6afa; }
-.menu-bar input::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #6af; border: 0; box-shadow: 0 0 8px #6afa; }
+.menu-bar input::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #6af; border: 0; box-shadow: 0 0 8px #6afa; }
 .menu-bar span { flex: none; min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
 
 .menu-tabs { flex: none; display: flex; justify-content: space-around; padding: 4px 0 6px; border-radius: 14px 14px 0 0; background: #000c; }
@@ -214,7 +223,6 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
     sheets[group.id] = sheet;
   }
   const statusLine = el('div', 'menu-status', dock);
-  statusLine.hidden = true;
   statusLine.setAttribute('role', 'status');
   const barRows = {};
   for (const b of [...bars].reverse()) { // given bottom up, laid out top down
@@ -235,7 +243,10 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
     tab.type = 'button';
     paint(tab, group, true);
     tab.setAttribute('aria-expanded', 'false');
-    tab.onclick = () => open(opened === group.id ? null : group.id);
+    tab.onclick = () => {
+      open(opened === group.id ? null : group.id);
+      if (opened) [...sheets[opened].querySelectorAll('button')].find((b) => !b.disabled && !b.closest('[hidden]'))?.focus();
+    };
     tabs[group.id] = tab;
   }
 
@@ -287,7 +298,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   function bar(id, { value, text, hidden } = {}) {
     const b = barRows[id];
     if (value !== undefined) b.range.value = value;
-    if (text !== undefined) b.text.textContent = text;
+    if (text !== undefined) { b.text.textContent = text; b.range.setAttribute('aria-valuetext', text); }
     if (hidden !== undefined) b.row.hidden = hidden;
   }
 
@@ -295,12 +306,11 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   function status(text, { hold = false } = {}) {
     clearTimeout(statusTimer);
     statusLine.textContent = text;
-    statusLine.hidden = !text;
     statusLine.classList.remove('menu-fade');
     if (!text || hold) return;
     void statusLine.offsetWidth; // restart the fade
     statusLine.classList.add('menu-fade');
-    statusTimer = setTimeout(() => { statusLine.hidden = true; }, MENU_STATUS_MS);
+    statusTimer = setTimeout(() => { statusLine.textContent = ''; }, MENU_STATUS_MS);
   }
 
   let opened = null;
@@ -314,12 +324,14 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
 
   const onKey = (e) => {
     if (e.key !== 'Escape' || opened === null || !(sheets[opened].checkVisibility?.() ?? true)) return; // Safari before 17.4 lacks it
+    const tab = tabs[opened];
     open(null);
+    tab.focus();
     e.preventDefault();
     e.stopImmediatePropagation(); // the sheet took the key: fullscreen stays
   };
-  const onDown = (e) => {
-    if (opened !== null && !sheets[opened].contains(e.target) && !tabRow.contains(e.target)) open(null);
+  const onDown = (e) => { // the tabs close or switch on their own click
+    if (opened !== null && !hotRow.contains(e.target) && !dock.contains(e.target)) open(null);
   };
   addEventListener('keydown', onKey, true);
   document.addEventListener('pointerdown', onDown, true);

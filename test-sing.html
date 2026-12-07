@@ -10,8 +10,9 @@
   canvas { width: 100%; height: 100%; display: block; }
   /* The check list and the readout, below the hot switches. Hidden from the start; shown with ?checks,
      when a check failed, or by the Show the checks tile. */
-  #out { position: fixed; left: 8px; top: 64px; margin: 0; padding: 4px; max-width: 60vw; max-height: 60vh; overflow: hidden;
-         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  /* Shown, the list scrolls inside the screen, so its summary and a FAIL can be reached on a phone. */
+  #out { position: fixed; left: 8px; top: 64px; margin: 0; padding: 4px; max-width: 60vw; max-height: 60vh; overflow: auto;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: auto; overscroll-behavior: contain; }
   #side { position: fixed; right: 8px; top: 64px; width: 140px; color: #cde; font: 10px monospace; pointer-events: none; }
   #live { margin: 0; white-space: pre; }
 </style>
@@ -221,6 +222,11 @@ let backdropUrl = null;
 const VIEWS = ['mask', 'face', 'follow', 'small', 'off'];
 const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join()})`;
 let songDrag = false;
+// While a finger is on the song bar its thumb is left alone; a release anywhere ends that.
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { songDrag = false; });
+// The status line: every text the page shows goes through say, so statusText stays true.
+let statusText = '';
+const say = (text, options) => { statusText = text; menu.status(text, options); };
 const hasLength = () => Number.isFinite(audio.duration) && audio.duration > 0;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const fs = createFullscreen();
@@ -311,7 +317,7 @@ const menu = createLiveMenu({
 // The dots bar: a new field without a reload; when it cannot be made, the bar goes back.
 function dotsChanged(count, make) {
   const ok = swapDots(count, make);
-  if (!ok) menu.status(`not enough memory for ${label(count)} dots`);
+  if (!ok) say(`not enough memory for ${label(count)} dots`);
   menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
   return ok;
 }
@@ -357,7 +363,8 @@ core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth
 
 // Songs. The mouth follows the separated voice when there is one, else the song.
 function play() {
-  audio.play().catch((err) => menu.status(`the song did not play: ${err.message ?? err}`));
+  // A song that did not load has said so already (the error listener below).
+  audio.play().catch((err) => { if (!audio.error) say(`the song did not play: ${err.message ?? err}`); });
 }
 function playSong(src, options) {
   stopSinger();
@@ -368,6 +375,11 @@ audio.addEventListener('play', () => {
   stopSinger();
   voice.play();
   menu.set('play', { on: true, icon: 'pause' });
+});
+// A song that cannot load: Play goes out and the status line says so.
+audio.addEventListener('error', () => {
+  menu.set('play', { on: false, icon: 'play' });
+  say('the song did not load');
 });
 audio.addEventListener('pause', () => {
   menu.set('play', { on: false, icon: 'play' });
@@ -399,15 +411,13 @@ core.events.on('voice:status', ({ state: s, text, canSplit, saveUrl, saveName })
   voiceFile = { url: saveUrl, name: saveName };
   menu.set('split', { disabled: !canSplit, busy: s === 'splitting' });
   menu.set('save', { hidden: !saveUrl });
-  if (s === 'splitting' || splitting) menu.status(text, { hold: s === 'splitting' }); // the end result fades
+  if (s === 'splitting' || splitting) say(text, { hold: s === 'splitting' }); // the end result fades
   splitting = s === 'splitting';
 });
 // voice-track announced its first state before this listener; this is the same state.
 menu.set('split', { disabled: !voice.canSplit });
 
 // The camera: lit while it runs, busy while it loads. An error goes to the status line.
-let statusText = '';
-const say = (text, options) => { statusText = text; menu.status(text, options); };
 core.events.on('facetrack:status', ({ state: s, error }) => {
   cameraState = s;
   menu.set('camera', { on: s === 'running', busy: s === 'loading' });
@@ -596,7 +606,7 @@ if (liveChecks) {
     said() === 'the camera did not start: Permission denied' && !lit(hotOf('Make me the singer'))
     && !busy(hotOf('Make me the singer')) && count('person:capture') === 0);
   fake('stopped');
-  menu.status('');
+  say('');
 
   // Me while the camera starts: a second tap cancels; the camera running later starts no countdown.
   hotOf('Make me the singer')?.click();
@@ -615,7 +625,7 @@ if (liveChecks) {
     && said() === 'the camera did not start: Permission denied');
   hotOf('Fullscreen')?.click();
   fake('stopped');
-  menu.status('');
+  say('');
 
   // Me with a running camera: the countdown; a second tap cancels it. (A countdown of 50 ms, to keep the window short.)
   config.person.countdown = 0.05;
@@ -664,7 +674,7 @@ if (liveChecks) {
   fake('stopped');
   check('a camera stop cuts the countdown short and says so',
     counting2 && said() === 'no picture taken: the camera stopped' && !busy(hotOf('Make me the singer')));
-  menu.status('');
+  say('');
   core.events.emit = saved.emit; // the window ends here
 
   // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
@@ -739,7 +749,19 @@ if (liveChecks) {
   audio.load();
   await wait(50);
   check('...and without a song the song bar is hidden again', !shown(range('Song position')));
-  menu.status('');
+  say('');
+
+  // A song that cannot load: Play goes out and the status line says so.
+  menu.set('play', { on: true, icon: 'pause' });
+  audio.dispatchEvent(new Event('error'));
+  check('a song that does not load puts Play out and says the song did not load',
+    !lit(hotOf('Play')) && said() === 'the song did not load');
+  say('');
+  // A drag on the song bar ends with the finger's release, also where no change event comes.
+  range('Song position').dispatchEvent(new Event('input'));
+  const dragging = songDrag;
+  dispatchEvent(new PointerEvent('pointercancel'));
+  check('a drag on the song bar ends on pointerup or pointercancel', dragging && !songDrag);
 
   // A file picker closed without a file changes nothing.
   const src = audio.src;
@@ -778,7 +800,7 @@ if (liveChecks) {
 
   // Put the camera back for the swap checks.
   fake('stopped');
-  menu.status('');
+  say('');
 
   // The dot count changes without a reload; person and scheme come along.
   const person = { anchors: [], offset(out) { out[0] = out[1] = out[2] = 0; }, colorAt(out) { out[0] = 1; out[1] = 0; out[2] = 0; } };
@@ -818,7 +840,7 @@ if (liveChecks) {
   core.events.emit('person:reset');
   check('person:reset after a swap clears the new field, Me goes out', dots.person === null && !lit(hotOf('Make me the singer')));
   fake('stopped');
-  menu.status('');
+  say('');
   // Which field runs: a spy on a method only that field owns (its step calls physics.step as a property).
   const spy = (field) => {
     const real = field.physics.step;
@@ -846,7 +868,7 @@ if (liveChecks) {
     && config.dots.maxSpawnsPerFrame === spawnsBefore && location.search.includes('dots=30000'));
   check('...the status line says not enough memory for 40k dots and the dots bar goes back',
     said() === 'not enough memory for 40k dots' && fromSlider(Number(range('Dots').value)) === 30000 && barText('Dots') === '30k');
-  menu.status('');
+  say('');
   const keepSpy = spy(keep);
   core.tick(0.016);
   keepSpy.undo();
