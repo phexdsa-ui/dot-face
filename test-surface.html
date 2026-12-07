@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface surface test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { LAYOUT as L, SKIN, createSampler, neutralUV } from './src/face/regions.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
+import { SURFACE } from './src/face/rig/surface.js';
+
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3 });
+const core = createCore({ config });
+const camera = createCamera({ fov: config.render.fov, yaw: 0.9 });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+
+const N = config.dots.count;
+const dots = {
+  count: N,
+  position: new Float32Array(N * 3),
+  fade: new Float32Array(N).fill(1),
+  heat: new Float32Array(N),
+  seed: new Float32Array(N),
+};
+const onCurve = new Uint8Array(N);
+
+const sampler = createSampler({ curveShare: config.dots.curveShare });
+const d = { feature: 0, a: 0, b: 0, region: 0 };
+const uv = [0, 0];
+let maxRadius = 0;
+for (let i = 0; i < N; i++) {
+  sampler.spawn(core.rng, d);
+  neutralUV(uv, d.feature, d.a, d.b);
+  SURFACE.neutral(dots.position, uv[0], uv[1], i * 3);
+  dots.seed[i] = core.rng.next();
+  onCurve[i] = d.feature !== SKIN ? 1 : 0;
+  maxRadius = Math.max(maxRadius,
+    Math.hypot(dots.position[i * 3], dots.position[i * 3 + 1], dots.position[i * 3 + 2]));
+}
+
+let highlight = false;
+window.addEventListener('keydown', () => {
+  highlight = !highlight;
+  for (let i = 0; i < N; i++) dots.heat[i] = highlight && onCurve[i] ? 0.7 : 0;
+});
+
+// ---------- profile along the midline ----------
+const mm = 115; // millimetres per head unit, for a 230 mm head
+const depth = (v) => (SURFACE.neutral([0, 0, 0], 0, v)[2] / SURFACE.scale + HEAD_FORM.pivot) * mm;
+const m = L.mouth;
+const profile = {
+  forehead: depth(0.45),
+  'between brows': depth(L.brow.inner[1] - 0.01),
+  'nose root': depth(L.nose.top[1]),
+  'nose tip': depth(L.nose.tip[1]),
+  'nose base': depth(L.nose.base[1]),
+  'upper lip': depth((m.center[1] + (m.upperDip[1] + m.upperPeak[1]) / 2) / 2),
+  'lip seam': depth(m.center[1]),
+  'lower lip': depth((m.center[1] + m.lowerEdge[1]) / 2),
+  'under the lip': depth(m.lowerEdge[1] - 0.05),
+  chin: depth(L.chin.point[1]),
+};
+
+const problems = [];
+const mustBeInFront = [
+  ['nose tip', 'between brows'], ['nose tip', 'upper lip'], ['nose tip', 'nose base'],
+  ['between brows', 'nose root'], ['upper lip', 'lip seam'], ['lower lip', 'lip seam'],
+  ['lower lip', 'under the lip'], ['chin', 'under the lip'],
+];
+for (const [front, back] of mustBeInFront) {
+  if (!(profile[front] > profile[back])) problems.push(`"${front}" should stand in front of "${back}"`);
+}
+if (maxRadius >= 1) problems.push(`dots reach radius ${maxRadius.toFixed(3)}; must stay below 1`);
+if (!(SURFACE.height(L.eye.center[0], L.eye.center[1]) < 0)) problems.push('eye should lie in a socket');
+if (!(SURFACE.height(L.brow.peak[0], L.brow.peak[1]) > 0)) problems.push('brow should stand out');
+if (!(SURFACE.height(L.cheek.bone[0], L.cheek.bone[1]) > 0)) problems.push('cheekbone should stand out');
+const pr = SURFACE.neutral([0, 0, 0], 0.3, -0.4);
+const pl = SURFACE.neutral([0, 0, 0], -0.3, -0.4);
+if (Math.abs(pr[0] + pl[0]) > 1e-6 || Math.abs(pr[2] - pl[2]) > 1e-6) problems.push('face is not symmetric');
+
+let text = 'midline profile   mm in front of the ear line\n';
+for (const [label, value] of Object.entries(profile)) {
+  text += `${label.padEnd(16)} ${value.toFixed(0).padStart(4)}\n`;
+}
+text += `\nfarthest dot from origin: ${maxRadius.toFixed(3)}\n`;
+text += problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems';
+text += '\n\ndrag to orbit, wheel to zoom\nany key: highlight curve dots';
+document.getElementById('out').textContent = text;
+
+core.provide('camera', camera).provide('dots', dots);
+core.use(renderer.system);
+core.start();
+</script>
