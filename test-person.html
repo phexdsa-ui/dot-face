@@ -155,10 +155,39 @@ colorAt(c, 0, -0.58, FEATURE_ID.upperLipSeam);
 check('colour: a strong tint keeps the built-in brightness, within 0..1, and its hue',
   near(lum(c), lum(base), 0.02) && c.every((x) => x >= 0 && x <= 1) && c[0] > c[1]);
 
+// A face partly outside the picture: no black holes, and the colour is the nearest seen one.
 const off = fitAnchors(fakeLandmarks(none, { scale: 600 }), opt);
-colorAt = bake(() => [200, 160, 140], off);
+colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]), off);
+const un = [0, 0, 0], unPx = [0, 0];
+SURFACE.neutral(un, 0.6, -0.8); off.toPicture(unPx, un[0], un[1], un[2]);
 colorAt(c, 0.6, -0.8);
-check('colour: cells outside the picture take the nearest seen colour', lum(c) > 0.05 && c.every(Number.isFinite));
+check('colour: cells outside the picture take the nearest seen colour',
+  (unPx[0] < 0 || unPx[0] >= 640 || unPx[1] < 0 || unPx[1] >= 480) && lum(c) > 0.05 && c[1] > c[0] + 0.05);
+
+// A cell facing away from the camera does not read its own pixel.
+const edge = [0, 0, 0], edgePx = [0, 0], nrm = [0, 0, 0];
+const fit0 = fitAnchors(fakeLandmarks(none), opt);
+SURFACE.normal(nrm, 1.12, 0); SURFACE.neutral(edge, 1.12, 0); fit0.toPicture(edgePx, edge[0], edge[1], edge[2]);
+const seenPx = [0, 0], seenAt = [0, 0, 0];
+SURFACE.neutral(seenAt, 0.9, 0); fit0.toPicture(seenPx, seenAt[0], seenAt[1], seenAt[2]);
+const r2 = (Math.hypot(edgePx[0] - seenPx[0], edgePx[1] - seenPx[1]) / 2) ** 2; // red only nearer to the edge cell than to a seen one
+colorAt = bake((px, py) => ((px - edgePx[0]) ** 2 + (py - edgePx[1]) ** 2 < r2 ? [250, 20, 20] : [40, 200, 40]), fit0);
+colorAt(c, 1.12, 0);
+check('colour: a cell facing away from the camera takes the nearest seen colour',
+  nrm[2] <= 0 && edgePx[0] >= 0 && edgePx[0] < 640 && edgePx[1] >= 0 && edgePx[1] < 480 && c[1] > c[0]);
+
+// No cell seen at all: the map is the built-in colour, and the bake ends.
+const nowhere = bakeColors(patchPicture(() => [200, 160, 140]),
+  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base });
+nowhere(c, 0, 0);
+check('colour: a picture that shows no part of the face gives the built-in colour',
+  near(c[0], base[0], 1e-4) && near(c[1], base[1], 1e-4) && near(c[2], base[2], 1e-4));
+
+// The skin gain is one for the whole face: the mean over the face lands on the built-in brightness.
+colorAt = bake((px, py) => (py < 240 ? [220, 180, 160] : [70, 55, 45]));
+let sum = 0, cnt = 0;
+for (let u = -0.4; u <= 0.4; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) { colorAt(c, u, v); sum += lum(c); cnt++; }
+check('colour: the mean skin brightness over the face equals the built-in level (two tones)', near(sum / cnt, lum(base), 0.05));
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');

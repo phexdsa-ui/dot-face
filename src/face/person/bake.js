@@ -49,7 +49,8 @@ export function bakeColors(image, { toPicture, residual = null, size, base, surf
   // Spread the seen cells outwards, ring by ring, so every cell has a colour.
   let sum = 0, count = 0;
   for (let c = 0; c < size * size; c++) if (seen[c]) { sum += lum(map[c * 3], map[c * 3 + 1], map[c * 3 + 2]); count++; }
-  if (count === 0) for (let c = 0; c < size * size; c++) { map.set(base, c * 3); seen[c] = 1; }
+  const gain = count ? lum(base[0], base[1], base[2]) / Math.max(sum / count, 1e-6) : 1;
+  if (count === 0) { for (let c = 0; c < size * size; c++) map.set(base, c * 3); seen.fill(1); count = size * size; }
   for (let left = size * size - count; left > 0;) {
     const grown = [];
     for (let j = 0; j < size; j++) {
@@ -70,7 +71,6 @@ export function bakeColors(image, { toPicture, residual = null, size, base, surf
   }
 
   const lb = lum(base[0], base[1], base[2]);
-  const gain = count ? lb / Math.max(sum / count, 1e-6) : 1;
 
   return function colorAt(out, u, v, feature = SKIN) {
     const i = Math.min(size - 1, Math.max(0, Math.floor((u + U_MAX) / (2 * U_MAX) * size)));
