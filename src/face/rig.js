@@ -4,6 +4,7 @@
 //   rig.bind(record, offset, feature, a, b)   once per spawned dot
 //   rig.pose(params)                          once per frame
 //   rig.placeAll(home, record, count)         once per frame
+//   rig.setOffset(fn | null)                  a person's shape; dots bound after it take it
 //
 // jaw (optional, rig plan portion 4): { weight(dot) -> 0..1, hinge: { v, depth } }
 
@@ -105,6 +106,7 @@ export function createRig({
     placeAll,
     state: pose.state,
     surface,
+    setOffset: surface.setOffset,
     slotsInUse: binder.slotsInUse,
     hasJaw: jaw !== null,
   };

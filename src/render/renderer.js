@@ -64,16 +64,18 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
   let uniforms = null;
   let maxPointSize = 1;
 
-  let source = null; // { count, position, fade, heat, seed }
+  let source = null; // { count, position, fade, heat, seed, color? (Uint8Array n*3), colorDirty? }
   let capacity = 0;
   let lost = false;
   let sized = false;
   let disposed = false;
+  let colorUploads = 0;
+  let colorStale = true; // the colour buffer needs an upload (new buffer or new source)
 
-  function attach(buffer, location, size) {
+  function attach(buffer, location, size, type = gl.FLOAT, normalized = false) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribPointer(location, size, type, normalized, 0, 0);
   }
 
   // Creates all GL objects. Runs at start and again after a context restore.
@@ -88,6 +90,7 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
       fade: gl.createBuffer(),
       heat: gl.createBuffer(),
       seed: gl.createBuffer(),
+      color: gl.createBuffer(),
     };
     vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -95,6 +98,8 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     attach(buffers.fade, ATTRIBUTES.aFade, 1);
     attach(buffers.heat, ATTRIBUTES.aHeat, 1);
     attach(buffers.seed, ATTRIBUTES.aSeed, 1);
+    attach(buffers.color, ATTRIBUTES.aColor, 3, gl.UNSIGNED_BYTE, true);
+    gl.disableVertexAttribArray(ATTRIBUTES.aColor); // enabled per frame when the source has colours
     gl.bindVertexArray(null);
 
     gl.disable(gl.DEPTH_TEST);
@@ -102,6 +107,7 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.blendFunc(gl.ONE, gl.ONE); // additive: overlapping dots glow
 
     sized = false;
+    colorStale = true; // new buffers are empty
     if (source) allocate();
   }
 
@@ -120,10 +126,17 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.bufferData(gl.ARRAY_BUFFER, source.heat.byteLength, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.seed);
     gl.bufferData(gl.ARRAY_BUFFER, source.seed, gl.STATIC_DRAW);
+    if (source.color) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers.color);
+      gl.bufferData(gl.ARRAY_BUFFER, source.color.byteLength, gl.DYNAMIC_DRAW);
+    }
+    colorStale = true;
   }
 
-  // src: { count, position: Float32Array(n * 3), fade, heat, seed: Float32Array(n) }
+  // src: { count, position: Float32Array(n * 3), fade, heat, seed: Float32Array(n),
+  //        color?: Uint8Array(n * 3), colorDirty? }
   // The arrays are read every frame; call again only if they are replaced.
+  // color is uploaded when colorDirty is set; the renderer then clears colorDirty.
   function setSource(src) {
     if (!src?.position) throw new Error('[dotface] dot source needs a position array');
     source = src;
@@ -167,6 +180,7 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.uniform2f(uniforms.uDepth, d - FACE_RADIUS, d + FACE_RADIUS);
     gl.uniform1f(uniforms.uDepthDim, r.depthDim);
     gl.uniform3fv(uniforms.uColor, r.color);
+    gl.uniform1f(uniforms.uColorMix, source.color ? 1 : 0);
     gl.uniform3fv(uniforms.uFlightColor, r.flightColor);
     gl.uniform1f(uniforms.uFlightSize, r.flightSize);
     gl.uniform1f(uniforms.uIntensity, r.intensity);
@@ -181,6 +195,13 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, source.fade, 0, n);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.heat);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, source.heat, 0, n);
+    if (source.color && (source.colorDirty || colorStale)) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers.color);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, source.color, 0, n * 3);
+      source.colorDirty = false;
+      colorStale = false;
+      colorUploads++;
+    }
   }
 
   // One frame: resize if needed, move the camera, draw.
@@ -204,6 +225,8 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     setUniforms(time);
     upload(n);
     gl.bindVertexArray(vao);
+    if (source.color) gl.enableVertexAttribArray(ATTRIBUTES.aColor);
+    else gl.disableVertexAttribArray(ATTRIBUTES.aColor);
     gl.drawArrays(gl.POINTS, 0, n);
     gl.bindVertexArray(null);
   }
@@ -253,5 +276,6 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     gl, canvas, camera, system,
     setSource, refreshSeeds, render, dispose,
     get lost() { return lost; },
+    get colorUploads() { return colorUploads; }, // times the colour buffer was uploaded
   };
 }

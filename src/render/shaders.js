@@ -11,6 +11,7 @@ export const ATTRIBUTES = {
   aFade: 1,     // float  0..1 visibility (fading in on arrival, out on leaving)
   aHeat: 2,     // float  0 = settled on the face, 1 = in flight
   aSeed: 3,     // float  0..1 fixed random value per dot
+  aColor: 4,    // vec3   per-dot colour (normalised bytes), used when uColorMix > 0
 };
 
 export const UNIFORMS = [
@@ -21,6 +22,7 @@ export const UNIFORMS = [
   'uDepth',
   'uDepthDim',
   'uColor',
+  'uColorMix',
   'uFlightColor',
   'uFlightSize',
   'uIntensity',
@@ -35,6 +37,7 @@ layout(location = ${ATTRIBUTES.aPosition}) in vec3 aPosition;
 layout(location = ${ATTRIBUTES.aFade}) in float aFade;
 layout(location = ${ATTRIBUTES.aHeat}) in float aHeat;
 layout(location = ${ATTRIBUTES.aSeed}) in float aSeed;
+layout(location = ${ATTRIBUTES.aColor}) in vec3 aColor;
 
 uniform mat4 uViewProjection;
 uniform float uPointScale;   // dot size in world units * camera.focal
@@ -43,6 +46,7 @@ uniform float uMaxSize;      // pixels
 uniform vec2 uDepth;         // view distance of the nearest and farthest dot
 uniform float uDepthDim;     // brightness left at the far end, 0..1
 uniform vec3 uColor;
+uniform float uColorMix;     // 0 = every dot uColor, 1 = every dot aColor
 uniform vec3 uFlightColor;
 uniform float uFlightSize;   // size factor for a dot in full flight
 uniform float uIntensity;    // global brightness
@@ -74,7 +78,7 @@ void main() {
   float twinkle = 1.0 - uTwinkle * (0.5 + 0.5 * sin(uTime * (2.0 + 5.0 * aSeed) + aSeed * 40.0));
   float brightness = uIntensity * aFade * mix(1.0, uDepthDim, depth) * twinkle * shrink * shrink;
 
-  vec3 rgb = mix(uColor, uFlightColor, aHeat) * brightness;
+  vec3 rgb = mix(mix(uColor, aColor, uColorMix), uFlightColor, aHeat) * brightness;
   vColor = vec4(rgb, min(brightness, 1.0));
 }
 `;
