@@ -29,8 +29,7 @@
     <button id="calibrate">Calibrate (hold a neutral face)</button>
     <button id="mirror">Mirror: on</button>
     <button id="view">View: small</button>
-    <button id="bg" title="What is behind your face in View: face">Background: dark</button>
-    <input id="bgfile" type="file" accept="image/*" hidden>
+    <button id="bg">Background: none</button>
   </div>
   <div class="row" id="info"><span id="status">stopped</span></div>
 </div>
@@ -44,6 +43,8 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
+import backdrop from './src/plugins/backdrop.js';
+import { addBackdropButton } from './backdrop-button.js';
 import camview, { MODES, FACE_OVAL } from './src/plugins/camview.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
@@ -355,7 +356,8 @@ const check = (label, ok) => {
   const core = createCore({ config, schema: PARAMS });
   core.provide('camera', cam).provide('rig', createRig());
   core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
-  core.use(camview, { canvas: box, mode: 'face', smoothing: 0, background: '#00f' });
+  core.use(backdrop, { canvas: box });
+  core.use(camview, { canvas: box, mode: 'face', smoothing: 0 });
   core.events.emit('facetrack:start');
   await new Promise((resolve) => setTimeout(resolve, 0));
   const tick = (s) => { for (let i = 0; i < s * 60; i++) { video.currentTime += 1 / 60; core.tick(1 / 60); } };
@@ -370,24 +372,39 @@ const check = (label, ok) => {
   if (ok) {
     const mid = pixel(0.5, 0.5), corner = pixel(0.02, 0.02);
     check(`face view: the real face shows through (${mid.slice(0, 3)})`, mid[0] > 200 && mid[2] < 50);
-    check(`face view: the rest is the background (${corner.slice(0, 3)})`, corner[2] > 200 && corner[0] < 50);
+    check(`face view: without a backdrop the rest is dark (${corner})`, corner[0] < 20 && corner[2] < 20 && corner[3] === 255);
   }
   check('face view: the dots are lined up on the face too', /translate\(.*\) scale\(/.test(box.style.transform));
 
-  // A picture as background.
-  const pic = document.createElement('canvas');
-  pic.width = 8; pic.height = 8;
-  const pg = pic.getContext('2d'); pg.fillStyle = '#0f0'; pg.fillRect(0, 0, 8, 8);
-  core.events.emit('camview:background', { image: pic });
+  // A backdrop: the stage leaves everything but the face clear, so it shows.
+  const kinds = [];
+  core.events.on('backdrop:changed', (e) => kinds.push(e.kind));
+  core.events.emit('backdrop:set', { color: '#00f' });
   tick(0.1);
+  const layer = document.body.firstChild;
+  check('a backdrop goes first in the page, the face stage right after it',
+    layer?.style.background.includes('rgb(0, 0, 255)') && layer.nextSibling === stage && config.render.backgroundAlpha === 0);
   if (ok) {
     const corner = pixel(0.02, 0.02), mid = pixel(0.5, 0.5);
-    check(`face view: a picture as background (${corner.slice(0, 3)}), face still on top`, corner[1] > 200 && corner[0] < 50 && mid[0] > 200);
+    check(`face view over a backdrop: clear around the face (alpha ${corner[3]}), face still drawn`, corner[3] === 0 && mid[0] > 200);
   }
+
+  // A picture (here a canvas element) as backdrop, then none again.
+  const pic = document.createElement('canvas');
+  pic.width = 8; pic.height = 8;
+  core.events.emit('camview:background', { image: pic }); // the older name still works
+  tick(0.1);
+  check('a picture as backdrop replaces the colour', document.body.firstChild === pic && !layer.isConnected);
+  core.events.emit('backdrop:clear');
+  tick(0.1);
+  check(`clearing it: gone, and dark around the face again (${ok ? pixel(0.02, 0.02) : '-'})`,
+    !pic.isConnected && (!ok || pixel(0.02, 0.02)[3] === 255));
+  check('each backdrop change is announced', kinds.join() === 'color,image,none');
+
   core.events.emit('facetrack:stop');
   core.events.emit('camview:mode', { mode: 'off' });
   tick(0.1);
-  check('off again: the stage is hidden', stage.style.display === 'none');
+  check('off again: the stage is hidden', stage.style.display === 'none' && config.render.backgroundAlpha === 1);
   core.dispose();
   box.remove();
   check('dispose removes the stage', !stage.isConnected);
@@ -424,6 +441,7 @@ core.use(expression);
 core.use(facetrack);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(backdrop, { canvas });
 core.use(camview, { canvas, mode: 'small' });
 
 const side = document.getElementById('side');
@@ -451,25 +469,8 @@ document.getElementById('view').onclick = (ev) => {
   ev.target.textContent = `View: ${next}`;
   core.events.emit('camview:mode', { mode: next });
 };
-// Face view background: dark, or a picture you pick.
-const bgButton = document.getElementById('bg');
-const bgFile = document.getElementById('bgfile');
-let bgUrl = null;
-bgButton.onclick = () => {
-  if (!bgUrl) return bgFile.click();
-  URL.revokeObjectURL(bgUrl);
-  bgUrl = null;
-  core.events.emit('camview:background', { color: '#000' });
-  bgButton.textContent = 'Background: dark';
-};
-bgFile.onchange = () => {
-  const file = bgFile.files?.[0];
-  if (!file) return;
-  bgUrl = URL.createObjectURL(file);
-  core.events.emit('camview:background', { src: bgUrl });
-  bgButton.textContent = 'Background: picture';
-  bgFile.value = '';
-};
+// Background: a picture or video behind everything (backdrop.js).
+addBackdropButton({ core, button: document.getElementById('bg') });
 core.events.on('facetrack:face', ({ found }) => { status.textContent = found ? 'running, face found' : 'running, no face'; });
 
 // The tracked parameters, as resolved this frame.

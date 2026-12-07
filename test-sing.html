@@ -31,8 +31,7 @@
     <button id="calibrate">Calibrate</button>
     <button id="mouth">Mouth: auto</button>
     <button id="view">View: small</button>
-    <button id="bg" title="What is behind your face in View: face">Background: dark</button>
-    <input id="bgfile" type="file" accept="image/*" hidden>
+    <button id="bg">Background: none</button>
   </div>
   <div class="row" id="music">
     <label>Music <input id="file" type="file" accept="audio/*"></label>
@@ -54,6 +53,8 @@ import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack from './src/plugins/facetrack.js';
 import lipsync from './src/plugins/lipsync.js';
+import backdrop from './src/plugins/backdrop.js';
+import { addBackdropButton } from './backdrop-button.js';
 import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
@@ -176,6 +177,7 @@ core.use(facetrack);
 core.use(lipsync);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(backdrop, { canvas });
 core.use(camview, { canvas, mode: 'small' });
 
 const audio = document.getElementById('audio');
@@ -213,25 +215,8 @@ document.getElementById('view').onclick = (ev) => {
   core.events.emit('camview:mode', { mode: next });
 };
 
-// Face view background: dark, or a picture you pick.
-const bgButton = document.getElementById('bg');
-const bgFile = document.getElementById('bgfile');
-let bgUrl = null;
-bgButton.onclick = () => {
-  if (!bgUrl) return bgFile.click();
-  URL.revokeObjectURL(bgUrl);
-  bgUrl = null;
-  core.events.emit('camview:background', { color: '#000' });
-  bgButton.textContent = 'Background: dark';
-};
-bgFile.onchange = () => {
-  const file = bgFile.files?.[0];
-  if (!file) return;
-  bgUrl = URL.createObjectURL(file);
-  core.events.emit('camview:background', { src: bgUrl });
-  bgButton.textContent = 'Background: picture';
-  bgFile.value = '';
-};
+// Background: a picture or video behind everything (backdrop.js).
+addBackdropButton({ core, button: document.getElementById('bg') });
 
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
