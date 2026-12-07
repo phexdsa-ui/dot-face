@@ -13,6 +13,9 @@
 // title: a short name
 // group: one of GROUPS below
 // about: one line on what it shows or checks
+// card:  optional picture (in thumbs/, square, about 360 px): the page then
+//        also gets a card at the top of the index. For pages you play with,
+//        like the plugins. Cards follow list order, so new ones come first.
 
 export const GROUPS = [
   { id: 'plugins', label: 'Plugins', about: 'What drives the face: expressions, webcam, music' },
@@ -27,12 +30,12 @@ export const NEWEST = 2; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
-  { file: 'test-lipsync.html', title: 'Lip sync', group: 'plugins', about: 'The mouth sings along with music; demo singer and music file picker' },
-  { file: 'test-facetrack.html', title: 'Face tracking', group: 'plugins', about: 'Your webcam drives the face (MediaPipe); calibrate and mirror' },
+  { file: 'test-lipsync.html', title: 'Lip sync', group: 'plugins', about: 'The mouth sings along with music; demo singer and music file picker', card: 'thumbs/lipsync.jpg' },
+  { file: 'test-facetrack.html', title: 'Face tracking', group: 'plugins', about: 'Your webcam drives the face (MediaPipe); calibrate and mirror', card: 'thumbs/facetrack.jpg' },
 
   // ---- earlier pages ----
-  { file: 'test-expression.html', title: 'Expressions', group: 'plugins', about: 'Blends between presets, mixes and the mood pad' },
-  { file: 'test-presets.html', title: 'Presets', group: 'plugins', about: 'Each expression preset on the face' },
+  { file: 'test-expression.html', title: 'Expressions', group: 'plugins', about: 'Blends between presets, mixes and the mood pad', card: 'thumbs/expression.jpg' },
+  { file: 'test-presets.html', title: 'Presets', group: 'plugins', about: 'Each expression preset on the face', card: 'thumbs/presets.jpg' },
 
   { file: 'test-field.html', title: 'Dot field', group: 'dots', about: 'The whole field live, with sliders' },
   { file: 'test-lifecycle.html', title: 'Life cycle', group: 'dots', about: 'Dots assemble, hold, leave and come back' },
