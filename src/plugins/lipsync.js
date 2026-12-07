@@ -171,7 +171,9 @@ export default {
     try {
       if (!element) throw new Error('lipsync:play needs { element }');
       const context = this.audioContext ??= new AudioContext();
-      context.resume?.();
+      // Without a tap the browser keeps resume() waiting; closing the context
+      // then rejects it. That is no error: there was nothing to hear yet.
+      context.resume?.()?.catch?.(() => {});
       const source = this.sourceFor(element, context);
       source.connect(context.destination); // connecting twice is harmless
       if (!vocals) {

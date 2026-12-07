@@ -201,7 +201,15 @@ import { addFullscreenButton } from './fullscreen-button.js';
     check('play with a voice track listens to it', seen.at(-1) === 'listening');
     c3.events.emit('lipsync:play', { element: a });
     check('play without one goes back to the song', seen.at(-1) === 'listening' && seen.length === 2);
+    // The browser has not let the sound start (no tap yet). Removing the
+    // plugin closes its audio context; that must not leave a rejected promise.
+    let rejected = 0;
+    const count = () => rejected++;
+    window.addEventListener('unhandledrejection', count, true);
     c3.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    window.removeEventListener('unhandledrejection', count, true);
+    check('removing the plugin before the sound could start leaves no error', rejected === 0);
   }
 
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
