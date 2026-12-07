@@ -73,13 +73,11 @@ export default {
 
     // The rig's two eye centres, bound like dots, so the rig can pose them
     // (head turn and nod included) the same way it poses the drawn face.
-    const rig = ctx.rig;
-    this.eyeRecords = new Float32Array(rig.recordSize * 2);
-    [1, -1].forEach((side, i) => {
-      rig.bind(this.eyeRecords, i * rig.recordSize, SKIN, side * LAYOUT.eye.center[0], LAYOUT.eye.center[1]);
-    });
+    this.eyeRecords = new Float32Array(ctx.rig.recordSize * 2);
+    this.bindEyes();
     this.eyes = new Float32Array(6); // posed eye centres, world units
 
+    ctx.events.on('person:changed', () => this.bindEyes()); // the rig has the new shape by now
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
     ctx.events.on('camview:background', (e = {}) => this.setBackground(e.image ?? e.src ?? e.color));
     ctx.events.on('facetrack:status', ({ video }) => {
@@ -97,6 +95,13 @@ export default {
       if (!found) { this.target = null; this.landmarks = null; }
     });
     this.apply();
+  },
+
+  bindEyes() {
+    const rig = this.ctx.rig;
+    [1, -1].forEach((side, i) => {
+      rig.bind(this.eyeRecords, i * rig.recordSize, SKIN, side * LAYOUT.eye.center[0], LAYOUT.eye.center[1]);
+    });
   },
 
   set(mode) {

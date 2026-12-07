@@ -62,6 +62,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
   // Dots take the person's colours as they respawn; wipe makes that happen.
   function setPerson(next) {
     person = next ?? null;
+    rig.setOffset(person?.offset ?? null);
     actions.wipe();
   }
 

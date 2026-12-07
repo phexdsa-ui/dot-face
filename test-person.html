@@ -348,6 +348,71 @@ check('plugin: a frame after the time is up is not taken', fake.person === null)
 core6.events.emit('person:set', { landmarks: fakeLandmarks(wide), image: pic, mirror: false });
 check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
 
+// Task 7: the shape.
+const { SKIN } = await import('./src/face/regions.js');
+const P0 = Object.fromEntries(Object.entries(PARAMS).map(([k, v]) => [k, v.default]));
+const rig7 = createRig();
+const SIZE7 = rig7.recordSize;
+const rec = new Float32Array(SIZE7 * 2), home = new Float32Array(6);
+const at7 = (feature, a, b, k = 0) => { rig7.bind(rec, k * SIZE7, feature, a, b); };
+const pose7 = (params) => { rig7.pose({ ...P0, ...params }); rig7.placeAll(home, rec, 2); };
+
+const person7 = createPerson({ landmarks: fakeLandmarks(only(side, [0.03, 0, 0])), image: pic }, config).person;
+at7(SKIN, side.u, side.v); pose7({});
+const before7 = home[0];
+rig7.setOffset(person7.offset);
+at7(SKIN, side.u, side.v); pose7({});
+check('shape: a dot at an anchor moves by the person\'s difference', near(home[0] - before7, 0.03, 4e-3));
+check('shape: the shared built-in surface stays untouched', (() => {
+  const q = [0, 0, 0], q2 = [0, 0, 0];
+  SURFACE.neutral(q, side.u, side.v); createRig().surface.neutral(q2, side.u, side.v);
+  return q.every((x, i) => x === q2[i]);
+})());
+
+// The mouth still works on a person's face. t = 0.5 is the middle of the seams.
+const gap = (jawOpen) => {
+  at7(FEATURE_ID.upperLipSeam, 0.5, 0, 0); at7(FEATURE_ID.lowerLipSeam, 0.5, 0, 1);
+  pose7({ jawOpen });
+  return home[1] - home[4];
+};
+const shut = gap(0), open = gap(1);
+rig7.setOffset(null);
+const shut0 = gap(0), open0 = gap(1);
+check('shape: with a person the lips still meet', near(shut, shut0, 0.01));
+check('shape: ...and the jaw opens as far as before', near(open, open0, 0.02) && open > shut + 0.05);
+
+at7(SKIN, side.u, side.v); pose7({});
+check('shape: reset gives the built-in point back exactly', home[0] === before7);
+
+const flat = createPerson({ landmarks: fakeLandmarks(only(side, [0.03, 0, 0])), image: pic },
+  createConfig({ person: { shape: 0, depth: 0 } })).person;
+flat.offset(d, side.u, side.v);
+check('shape: strengths 0 and 0 give no offset', d.every((x) => x === 0));
+
+// Through the field: dots bound after setPerson sit at the person's shape.
+const probe = () => { const q = [0, 0, 0]; rig5.surface.neutral(q, side.u, side.v); return q[0]; };
+const x0 = probe();
+field.setPerson(person7);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+check('shape: through the field the surface follows the person', near(probe() - x0, 0.03, 4e-3));
+field.setPerson(null);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+check('shape: ...and a reset through the field is exact', probe() === x0);
+
+// The mask view rebinds its eye points when the person changes.
+{
+  const rigC = createRig();
+  const coreC = createCore({ config: createConfig({ seed: 7 }), schema: PARAMS });
+  coreC.provide('rig', rigC);
+  const view = Object.create(camview); // the plugin object, to read its eye records
+  coreC.use(() => view, { canvas: document.createElement('canvas'), mode: 'small' });
+  const eyeMove = createPerson({ landmarks: fakeLandmarks((a) => (Math.abs(a.u) > 0.1 && Math.abs(a.v) < 0.5 ? [0, 0.03, 0] : [0, 0, 0])), image: pic }, config).person;
+  const y0 = view.eyeRecords[1];
+  rigC.setOffset(eyeMove.offset);
+  coreC.events.emit('person:changed', { person: eyeMove });
+  check('shape: camview rebinds its eye points on person:changed', Math.abs(view.eyeRecords[1] - y0) > 1e-3);
+}
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
 out.textContent = lines.join('\n');
