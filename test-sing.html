@@ -223,7 +223,9 @@ let makeSinger = startSinger; // replaced by a stand-in while the page's checks 
 let singerTurn = 0;     // a stop while the singer starts makes its start stale
 let mirrored = true;    // facetrack and camview start mirrored
 let backdropUrl = null;
-const VIEWS = ['mask', 'face', 'follow', 'small', 'off'];
+const VIEWS = ['mask', 'face', 'follow', 'dark', 'small', 'off'];
+// The views that wait for the camera; off and dark (backdrop with the dot face on a dark surface) do not.
+const waitsForCamera = (v) => v !== 'off' && v !== 'dark';
 const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join()})`;
 let songDrag = false;
 // While a finger is on the song bar its thumb is left alone; a release anywhere ends that.
@@ -520,22 +522,30 @@ const showColours = (name, names) => menu.choices('colour', names.map((n) => (sc
 core.events.on('colors:changed', ({ name, names }) => showColours(name, names));
 showColours(dots.scheme, dots.schemes());
 
-// View: the camera picture full screen (mask), the cut-out face, follow, the small preview, or off.
+// View: the camera picture full screen (mask), the cut-out face, follow, dark (the backdrop picture or
+// video with the dot face on a dark surface), the small preview, or off.
 const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
 let view = 'mask';
 core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); dimView(); });
 showView('mask');
-// Dimmed while the chosen view waits for the camera; off waits for nothing.
-const dimView = () => menu.set('view', { dim: cameraState !== 'running' && view !== 'off' });
+// Dimmed while the chosen view waits for the camera; off and dark wait for nothing.
+const dimView = () => menu.set('view', { dim: cameraState !== 'running' && waitsForCamera(view) });
 dimView();
 
-// The camera views (all but off) start the camera when picked while it is off, inside the tap,
+// The camera views (all but off and dark) start the camera when picked while it is off, inside the tap,
 // as Me does. The hot switch's first tap then starts the camera with the chosen view;
 // once the camera runs, a tap steps to the next view. Stopping the camera keeps the view.
+// Dark starts no camera (with the camera on it follows the face); picked from its tile with no
+// backdrop yet, it opens the backdrop picker, inside the same tap.
 function pickView(mode, { hot = false } = {}) {
   const running = cameraState === 'running';
-  if (!(hot && !running && view !== 'off')) core.events.emit('camview:mode', { mode });
-  if (running || cameraState === 'loading' || view === 'off') return;
+  if (!(hot && !running && waitsForCamera(view))) core.events.emit('camview:mode', { mode });
+  if (view === 'dark' && !backdropUrl) {
+    if (hot) say('dark view: pick a picture or video in Look, Backdrop');
+    else backdropPicker.click();
+    return;
+  }
+  if (running || cameraState === 'loading' || !waitsForCamera(view)) return;
   say('starting the camera', { hold: true });
   core.events.emit('facetrack:start');
 }
@@ -741,6 +751,21 @@ if (liveChecks) {
   check('...the off tile starts no camera', hotOf('View')?.title === 'View: off' && count('facetrack:start') === startsBefore + 2);
   check('...and View off with the camera off is not dimmed: it waits for nothing',
     !hotOf('View')?.classList.contains('menu-dim') && !tile('off')?.classList.contains('menu-dim'));
+  {
+    // Dark: no camera; with no backdrop yet its tile opens the backdrop picker (stubbed here).
+    let picks = 0;
+    const realClick = backdropPicker.click;
+    backdropPicker.click = () => { picks++; };
+    tile('dark')?.click();
+    backdropPicker.click = realClick;
+    check('the dark tile with the camera off and no backdrop: dark, the backdrop picker opens, no camera, not dimmed',
+      hotOf('View')?.title === 'View: dark' && picks === 1 && count('facetrack:start') === startsBefore + 2
+      && !hotOf('View')?.classList.contains('menu-dim'));
+    const darkStage = document.querySelector('canvas:not(#c)');
+    check('...and the dark surface is on screen under the dots, the dots canvas clear',
+      darkStage?.style.display === 'block' && config.render.backgroundAlpha === 0);
+    tile('off')?.click();
+  }
   core.events.emit('camview:mode', { mode: 'mask' });
   hotOf('View')?.click();
   fake('loading');
@@ -783,17 +808,18 @@ if (liveChecks) {
   check('the colour hot switch goes to the next scheme and the dots follow', dots.scheme === 'amber' && hotOf('Colour')?.title === 'Colour: amber');
   core.events.emit('colors:scheme', { name: 'blue' });
 
-  // View: mask at the start; the hot switch cycles mask, face, follow, small, off.
+  // View: mask at the start; the hot switch cycles mask, face, follow, dark, small, off.
   let viewSaid = 0;
   const stopView = core.events.on('camview:changed', () => viewSaid++);
   core.events.emit('camview:mode', { mode: 'mask' });
   check('the page opens in View mask', viewSaid === 0 && hotOf('View')?.title === 'View: mask');
   const views = [];
   fake('running'); // with the camera off the first tap would start it instead
-  for (let i = 0; i < 5; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
+  for (let i = 0; i < 6; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
   fake('stopped');
   stopView();
-  check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
+  check('the view hot switch goes face, follow, dark, small, off, mask', views.join() === 'face,follow,dark,small,off,mask');
+  say('');
 
   // View small with a stand-in video element: the preview sits below the hot row. On a core of its own
   // with the page's option, so the live view and its camera are not touched.

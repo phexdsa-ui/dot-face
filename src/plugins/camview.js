@@ -8,12 +8,18 @@
 //          outline; the rest is dark, or the backdrop (backdrop.js) if set
 //   follow no picture at all, but the dot face is still moved and scaled onto
 //          the real face (the page behind it is as in off)
+//   dark   no camera picture: the backdrop (backdrop.js, a picture or video)
+//          fills the page and the dot face sits on a dark surface the shape
+//          of the face, so the dots stay readable over a busy background.
+//          While the camera runs it follows the real face as in follow; with
+//          the camera off the surface still shows, under the dot face where
+//          it is (the only mode that does not wait for the camera)
 // In mask and face the picture is dimmed to config.camview.dim, as the dots
 // only add light. In mask, face and follow, while the camera runs, the camera
 // is locked to the front view (camera.lock), as turning or zooming would break
 // the fit. While the camera does not run, every mode looks and behaves as
 // off (no picture, no preview, no fit, no lock); the chosen mode applies as
-// soon as it runs. When the camera stops the fit is dropped: the canvas goes
+// soon as it runs (dark excepted, see above). When the camera stops the fit is dropped: the canvas goes
 // back to its place and the camera is free again.
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
@@ -23,7 +29,9 @@
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
 //   core.use(camview, { canvas, mode: 'mask', small: { top: '68px' } })  // small: CSS over the preview's default place
 //
-// Commands:       camview:mode { mode }    'off', 'small', 'mask', 'face' or 'follow'
+// Colour of the dark surface: config.camview.surface (any CSS colour).
+//
+// Commands:       camview:mode { mode }    'off', 'small', 'mask', 'face', 'follow' or 'dark'
 //                 camview:background { ... }  same as backdrop:set (older name)
 // Announcements:  camview:changed { mode } after every change
 //
@@ -45,7 +53,7 @@ function insertLayer(el) {
   }
 }
 
-export const MODES = ['off', 'small', 'mask', 'face', 'follow'];
+export const MODES = ['off', 'small', 'mask', 'face', 'follow', 'dark'];
 
 // MediaPipe Face Mesh landmarks at the corners of each eye.
 const EYE_CORNERS = [[33, 133], [362, 263]];
@@ -59,8 +67,16 @@ const STAGE_STYLE = {
   display: 'block', pointerEvents: 'none',
 };
 
-// All three fitted modes line the dot face up with the real one.
-const fitted = (mode) => mode === 'mask' || mode === 'face' || mode === 'follow';
+// The fitted modes line the dot face up with the real one.
+const fitted = (mode) => mode === 'mask' || mode === 'face' || mode === 'follow' || mode === 'dark';
+
+// The dot face's outline on the face map (viewer's right half, chin to crown),
+// a little outside where the dots fade, for the dark surface. The left half
+// is its mirror.
+const SURFACE_RING = [
+  [0, -1.04], [0.16, -1.02], [0.45, -0.92], [0.78, -0.72], [0.98, -0.45],
+  [1.06, -0.15], [1.08, 0.2], [1.0, 0.5], [0.8, 0.8], [0.45, 0.98], [0, 1.02],
+];
 
 const SMALL_STYLE = {
   position: 'fixed', right: '8px', top: '8px', left: 'auto', bottom: 'auto',
@@ -92,6 +108,11 @@ export default {
     this.feather = ctx.options.feather ?? 0.06; // soft edge, as a share of the face width
     this.stage = null;     // 2D canvas behind the dots in face mode
     this.cut = null;       // scratch canvas for the cut-out
+    const ring = [...SURFACE_RING, ...SURFACE_RING.slice(1, -1).reverse().map(([u, v]) => [-u, v])];
+    this.ringCount = ring.length;
+    this.ringRecords = new Float32Array(ctx.rig.recordSize * ring.length);
+    this.ring = ring;
+    this.ringPoints = new Float32Array(3 * ring.length);
 
     // The rig's two eye centres, bound like dots, so the rig can pose them
     // (head turn and nod included) the same way it poses the drawn face.
@@ -126,6 +147,7 @@ export default {
     [1, -1].forEach((side, i) => {
       rig.bind(this.eyeRecords, i * rig.recordSize, SKIN, side * LAYOUT.eye.center[0], LAYOUT.eye.center[1]);
     });
+    this.ring.forEach(([u, v], i) => rig.bind(this.ringRecords, i * rig.recordSize, SKIN, u, v));
   },
 
   set(mode) {
@@ -136,41 +158,44 @@ export default {
     this.ctx.events.emit('camview:changed', { mode });
   },
 
-  // The mode as shown: the chosen one while the camera runs, else off.
+  // The mode as shown: the chosen one while the camera runs, else off
+  // (dark needs no camera and stays).
   shownMode() {
-    return this.running ? this.mode : 'off';
+    return this.running || this.mode === 'dark' ? this.mode : 'off';
   },
 
   // Styles the picture and the canvas for the current mode.
   apply() {
     const mode = this.shownMode();
-    const mask = fitted(mode);
+    const mask = fitted(mode) && this.running; // dark without the camera has no fit
     const face = mode === 'face';
-    const follow = mode === 'follow';
-    if (face && !this.stage && typeof document !== 'undefined') {
+    const dark = mode === 'dark';
+    const follow = mode === 'follow' || dark;
+    const staged = face || dark; // both draw on the 2D stage behind the dots
+    if (staged && !this.stage && typeof document !== 'undefined') {
       this.stage = document.createElement('canvas');
       Object.assign(this.stage.style, STAGE_STYLE);
     }
     if (this.stage) {
-      this.stage.style.display = face ? 'block' : 'none';
-      if (face) insertLayer(this.stage);
+      this.stage.style.display = staged ? 'block' : 'none';
+      if (staged) insertLayer(this.stage);
     }
     const config = this.ctx.config;
     const backdrop = !!config.render?.backdrop;
     const picture = mask && !follow; // a picture fills the page behind the canvas
     if (config.render) {
       config.render.cameraLayer = picture;
-      config.render.backgroundAlpha = picture || backdrop ? 0 : 1;
+      config.render.backgroundAlpha = picture || backdrop || dark ? 0 : 1;
     }
     this.ctx.camera?.lock?.(mask);
     const canvas = this.canvas;
-    canvas.style.position = mask || backdrop ? 'relative' : '';
+    canvas.style.position = mask || backdrop || dark ? 'relative' : '';
     if (!mask) canvas.style.transform = '';
     canvas.style.transformOrigin = '0 0';
 
     const video = this.video;
     if (!video?.style) return;
-    if (mode === 'off' || face || follow) {
+    if (mode === 'off' || face || follow || !this.running) {
       // In face mode the picture is drawn, cut out, onto the stage instead.
       video.style.display = 'none';
       return;
@@ -192,7 +217,7 @@ export default {
     // differ from it (address bar), so measure instead of assuming.
     // (In face mode the picture is hidden and the stage covers the window; in
     // follow there is no picture and the window is taken as its box.)
-    const shown = mode === 'mask' ? video : mode === 'face' ? this.stage : null;
+    const shown = mode === 'mask' ? video : mode === 'face' ? this.stage : null; // dark: as follow
     const box = shown?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     const { left, top, width: W, height: H } = box;
     const k = Math.max(W / video.videoWidth, H / video.videoHeight); // object-fit: cover
@@ -220,6 +245,11 @@ export default {
   afterRender(dt) {
     const mode = this.shownMode();
     if (mode === 'face') this.drawStage();
+    this.fitCanvas(dt, mode);
+    if (mode === 'dark') this.drawSurface(); // after the fit, so it lands where the dots are this frame
+  },
+
+  fitCanvas(dt, mode) {
     if (!fitted(mode) || !this.target) return;
     const camera = this.ctx.camera;
     const canvas = this.canvas;
@@ -246,6 +276,52 @@ export default {
     for (const key of ['tx', 'ty', 's']) this.fit[key] += (goal[key] - this.fit[key]) * k;
     const f = this.fit;
     canvas.style.transform = `translate(${f.tx.toFixed(1)}px, ${f.ty.toFixed(1)}px) scale(${f.s.toFixed(4)})`;
+  },
+
+  // Dark mode: a dark, soft-edged surface in the shape of the dot face, on the
+  // stage, under the dots. Its outline is posed by the rig like the dots, so
+  // it turns, nods and follows the canvas's fit with them.
+  drawSurface() {
+    const stage = this.stage;
+    if (!stage) return;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const W = Math.max(1, Math.round(stage.clientWidth * dpr));
+    const H = Math.max(1, Math.round(stage.clientHeight * dpr));
+    if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
+    const g = stage.getContext('2d');
+    g.clearRect(0, 0, W, H);
+    const canvas = this.canvas;
+    if (!canvas.width || !canvas.height) return;
+    const n = this.ringCount;
+    const e = this.ringPoints;
+    this.ctx.rig.placeAll(e, this.ringRecords, n);
+    // Device pixels of the dots' canvas -> stage pixels, through the canvas's
+    // box on screen (which already has the fit's translate and scale in it).
+    const box = canvas.getBoundingClientRect();
+    const sbox = stage.getBoundingClientRect();
+    const kx = (box.width / canvas.width) * (W / (sbox.width || 1));
+    const ky = (box.height / canvas.height) * (H / (sbox.height || 1));
+    const x0 = (box.left - sbox.left) * (W / (sbox.width || 1));
+    const y0 = (box.top - sbox.top) * (H / (sbox.height || 1));
+    const p = [0, 0, 0, 0];
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      if (!this.ctx.camera.project(p, e[3 * i], e[3 * i + 1], e[3 * i + 2])) continue;
+      pts.push([x0 + p[0] * kx, y0 + p[1] * ky]);
+    }
+    const hull = convexHull(pts);
+    if (hull.length < 3) return;
+    let minX = Infinity, maxX = -Infinity;
+    for (const [x] of hull) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
+    const soft = Math.max(1, (maxX - minX) * this.feather);
+    g.save();
+    g.filter = `blur(${soft.toFixed(1)}px)`;
+    g.fillStyle = this.ctx.config.camview?.surface ?? 'rgba(0, 0, 0, 0.88)';
+    g.beginPath();
+    hull.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.closePath();
+    g.fill();
+    g.restore();
   },
 
   // Face mode: the real face cut out along its outline with a soft edge, over
@@ -309,6 +385,25 @@ export default {
     if (this.video) this.video.style.display = 'none';
   },
 };
+
+// The convex hull of 2D points (monotone chain), in order around.
+function convexHull(points) {
+  const pts = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
 
 // Draws a picture to fill w x h like CSS object-fit: cover, optionally
 // mirrored. Returns the scale and offsets it used.

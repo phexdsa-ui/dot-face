@@ -530,6 +530,28 @@ const check = (label, ok) => {
   check('follow with a backdrop: background alpha 0; 1 again after clearing',
     withBackdrop === 0 && config.render.backgroundAlpha === 1);
 
+  // Dark: a backdrop picture, and the dot face on a dark surface that follows the real face.
+  core.events.emit('backdrop:set', { color: '#00f' });
+  core.events.emit('camview:mode', { mode: 'dark' });
+  tick(0.5);
+  check('dark view: the stage shows right after the backdrop, the camera picture hidden, the canvas clear',
+    stage.style.display === 'block' && document.body.firstChild.nextSibling === stage && video.style.display === 'none'
+    && config.render.backgroundAlpha === 0 && !config.render.cameraLayer);
+  check('dark view: the dots are lined up on the real face and the camera is locked',
+    /translate\(.*\) scale\(/.test(box.style.transform) && cam.locked);
+  if (ok) {
+    const mid = pixel(0.5, 0.5), corner = pixel(0.02, 0.02);
+    check(`dark view: a dark surface where the face is (${mid}), clear elsewhere for the backdrop (${corner})`,
+      mid[3] > 200 && mid[0] < 10 && mid[2] < 10 && corner[3] === 0);
+  }
+  core.events.emit('facetrack:stop');
+  tick(0.1);
+  check('dark view with the camera stopped: still shown (it needs no camera), no fit, camera free',
+    stage.style.display === 'block' && box.style.transform === '' && !cam.locked && config.render.backgroundAlpha === 0);
+  core.events.emit('backdrop:clear');
+  tick(0.1);
+  check('dark view without a backdrop: the canvas stays clear over the stage', config.render.backgroundAlpha === 0);
+
   core.events.emit('facetrack:stop');
   core.events.emit('camview:mode', { mode: 'off' });
   tick(0.1);
