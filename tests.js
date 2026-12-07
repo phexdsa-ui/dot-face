@@ -1,0 +1,66 @@
+// The list of test pages shown by index.html. Data only.
+//
+// Adding a test page: put its entry at the TOP of TESTS. The index shows the
+// first NEWEST entries at the top under "Newest", and every entry under its
+// group in list order, so new pages come first there too. A new group: add
+// it to GROUPS, in the order it should appear.
+//
+// For "Run" on the index to judge a page, give it <pre id="out"> and end with
+// a line like "12 checks, all passed" or "no problems"; a failed check is a
+// line starting with "FAIL". Pages without that are shown as "to look at".
+//
+// file:  the page, next to index.html
+// title: a short name
+// group: one of GROUPS below
+// about: one line on what it shows or checks
+
+export const GROUPS = [
+  { id: 'plugins', label: 'Plugins', about: 'What drives the face: expressions, webcam, music' },
+  { id: 'dots', label: 'Dots', about: 'The dot field: life cycle, physics, actions' },
+  { id: 'rig', label: 'Face rig', about: 'Parameters moving the face' },
+  { id: 'regions', label: 'Face map', about: 'Where on the face dots go' },
+  { id: 'render', label: 'Rendering', about: 'Camera, shaders, drawing' },
+  { id: 'core', label: 'Core and housekeeping', about: 'Frame loop, plugins, files' },
+];
+
+export const NEWEST = 2; // how many of the first entries are shown under "Newest"
+
+export const TESTS = [
+  // ---- newest first: add new pages here ----
+  { file: 'test-lipsync.html', title: 'Lip sync', group: 'plugins', about: 'The mouth sings along with music; demo singer and music file picker' },
+  { file: 'test-facetrack.html', title: 'Face tracking', group: 'plugins', about: 'Your webcam drives the face (MediaPipe); calibrate and mirror' },
+
+  // ---- earlier pages ----
+  { file: 'test-expression.html', title: 'Expressions', group: 'plugins', about: 'Blends between presets, mixes and the mood pad' },
+  { file: 'test-presets.html', title: 'Presets', group: 'plugins', about: 'Each expression preset on the face' },
+
+  { file: 'test-field.html', title: 'Dot field', group: 'dots', about: 'The whole field live, with sliders' },
+  { file: 'test-lifecycle.html', title: 'Life cycle', group: 'dots', about: 'Dots assemble, hold, leave and come back' },
+  { file: 'test-physics.html', title: 'Physics', group: 'dots', about: 'Springs, damping and free flight' },
+  { file: 'test-actions.html', title: 'Actions', group: 'dots', about: 'Kick, release and the other dot actions' },
+
+  { file: 'test-rig.html', title: 'Rig', group: 'rig', about: 'Every parameter on the bound face' },
+  { file: 'test-pose.html', title: 'Pose rules', group: 'rig', about: 'How conflicting parameters give way to each other' },
+  { file: 'test-params.html', title: 'Parameters', group: 'rig', about: 'The parameter schema and layers' },
+  { file: 'test-jaw.html', title: 'Jaw', group: 'rig', about: 'Jaw opening and what follows it' },
+  { file: 'test-mouth.html', title: 'Mouth', group: 'rig', about: 'Smile, wide, round, press, upper lip' },
+  { file: 'test-eyes.html', title: 'Eyes', group: 'rig', about: 'Close, widen, squint and gaze' },
+  { file: 'test-brows.html', title: 'Brows', group: 'rig', about: 'Raise, inner up and furrow' },
+  { file: 'test-midface.html', title: 'Nose and cheeks', group: 'rig', about: 'Nose wrinkle and cheek raise' },
+  { file: 'test-head.html', title: 'Head', group: 'rig', about: 'Head shape and its landmarks' },
+  { file: 'test-surface.html', title: 'Surface', group: 'rig', about: 'The head surface and its relief' },
+
+  { file: 'test-sampler.html', title: 'Sampler', group: 'regions', about: 'Where new dots are placed' },
+  { file: 'test-density.html', title: 'Density', group: 'regions', about: 'How densely each part of the map is filled' },
+  { file: 'test-masks.html', title: 'Masks', group: 'regions', about: 'Region masks on the face map' },
+  { file: 'test-curves.html', title: 'Curves', group: 'regions', about: 'Feature curves: lips, lids, brows, jawline' },
+  { file: 'test-layout.html', title: 'Layout', group: 'regions', about: 'Where the features sit on the map' },
+  { file: 'test-shapes.html', title: 'Shapes', group: 'regions', about: 'The shape helpers the map is built from' },
+
+  { file: 'test-renderer.html', title: 'Renderer', group: 'render', about: 'Dots drawn with WebGL2' },
+  { file: 'test-shaders.html', title: 'Shaders', group: 'render', about: 'Shader compile and point sizes on this device' },
+  { file: 'test-camera.html', title: 'Camera', group: 'render', about: 'Orbit, zoom and fit' },
+
+  { file: 'test-core.html', title: 'Core', group: 'core', about: 'Frame loop, plugins, events and layers' },
+  { file: 'test-files.html', title: 'Files', group: 'core', about: 'Every source file loads' },
+];

@@ -1,0 +1,197 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="test-errors.js"></script>
+<title>dotface tests</title>
+<style>
+  :root { color-scheme: dark; --fg: #cde; --dim: #7890a8; --line: #1c2a3a; --accent: #6af;
+          --ok: #4c9; --bad: #f66; --info: #9ab; }
+  body { margin: 0; background: #000; color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; }
+  h2 { font-size: 15px; margin: 26px 0 2px; color: var(--accent); }
+  .sub { color: var(--dim); font-size: 13px; margin: 0 0 8px; }
+  #bar { position: sticky; top: 0; background: #000e; padding: 8px 0; display: flex; gap: 10px;
+         align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); z-index: 1; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--accent);
+           background: #0d1a2a; color: var(--fg); }
+  button:disabled { opacity: 0.5; }
+  #summary { color: var(--dim); font-size: 13px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0;
+       border-bottom: 1px solid var(--line); }
+  li a { color: var(--fg); font-weight: 600; text-decoration: none; }
+  li a:hover { color: var(--accent); }
+  li .file { color: var(--dim); font: 12px monospace; margin-left: 6px; }
+  li .about { grid-column: 1; color: var(--dim); font-size: 13px; }
+  li .result { grid-column: 1 / -1; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
+  li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 4px 10px; font-size: 13px; }
+  .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
+             padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
+  #frame { position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; border: 0; }
+</style>
+<main>
+  <h1>dotface tests</h1>
+  <p class="sub">Tap a name to open its page. "Run" opens it out of sight and reports its result.
+    New pages go at the top of <code>tests.js</code>.</p>
+  <div id="bar">
+    <button id="runAll">Run all</button>
+    <span id="summary"></span>
+  </div>
+  <div id="lists"></div>
+</main>
+<iframe id="frame" title="test runner"></iframe>
+<script type="module">
+import { TESTS, GROUPS, NEWEST } from './tests.js';
+
+const lists = document.getElementById('lists');
+const frame = document.getElementById('frame');
+const summary = document.getElementById('summary');
+const runAllButton = document.getElementById('runAll');
+const rows = new Map(); // file -> [row elements] (a page can be in "Newest" and its group)
+const results = JSON.parse(localStorage.getItem('dotface-tests') ?? '{}');
+
+function section(title, about, entries, extra = {}) {
+  if (!entries.length) return;
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const p = document.createElement('p');
+  p.className = 'sub';
+  p.textContent = about;
+  const ul = document.createElement('ul');
+  for (const t of entries) ul.append(row(t, extra));
+  lists.append(h, p, ul);
+}
+
+function row(t, { tag } = {}) {
+  const li = document.createElement('li');
+  li.innerHTML = `<div><a></a><span class="file"></span></div>
+    <div class="about"></div><button>Run</button><div class="result"></div>`;
+  const a = li.querySelector('a');
+  a.href = t.file;
+  a.textContent = t.title;
+  if (tag) a.insertAdjacentHTML('afterend', `<span class="new-tag">${tag}</span>`);
+  li.querySelector('.file').textContent = t.file;
+  li.querySelector('.about').textContent = t.about ?? '';
+  li.querySelector('button').onclick = () => runOne(t.file);
+  if (!rows.has(t.file)) rows.set(t.file, []);
+  rows.get(t.file).push(li);
+  showResult(t.file);
+  return li;
+}
+
+function showResult(file) {
+  const r = results[file];
+  for (const li of rows.get(file) ?? []) {
+    const el = li.querySelector('.result');
+    el.className = `result ${r?.kind ?? ''}`;
+    el.textContent = r ? `${r.kind === 'ok' ? '✓' : r.kind === 'bad' ? '✗' : '·'} ${r.text}` : '';
+  }
+}
+
+// ---------- running a page out of sight ----------
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Reads a page's result: its #out text and any error box from test-errors.js.
+function readPage(doc) {
+  const box = [...doc.querySelectorAll('pre')].find((p) => p.textContent.startsWith('ERROR'));
+  const out = doc.getElementById('out')?.textContent.trim() ?? '';
+  return { box: box?.textContent.trim() ?? '', out };
+}
+
+function judge({ box, out }, finished) {
+  if (box) return { kind: 'bad', text: box.split('\n').filter(Boolean).slice(1).join(' ').slice(0, 300) };
+  const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+  // Case matters: "FAIL" marks a failed check, "a failed start" is a check's name.
+  const bad = lines.filter((l) => /^FAIL\b|\bFAILED\b|\bproblem\(s\)|\bmissing\b/.test(l));
+  const good = lines.filter((l) => /all passed|no problems|load on the first try/i.test(l));
+  if (bad.length) {
+    // "1 problem(s):" is followed by the problem itself.
+    const detail = bad.flatMap((l) => (/problem\(s\)/.test(l) ? [l, lines[lines.indexOf(l) + 1] ?? ''] : [l]));
+    return { kind: 'bad', text: detail.filter(Boolean).slice(0, 4).join('\n') };
+  }
+  if (good.length) return { kind: 'ok', text: good.at(-1) };
+  if (!finished) return { kind: 'bad', text: `still "${lines.at(-1) || 'loading'}" after the time limit` };
+  const last = lines.at(-1) ?? '';
+  return { kind: 'info', text: last ? `${last}  (no pass/fail; open it to look)` : 'no summary; open it to look' };
+}
+
+async function runOne(file, { limit = 20000 } = {}) {
+  for (const li of rows.get(file) ?? []) {
+    const el = li.querySelector('.result');
+    el.className = 'result';
+    el.textContent = '… running';
+  }
+  frame.src = 'about:blank';
+  await wait(50);
+  frame.src = `${file}?run=${Date.now()}`;
+  const start = performance.now();
+  let last = null;
+  let steady = 0;
+  let finished = false;
+  let completeAt = null;
+  await wait(400);
+  while (performance.now() - start < limit) {
+    await wait(250);
+    let doc;
+    try { doc = frame.contentDocument; } catch { break; }
+    if (!doc || doc.readyState === 'loading') continue;
+    const now = readPage(doc);
+    if (now.box && !/Checking its files/.test(now.box.split('\n').at(-1))) { finished = true; last = now; break; }
+    const busy = !now.out || /^running/i.test(now.out);
+    const same = last && now.out === last.out;
+    last = now;
+    steady = !busy && same ? steady + 250 : 0;
+    if (steady >= 1000 || (!busy && doc.readyState === 'complete' && steady >= 500)) { finished = true; break; }
+    // Pages with no #out are visual only; pages whose #out keeps changing
+    // show a live readout. Either way there is nothing more to wait for.
+    if (doc.readyState === 'complete') completeAt ??= performance.now();
+    if (completeAt && !busy && performance.now() - completeAt > 3000) { finished = true; break; }
+    if (!doc.getElementById('out') && completeAt && performance.now() - completeAt > 2000) { finished = true; break; }
+  }
+  const verdict = judge(last ?? { box: '', out: '' }, finished);
+  results[file] = { ...verdict, at: Date.now() };
+  localStorage.setItem('dotface-tests', JSON.stringify(results));
+  showResult(file);
+  frame.src = 'about:blank';
+  updateSummary();
+  return verdict;
+}
+
+function updateSummary() {
+  const counts = { ok: 0, bad: 0, info: 0 };
+  let latest = 0;
+  for (const file of rows.keys()) {
+    const r = results[file];
+    if (!r) continue;
+    counts[r.kind]++;
+    latest = Math.max(latest, r.at);
+  }
+  const seen = counts.ok + counts.bad + counts.info;
+  summary.innerHTML = seen
+    ? `<span class="ok">${counts.ok} passed</span> · <span class="bad">${counts.bad} failing</span> · ` +
+      `<span class="info">${counts.info} to look at</span> · last run ${new Date(latest).toLocaleTimeString()}`
+    : `${rows.size} pages`;
+}
+
+runAllButton.onclick = async () => {
+  runAllButton.disabled = true;
+  const files = [...rows.keys()];
+  for (let i = 0; i < files.length; i++) {
+    runAllButton.textContent = `Running ${i + 1} of ${files.length}`;
+    await runOne(files[i]);
+  }
+  runAllButton.textContent = 'Run all';
+  runAllButton.disabled = false;
+};
+
+// ---------- the lists ----------
+
+section('Newest', 'The latest pages, newest first', TESTS.slice(0, NEWEST), { tag: 'new' });
+for (const g of GROUPS) section(g.label, g.about, TESTS.filter((t) => t.group === g.id));
+const orphans = TESTS.filter((t) => !GROUPS.some((g) => g.id === t.group));
+section('Other', 'Entries whose group is not in GROUPS', orphans);
+updateSummary();
+</script>
