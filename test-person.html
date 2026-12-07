@@ -13,6 +13,8 @@
          background: #000c; color: #cde; font: 12px monospace; }
   #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
                 border: 1px solid #6af; border-radius: 4px; }
+  #debug { position: fixed; left: 8px; bottom: 56px; z-index: 4; display: flex; gap: 6px; align-items: flex-end; }
+  #debug canvas { position: static; width: 180px; height: auto; z-index: auto; border: 1px solid #6af; }
 </style>
 <canvas id="c"></canvas>
 <pre id="out">running...</pre>
@@ -411,6 +413,8 @@ core6.provide('dots', fake);
 core6.use(person, { grab: () => pic });
 const seen = [];
 const changed = [];
+const pictures = [];
+core6.events.on('person:picture', (e) => pictures.push(e));
 core6.events.on('person:changed', (e) => changed.push(e.person));
 core6.events.on('person:status', (e) => seen.push(e.state + (e.reason ? `: ${e.reason}` : '')));
 let calibrated = 0;
@@ -457,6 +461,19 @@ core6.events.emit('person:reset');
 core6.events.emit('person:capture');
 core6.events.emit('facetrack:frame', { landmarks: avg(wide), mirror: true, video: {}, scores: {} });
 check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
+check('plugin: without debug no picture is announced', pictures.length === 0);
+{
+  const coreD = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
+  coreD.provide('dots', { setPerson() {} });
+  coreD.use(person, { debug: true });
+  const shown = [];
+  coreD.events.on('person:picture', (e) => shown.push(e));
+  const lm = avg(wide);
+  coreD.events.emit('person:set', { landmarks: avg(none, { yaw: 0.4 }), image: pic });
+  coreD.events.emit('person:set', { landmarks: lm, image: pic, mirror: true });
+  check('plugin: with debug a successful set announces its picture, a refused one does not',
+    shown.length === 1 && shown[0].image === pic && shown[0].landmarks === lm && shown[0].mirror === true);
+}
 
 // Task 7: the shape.
 const { SKIN } = await import('./src/face/regions.js');
@@ -569,9 +586,44 @@ core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
 core.use(facetrack);
 core.use(dots.system);
-core.use(person);
+core.use(person, { debug: true });
 core.use(renderer.system);
 core.use(camview, { canvas, mode: 'small' });
+
+// Debug view of a capture: the picture with its anchor landmarks, and the
+// baked skin colours over the face map (v up). Shown on the page only.
+const debugBox = document.createElement('div');
+debugBox.id = 'debug';
+document.body.append(debugBox);
+core.events.on('person:changed', ({ person: p }) => {
+  debugBox.replaceChildren();
+  if (!p) return;
+  const W = 116, H = 101, map = document.createElement('canvas');
+  map.width = W; map.height = H;
+  const img = new ImageData(W, H), rgb = [0, 0, 0];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    p.colorAt(rgb, -1.15 + (2.3 * x) / (W - 1), 1 - (2 * y) / (H - 1));
+    const o = (y * W + x) * 4;
+    img.data.set([rgb[0] * 255, rgb[1] * 255, rgb[2] * 255, 255], o);
+  }
+  map.getContext('2d').putImageData(img, 0, 0);
+  map.title = 'baked skin colours';
+  debugBox.append(map);
+});
+core.events.on('person:picture', ({ image, landmarks }) => {
+  const shot = document.createElement('canvas');
+  shot.width = image.width; shot.height = image.height;
+  const g = shot.getContext('2d');
+  g.putImageData(image, 0, 0);
+  const r = Math.max(2, image.width / 160);
+  g.fillStyle = '#0f0';
+  for (const a of ANCHORS) {
+    const m = landmarks[a.landmark];
+    if (m) g.fillRect(m.x * image.width - r, m.y * image.height - r, 2 * r, 2 * r);
+  }
+  shot.title = 'captured picture and anchor landmarks';
+  debugBox.prepend(shot);
+});
 
 const status = document.getElementById('status');
 const me = document.getElementById('me');

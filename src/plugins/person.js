@@ -18,14 +18,18 @@
 //                   state: waiting, refused (with the reason), set, none
 //                   (set and none carry a reason when a capture ran out of time)
 //                 person:changed { person }   after the dots have it; null after a reset
+//                 person:picture { image, landmarks, mirror }
+//                                     only with the debug option: the picture and
+//                                     landmarks a successful capture or set used
 //
 // Options:  grab(video)  returns an ImageData of the current frame, or null
 //                        when the video has no size (default: draws the video
 //                        to a scratch canvas)
+//           debug        true: announce person:picture (default false)
 //
 // The picture stays on the device. The scratch canvas is cleared after each
 // grab and the picture is dropped after the try; only the colour map built
-// from it is kept.
+// from it is kept. With debug, person:picture hands it to the page once.
 
 import { createPerson } from '../face/person/person.js';
 
@@ -48,6 +52,7 @@ export default {
   init(ctx) {
     this.ctx = ctx;
     this.grab = ctx.options.grab ?? grabFrame;
+    this.debug = ctx.options.debug === true;
     this.state = 'none';
     this.camera = 'stopped';
     this.capture = null; // { left, reason, before } while waiting for a usable frame
@@ -77,6 +82,7 @@ export default {
     this.state = 'set';
     this.capture = null;
     this.ctx.events.emit('person:changed', { person: made.person });
+    if (this.debug) this.ctx.events.emit('person:picture', { image, landmarks, mirror });
     this.say('set');
     return true;
   },
