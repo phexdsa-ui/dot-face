@@ -56,11 +56,15 @@ import { CANONICAL } from './src/face/person/canonical.js';
 const query = new URLSearchParams(location.search);
 const liveChecks = query.has('checks') || query.has('run');
 const outLines = []; // every check's line, in order
+// With the live checks asked for, the list starts with "running" and has no summary until
+// the live block has finished: the index page's runner waits while #out starts with "running".
+let liveDone = !liveChecks;
 function writeOut() {
   const failed = outLines.filter((l) => l.startsWith('FAIL')).length;
-  document.getElementById('out').textContent = [...outLines, '',
+  document.getElementById('out').textContent = (liveDone ? [...outLines, '',
     failed ? `${failed} of ${outLines.length} checks FAILED` : `${outLines.length} checks, all passed`,
-    ...(liveChecks ? [] : ['the live checks did not run: add ?checks to the address'])].join('\n');
+    ...(liveChecks ? [] : ['the live checks did not run: add ?checks to the address'])]
+    : ['running the live checks...', ...outLines]).join('\n');
   return failed;
 }
 
@@ -422,7 +426,7 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
   cameraState = s;
   menu.set('camera', { on: s === 'running', busy: s === 'loading' });
   menu.set('calibrate', { disabled: s !== 'running' });
-  menu.set('view', { dim: s !== 'running' }); // the chosen view waits for the camera
+  dimView(); // the chosen view waits for the camera
   if (s === 'error') return stopMe(`the camera did not start: ${error?.message ?? error}`);
   if (s === 'running') {
     if (meStep === 'starting') return countDown();
@@ -431,6 +435,7 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
     return;
   }
   if (s === 'stopped' && meStep) stopMe('no picture taken: the camera stopped');
+  else if (s === 'stopped' && statusText === 'starting the camera') say(''); // stopped while it started
 });
 core.events.on('facetrack:mirror', (e = {}) => {
   mirrored = e.on ?? !mirrored;
@@ -518,9 +523,11 @@ showColours(dots.scheme, dots.schemes());
 // View: the camera picture full screen (mask), the cut-out face, follow, the small preview, or off.
 const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
 let view = 'mask';
-core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); });
+core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); dimView(); });
 showView('mask');
-menu.set('view', { dim: true }); // the camera is off: mask waits for it
+// Dimmed while the chosen view waits for the camera; off waits for nothing.
+const dimView = () => menu.set('view', { dim: cameraState !== 'running' && view !== 'off' });
+dimView();
 
 // The camera views (all but off) start the camera when picked while it is off, inside the tap,
 // as Me does. The hot switch's first tap then starts the camera with the chosen view;
@@ -580,9 +587,13 @@ if (liveChecks) {
     core.events.emit('colors:scheme', { name: 'blue' });
     history.replaceState(null, '', saved.href);
   };
-  try {
   const results = [];
+  let ranAll = false;
+  const startText = document.getElementById('out').textContent; // as the live block starts
+  try {
   const check = (label, ok) => results.push([label, !!ok]);
+  check('when the live checks start, the list starts with running and has no summary yet',
+    startText.startsWith('running') && !/checks, all passed|checks FAILED/.test(startText));
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const $ = (sel) => document.querySelector(sel);
   const hotRow = $('.menu-hot');
@@ -728,11 +739,20 @@ if (liveChecks) {
     hotOf('View')?.title === 'View: follow' && count('facetrack:start') === startsBefore + 2);
   tile('off')?.click();
   check('...the off tile starts no camera', hotOf('View')?.title === 'View: off' && count('facetrack:start') === startsBefore + 2);
+  check('...and View off with the camera off is not dimmed: it waits for nothing',
+    !hotOf('View')?.classList.contains('menu-dim') && !tile('off')?.classList.contains('menu-dim'));
+  core.events.emit('camview:mode', { mode: 'mask' });
+  hotOf('View')?.click();
+  fake('loading');
+  const whileLoading = said();
+  fake('stopped');
+  check('a View tap starts the camera; stopped while loading, "starting the camera" goes',
+    whileLoading === 'starting the camera' && said() === '');
   core.events.emit('camview:mode', { mode: 'mask' });
   fake('running');
   hotOf('View')?.click();
   check('with the camera running the View hot switch steps (mask to face) and starts nothing',
-    hotOf('View')?.title === 'View: face' && count('facetrack:start') === startsBefore + 2 && !hotOf('View')?.classList.contains('menu-dim'));
+    hotOf('View')?.title === 'View: face' && count('facetrack:start') === startsBefore + 3 && !hotOf('View')?.classList.contains('menu-dim'));
   core.events.emit('camview:mode', { mode: 'mask' });
   fake('stopped');
   say('');
@@ -983,7 +1003,7 @@ if (liveChecks) {
     demoTile?.getAttribute('aria-pressed') === 'false' && !demoTile.classList.contains('menu-busy') && !singerStarting && singer === null);
 
   // The check list: shown, as the address asked for the checks; the Show the checks tile hides it and shows it again.
-  for (const [l, ok] of results) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
+  for (const [l, ok] of results.splice(0)) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
   writeOut();
   const out = document.getElementById('out');
   const listShown = () => shown(out) && shown(document.getElementById('side')) && lit(tile('Show the checks'));
@@ -993,8 +1013,13 @@ if (liveChecks) {
   tile('Show the checks')?.click();
   outLines.push(`${shownBefore && hiddenAfter && listShown() && tile('Run the live checks')?.hidden === true ? 'ok  ' : 'FAIL'}`
     + ' with ?checks the check list is shown and offers no rerun; the tile hides it and shows it again');
-  writeOut();
+  ranAll = true;
   } finally {
+    // The final list, also when a check threw: then its results so far and a FAIL line.
+    for (const [l, ok] of results) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
+    if (!ranAll) outLines.push('FAIL the live checks stopped early: a check threw (see the error box)');
+    liveDone = true;
+    writeOut();
     core.events.emit = saved.emit;
     config.person.countdown = saved.countdown;
     config.person.resetConfirm = saved.resetConfirm;
