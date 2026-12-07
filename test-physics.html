@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface physics test</title>
+<pre id="out"></pre>
+<script type="module">
+import { createConfig } from './src/config.js';
+import { createRng } from './src/core/rng.js';
+import { PARAMS } from './src/face/params.js';
+import { REGION_ID } from './src/face/regions.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+
+const rig = createRig();
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+const DT = 1 / 60;
+
+const make = (physics = {}) => {
+  const dots = createField({
+    config: createConfig({
+      seed: 5,
+      dots: { count: 2000, intro: 'instant', life: [100, 200] },
+      physics,
+    }),
+    rig,
+    rng: createRng(5),
+  });
+  dots.step(0, neutral);
+  dots.age.fill(0);
+  return dots;
+};
+const run = (dots, seconds, params, dt = DT) => {
+  const frames = Math.round(seconds / dt);
+  for (let i = 0; i < frames; i++) dots.step(dt, params);
+};
+const dist = (p, q, i) => Math.hypot(p[i * 3] - q[i * 3], p[i * 3 + 1] - q[i * 3 + 1], p[i * 3 + 2] - q[i * 3 + 2]);
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const between = (x, lo, hi) => x >= lo && x <= hi;
+
+// ---------- at rest ----------
+{
+  const dots = make({ noise: 0 });
+  run(dots, 1, neutral);
+  let worst = 0;
+  for (let i = 0; i < dots.count; i++) worst = Math.max(worst, dist(dots.position, dots.home, i));
+  check('without shimmer, resting dots stay exactly at home', worst < 1e-7);
+}
+
+// ---------- lag, overshoot, settle ----------
+// Follows the dot of a region that moves furthest when the pose changes.
+function track(change, regionName) {
+  const dots = make({ noise: 0 });
+  run(dots, 0.1, neutral);
+  const old = dots.home.slice();
+  const posed = { ...neutral, ...change };
+  const target = new Float32Array(old.length);
+  rig.pose(posed);
+  rig.placeAll(target, dots.record, dots.count);
+
+  let pick = -1;
+  let far = 0;
+  for (let i = 0; i < dots.count; i++) {
+    if (dots.region[i] !== REGION_ID[regionName]) continue;
+    const d = dist(target, old, i);
+    if (d > far) { far = d; pick = i; }
+  }
+  // 0 = still at the old place, 1 = at the new one, above 1 = overshot.
+  const progress = () => {
+    let sum = 0;
+    for (let k = 0; k < 3; k++) {
+      sum += (dots.position[pick * 3 + k] - old[pick * 3 + k]) * (target[pick * 3 + k] - old[pick * 3 + k]);
+    }
+    return sum / (far * far);
+  };
+
+  dots.step(DT, posed);
+  const first = progress();
+  let peak = first;
+  for (let n = 0; n < 180; n++) {
+    dots.step(DT, posed);
+    peak = Math.max(peak, progress());
+  }
+  return { first, peak, last: progress() };
+}
+
+const brow = track({ browRaise: 1 }, 'brow');
+check(`brow dot covers about a third at once (${(brow.first * 100).toFixed(0)}%)`, between(brow.first, 0.3, 0.5));
+check(`...overshoots (${(brow.peak * 100).toFixed(0)}%)`, between(brow.peak, 1.02, 1.2));
+check('...and settles on the target', Math.abs(brow.last - 1) < 0.01);
+
+const jaw = track({ jawOpen: 1 }, 'jaw');
+check(`jaw dot covers most of the way at once (${(jaw.first * 100).toFixed(0)}%)`, between(jaw.first, 0.8, 0.95));
+check('...and settles on the target', Math.abs(jaw.last - 1) < 0.01);
+
+// ---------- frame rate ----------
+{
+  const posed = { ...neutral, browRaise: 1, jawOpen: 0.6 };
+  const fast = make({ noise: 0 });
+  const slow = make({ noise: 0 });
+  run(fast, 0.1, neutral, 1 / 60);
+  run(slow, 0.1, neutral, 1 / 30);
+  run(fast, 0.5, posed, 1 / 60);
+  run(slow, 0.5, posed, 1 / 30);
+  let worst = 0;
+  for (let i = 0; i < fast.count; i++) worst = Math.max(worst, dist(fast.position, slow.position, i));
+  check('30 and 60 frames per second give the same motion', worst < 1e-5);
+}
+
+// ---------- shimmer ----------
+{
+  const dots = make(); // noise from config.js
+  run(dots, 2, neutral);
+  let sum = 0;
+  for (let i = 0; i < dots.count; i++) sum += dist(dots.position, dots.home, i) ** 2;
+  const rms = Math.sqrt(sum / dots.count);
+  check(`shimmer is small but present (${(rms * 1000).toFixed(1)} thousandths of a unit)`, between(rms, 0.001, 0.008));
+}
+
+// ---------- forces, delay, boost, bad numbers ----------
+{
+  const dots = make({ noise: 0 });
+  run(dots, 0.1, neutral);
+
+  dots.force[0] = 5;
+  dots.step(DT, neutral);
+  check('a force pushes a dot', dots.velocity[0] > 0 && dots.position[0] > dots.home[0]);
+  check('forces are cleared after the frame', dots.force[0] === 0);
+  run(dots, 3, neutral);
+  check('...and the dot returns', dist(dots.position, dots.home, 0) < 1e-4);
+
+  dots.delay[1] = 0.3;
+  dots.velocity[3] = 0.5; // x velocity of dot 1
+  run(dots, 0.2, neutral);
+  check('a delayed dot flies free', dist(dots.position, dots.home, 1) > 0.05);
+  run(dots, 3, neutral);
+  check('...and returns once the delay is over', dist(dots.position, dots.home, 1) < 1e-3 && dots.delay[1] <= 0);
+
+  dots.boost[2] = 4;
+  run(dots, 5, neutral);
+  check('a boosted spring relaxes to normal', dots.boost[2] === 1);
+
+  dots.position[9] = NaN; // x of dot 3
+  dots.step(DT, neutral);
+  check('a broken position is repaired', dots.position[9] === dots.home[9]);
+}
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+document.getElementById('out').textContent = lines.join('\n');
+</script>
