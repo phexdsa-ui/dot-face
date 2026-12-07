@@ -24,7 +24,7 @@
 //   lipsync:status { state, error }   state: listening, stopped, error
 //
 // Options (defaults from config.voice): attack, release, gain, focus, range,
-// fall, floor, fftSize, and readSpectra() for tests: () => { mid, side, binHz } in dB, or null.
+// fall, floor, adapt, fftSize, and readSpectra() for tests: () => { mid, side, binHz } in dB, or null.
 
 // ---------- spectrum -> features ----------
 
@@ -71,9 +71,17 @@ const smoothstep = (a, b, x) => {
 //   bright - F1 (dB):    ee, eh -13..-33, ah -34..-42, oh -46..-49, oo -43..-56
 const db = (x) => (x > 0 ? 20 * Math.log10(x) : -200);
 
-export function shape(f, level) {
+// Brightness (bright - F1, dB) of a typical sung vowel. Recordings differ a
+// lot in tonal balance (an old 78 measures about 25 dB brighter than a clean
+// voice), so the plugin measures each song's own average while it sings and
+// passes the difference from this as tilt.
+export const BRIGHT_REF = -33;
+
+export const brightness = (f) => db(f.bright) - db(Math.hypot(f.open, f.close));
+
+export function shape(f, level, tilt = 0) {
   const openness = smoothstep(-12, 6, db(f.open) - db(f.close));
-  const bright = db(f.bright) - db(Math.hypot(f.open, f.close));
+  const bright = brightness(f) - tilt;
   const hiss = f.voice > 0 ? f.hiss / (f.voice + f.hiss) : 0;
   const sibilant = smoothstep(0.35, 0.6, hiss);      // s, sh, t
   // The lip shape shows fully on any clear note, even a quieter one;
@@ -96,6 +104,7 @@ export const LIPSYNC_DEFAULTS = {
   fall: 4,        // dB per second the running peak sinks in quiet parts
   floor: -75,     // dB of the voice band below which it is silence, however quiet the song
   fftSize: 2048,
+  adapt: 3,       // seconds over which the song's own tonal balance is learned (0 = off)
 };
 
 const KEYS = ['jawOpen', 'mouthWide', 'mouthRound'];
@@ -119,6 +128,7 @@ export default {
     for (const key of KEYS) this.now[key] = this.target[key] = 0;
     this.peak = -Infinity;  // running peak of the voice band, dB
     this.level = 0;         // 0..1, last loudness
+    this.tone = BRIGHT_REF; // the song's average brightness while singing, dB
     this.graph = null;      // audio nodes while listening
     this.sources = new WeakMap(); // element -> MediaElementSource (one per element, ever)
     this.state = this.readSpectra ? 'listening' : 'stopped';
@@ -190,6 +200,7 @@ export default {
       binHz: context.sampleRate / this.fftSize,
     };
     this.peak = -Infinity;
+    this.tone = BRIGHT_REF;
     this.status('listening');
   },
 
@@ -232,7 +243,12 @@ export default {
       this.level = this.peak > lower ? clamp01((db - lower) / (this.peak - lower)) : 0;
       // Soft knee: the bottom of the range (backing, hum) stays shut, and
       // quieter vowels still open the mouth well.
-      const target = shape(f, smoothstep(0.15, 0.75, this.level));
+      // Learn the song's tonal balance from its louder, sung parts.
+      if (this.adapt > 0 && this.level > 0.4) {
+        const b = brightness(f);
+        if (Number.isFinite(b)) this.tone += (b - this.tone) * (1 - Math.exp(-dt / this.adapt));
+      }
+      const target = shape(f, smoothstep(0.15, 0.75, this.level), this.tone - BRIGHT_REF);
       for (const key of KEYS) this.target[key] = target[key] * this.gain;
     }
 

@@ -48,6 +48,7 @@ export const DEFAULTS = {
     range: 30,  // dB below the running peak that counts as silence
     fall: 4,    // dB per second the running peak sinks in quiet parts
     floor: -75, // dB of the voice band below which it is silence
+    adapt: 3,   // seconds to learn a song's tonal balance (old records are much brighter)
   },
 
   camera: { distance: 3.6, fitRadius: 1, yawLimit: 1.2, pitchLimit: 0.6, smoothing: 0.12 },
