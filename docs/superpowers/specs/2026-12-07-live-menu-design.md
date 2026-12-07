@@ -24,6 +24,8 @@ functions people toggle all the time one tap away.
 - Changing the dot count must not lose the state.
 - (Reported while planning.) In the full views the dot face can still be
   turned and zoomed with the finger, which gives odd results.
+- A new view, **follow**: no camera picture, as in View: off, but the dot
+  face moves and grows with the real face, as in View: face.
 
 ## Goals
 
@@ -77,7 +79,7 @@ In fullscreen only the hot switches stay, dimmed until touched.
 |-----|-------|
 | You | Camera on/off · Make me the singer / Generic face · Calibrate · Mirror on/off |
 | Music | Play/pause · Stop · Sample song · Music file · Demo singer · Split voice · Save voice (only after a split) · Mouth: auto / music / camera |
-| Look | Colour scheme (one swatch per scheme) · View: off / small / mask / face · Backdrop picture |
+| Look | Colour scheme (one swatch per scheme) · View: mask / face / follow / small / off · Backdrop picture |
 | Screen | Fullscreen · Show the checks |
 
 A sheet shows icon tiles with a short label under each. A tap on a tile
@@ -96,7 +98,7 @@ Always on screen, one tap, lit when on:
 | Me | Make me the singer / Generic face | a person is set |
 | Play | play / pause; with no song loaded, loads and plays the sample song | music plays |
 | Colour | next colour scheme | never lit; shows the current scheme's colour |
-| View | next view: mask, face, small, off | shows the current view's icon |
+| View | next view: mask, face, follow, small, off | shows the current view's icon |
 | Fullscreen | on / off | fullscreen is on |
 
 ## Behaviour
@@ -113,8 +115,16 @@ Always on screen, one tap, lit when on:
   bright camera picture they burn out, as the first look showed. In mask
   and face view the picture is shown at reduced brightness (a config value,
   starting at 0.45), so the dots read. (Controller's call.)
-- **No turning or zooming in the full views.** While the view is mask or
-  face the orbit camera returns to the straight front view and ignores
+- **View: follow.** A fifth view next to off, small, mask and face. It
+  shows no camera picture and no cut-out face: only the dot face, over the
+  page's background or the backdrop picture, exactly as View: off looks.
+  But the dot face is laid where the real face is on screen and at its
+  size, with the same fit and smoothing as mask and face use. It needs the
+  camera running; without a face in view the dot face stays where it last
+  was, as in the other fitted views. Order when cycling: mask, face,
+  follow, small, off.
+- **No turning or zooming in the fitted views.** While the view is mask,
+  face or follow the orbit camera returns to the straight front view and ignores
   drag, wheel and pinch: there the dot face is laid onto the real one, and
   a turned or zoomed dot face no longer fits. In small and off it works as
   today.
@@ -171,8 +181,8 @@ Phex left the how to the builder; these are the controller's picks.
 - `live-icons.js` (new, repo root): the icons, data only.
 - `dot-slider.js`: exports its helpers for the dots bar; `addDotSlider`
   and its reload stay for the other pages (call 3).
-- `src/render/camera.js`, `src/plugins/camview.js`: the lock in the full
-  views; the dimmed picture; `mask` as a possible start mode (it is one
+- `src/render/camera.js`, `src/plugins/camview.js`: the new view `follow`;
+  the lock in the fitted views; the dimmed picture; `mask` as a possible start mode (it is one
   already; the page asks for it).
 - `fullscreen-button.js`: its hiding rule already spares elements marked to
   keep; the hot switches carry that mark. Its on/off logic is exported for
@@ -185,7 +195,8 @@ Phex left the how to the builder; these are the controller's picks.
   when its announcement arrives; a sheet opens and closes; Esc closes it;
   the swap keeps person and scheme and changes the count; with the camera
   off "Me" sends a camera start before any countdown; in mask view a drag
-  does not turn the camera, in small view it does; in fullscreen only the
+  does not turn the camera, in small view it does; in follow view no
+  picture and no stage is shown and the canvas is moved to the face; in fullscreen only the
   hot switches are shown.
 
 ## Calls made after the builder check
