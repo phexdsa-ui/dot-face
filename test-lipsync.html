@@ -212,6 +212,44 @@ import { addFullscreenButton } from './fullscreen-button.js';
     check('removing the plugin before the sound could start leaves no error', rejected === 0);
   }
 
+  // lipsync:volume: a gain on the way to the speakers only; the mouth hears the song before it.
+  // On a fake context that records the graph: a render (even an offline one) waits on real time,
+  // which a headless run with virtual time does not give.
+  {
+    const edges = [];
+    const fakeContext = { sampleRate: 44100 };
+    const node = (kind, more = {}) => ({ kind, context: fakeContext, ...more,
+      connect(to) { edges.push([this, to]); return to; }, disconnect() {} });
+    Object.assign(fakeContext, {
+      destination: node('destination'),
+      resume: () => Promise.resolve(),
+      createGain: () => node('gain', { gain: { value: 1 } }),
+      createChannelSplitter: () => node('splitter'),
+      createAnalyser: () => node('analyser', { frequencyBinCount: 1024 }),
+      createMediaElementSource: () => node('source'),
+    });
+    const c4 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c4.use(lipsync, { audioContext: fakeContext });
+    c4.events.emit('lipsync:volume', { value: 0.5 }); // before any play: kept for later
+    c4.events.emit('lipsync:play', { element: new Audio() });
+    const speakers = edges.find(([, to]) => to === fakeContext.destination)?.[0];
+    const before = speakers?.gain.value;
+    c4.events.emit('lipsync:volume', { value: 0.1 });
+    check(`volume: the gain to the speakers is 0.5 as sent before play, then follows the command (${before}, ${speakers?.gain.value})`,
+      speakers?.kind === 'gain' && before === 0.5 && speakers.gain.value === 0.1);
+    // What the analysers hear: every node reached from the song without passing the speakers' gain.
+    const source = edges.find(([from]) => from.kind === 'source')?.[0];
+    const reach = (from, seen = new Set()) => {
+      for (const [a, b] of edges) if (a === from && b !== speakers && !seen.has(b)) { seen.add(b); reach(b, seen); }
+      return seen;
+    };
+    const heard = [...reach(source)].filter((n) => n.kind === 'analyser');
+    const afterVolume = [...reach(speakers ?? {})].filter((n) => n.kind === 'analyser');
+    check(`...while both analysers take the song before that gain (${heard.length} reached), so the mouth does not shrink with the volume`,
+      heard.length === 2 && afterVolume.length === 0);
+    c4.dispose();
+  }
+
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
   document.getElementById('out').textContent = lines.join('\n');
   window.__checks = { failed, total: lines.length - 2 };

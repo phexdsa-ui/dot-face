@@ -1,6 +1,6 @@
 # Live menu: icons, hot switches, bars
 
-Design, 7 December 2026. Status: waiting for approval.
+Design, 7 December 2026. Status: approved by Phex on 7 December 2026; built.
 
 ## Intent
 
@@ -82,7 +82,7 @@ line while it has something to say; everything else hides.
 | You | Camera on/off · Make me the singer / Generic face · Calibrate · Mirror on/off |
 | Music | Play/pause · Stop · Sample song · Music file · Demo singer · Split voice · Save voice (only after a split) · Mouth: auto / music / camera |
 | Look | Colour scheme (one swatch per scheme) · View: mask / face / follow / small / off · Backdrop picture |
-| Screen | Fullscreen · Show the checks |
+| Screen | Fullscreen · Show the checks · Run the live checks (while the list shows and they did not run) |
 
 A sheet shows icon tiles with a short label under each. A tap on a tile
 acts and leaves the sheet open; a tap on the open tab, on another tab or
@@ -97,10 +97,10 @@ Always on screen, one tap, lit when on:
 | Switch | Tap | Lit when |
 |--------|-----|----------|
 | Camera | on / off | the camera runs (pulses while it starts) |
-| Me | Make me the singer / Generic face | a person is set |
+| Me | Make me the singer / Generic face; with a person set the first tap arms the reset and a second within 3 s resets (added after the first use) | a person is set; yellow while the reset is armed |
 | Play | play / pause; with no song loaded, loads and plays the sample song | music plays |
 | Colour | next colour scheme | never lit; shows the current scheme's colour |
-| View | next view: mask, face, follow, small, off | shows the current view's icon |
+| View | next view: mask, face, follow, small, off; with the camera off and a camera view chosen, starts the camera instead (added after the first use) | shows the current view's icon; dimmed while the chosen view waits for the camera |
 | Fullscreen | on / off | fullscreen is on |
 
 ## Behaviour
@@ -109,10 +109,32 @@ Always on screen, one tap, lit when on:
   starts it, waits until it runs, then counts down and takes the picture.
   If the camera cannot start (no permission, no camera), the status says so
   and nothing else happens. The camera stays on afterwards.
+- **Reset protection on Me.** (Added after the first use, Phex's
+  decision.) With a person set, the first tap on Me (hot switch or tile)
+  changes nothing: it arms the reset for `config.person.resetConfirm`
+  seconds (3). The switch and the tile turn yellow (the menu's `warn`
+  state), the status says `tap again for the generic face`, and the
+  item's name and tooltip say `Tap again for the generic face`. A second
+  tap in that time goes back to the generic face; without one the switch
+  is lit again and the status clears. Other actions leave the person
+  alone. It works in fullscreen, where the status line stays.
 - **Opening view.** The page starts with View: mask (the whole camera
   picture behind the dots). Until the camera runs there is no picture, so
   it looks like the plain dot face. (Controller's call: mask, not face.
   Phex chose "the picture fills the screen" and did not say which.)
+- **Camera views start the camera.** (Added after the first use, Phex's
+  decision.) The views mask, face, follow and small need the camera; off
+  does not. Picking one while the camera is off (a View tile, or the View
+  hot switch) starts the camera inside the tap, as Me does; the status
+  says `starting the camera`, or `the camera did not start: <reason>`, and
+  the chosen view stays chosen. The hot switch's first tap with the camera
+  off starts the camera with the view already chosen; once it runs, a tap
+  steps to the next view. While the camera does not run, every view looks
+  and behaves as View: off (the plain dot face, centred, no picture, no
+  preview, free to turn and zoom); the View switch and tiles are dimmed
+  then, so "mask chosen, camera off" reads apart from "mask on". The page
+  still opens with mask chosen and the camera off, and does not start the
+  camera by itself. Stopping the camera keeps the chosen view.
 - **The picture is dimmed in the full views.** Dots only add light, so on a
   bright camera picture they burn out, as the first look showed. In mask
   and face view the picture is shown at reduced brightness (a config value,
@@ -125,11 +147,15 @@ Always on screen, one tap, lit when on:
   camera running; without a face in view the dot face stays where it last
   was, as in the other fitted views. Order when cycling: mask, face,
   follow, small, off.
-- **No turning or zooming in the fitted views.** While the view is mask,
-  face or follow the orbit camera returns to the straight front view and ignores
-  drag, wheel and pinch: there the dot face is laid onto the real one, and
-  a turned or zoomed dot face no longer fits. In small and off it works as
-  today.
+- **No turning or zooming in the fitted views while the camera runs.**
+  (Changed after the review, the controller's ruling: before, the lock held
+  in these views always.) While the view is mask, face or follow and the
+  camera runs, the orbit camera returns to the straight front view and
+  ignores drag, wheel and pinch: there the dot face is laid onto the real
+  one, and a turned or zoomed dot face no longer fits. When the camera
+  stops, the fit is dropped: the dot face goes back to its own place and
+  can be turned again; when the camera runs again it is locked and fitted
+  again. In small and off it works as today.
 - **Dot count without a reload.** Releasing the dots bar builds a new dot
   field of the new size inside the running page and hands it the person and
   the colour scheme; camera, song, view and everything else are untouched.
@@ -141,9 +167,16 @@ Always on screen, one tap, lit when on:
 - **Status line.** One short line above the bars, shown only when it has
   something to say (a countdown, a refusal, "loading the camera", a split's
   progress); it fades after a few seconds.
-- **The checks.** The page's own check list is hidden when all checks pass
-  and shown when one fails. "Show the checks" in the Screen tab brings it
-  up. The parameter readout goes with it.
+- **The checks.** (Changed after the review, the controller's ruling.) A
+  plain load runs only the checks that use their own core; they paint
+  nothing over the face. The checks that operate the live page (menu,
+  audio, camera, dots) run only with `?checks` in the address, or `?run`
+  from the index page's runner. The check list is hidden from the start
+  and shown when the address asks for the checks or when a check fails.
+  "Show the checks" in the Screen tab brings it up; when the live checks
+  did not run, the list ends with a line that says so, and a "Run the live
+  checks" tile reloads the page with `?checks` (the dot count stays). The
+  parameter readout goes with the list.
 - **Keyboard.** Every switch, tab and tile is a real button: reachable with
   Tab, operated with Enter and Space, with a text label for screen readers
   and as a tooltip. Esc closes an open sheet.
@@ -197,7 +230,7 @@ Phex left the how to the builder; these are the controller's picks.
   when its announcement arrives; a sheet opens and closes; Esc closes it;
   the swap keeps person and scheme and changes the count; with the camera
   off "Me" sends a camera start before any countdown; in mask view a drag
-  does not turn the camera, in small view it does; in follow view no
+  does not turn the camera while it runs, in small view it does; in follow view no
   picture and no stage is shown and the canvas is moved to the face; in fullscreen only the
   hot switches are shown.
 

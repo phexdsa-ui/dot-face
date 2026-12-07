@@ -20,11 +20,19 @@
 //   lipsync:attach { node }           follow any Web Audio node (not routed to
 //                                     the speakers; the caller does that)
 //   lipsync:stop                      stop following; the mouth closes
+//   lipsync:volume { value }          0 to 1: the volume of what lipsync:play
+//                                     sends to the speakers (a gain node, as
+//                                     iOS ignores audio.volume). What is analysed
+//                                     is not changed, so the mouth does not get
+//                                     smaller when the volume goes down. Kept
+//                                     when sent before any play. Not applied to
+//                                     lipsync:attach nodes (the caller routes them).
 // Announcements (events it emits):
 //   lipsync:status { state, error }   state: listening, stopped, error
 //
 // Options (defaults from config.voice): attack, release, gain, focus, range,
-// fall, floor, adapt, fftSize, and readSpectra() for tests: () => { mid, side, binHz } in dB, or null.
+// fall, floor, adapt, fftSize, and for tests readSpectra(): () => { mid, side, binHz } in dB,
+// or null, and audioContext: the context to use instead of a new AudioContext.
 
 // ---------- spectrum -> features ----------
 
@@ -149,11 +157,20 @@ export default {
     this.tone = BRIGHT_REF; // the song's average brightness while singing, dB
     this.graph = null;      // audio nodes while listening
     this.sources = new WeakMap(); // element -> MediaElementSource (one per element, ever)
+    this.volume = 1;        // 0..1, for the speakers
+    this.speakers = null;   // the gain node on the way to them, made with the first play
     this.state = this.readSpectra ? 'listening' : 'stopped';
 
     ctx.events.on('lipsync:play', (e = {}) => this.play(e.element, e.vocals));
     ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node));
     ctx.events.on('lipsync:stop', () => this.stop());
+    ctx.events.on('lipsync:volume', (e = {}) => this.setVolume(e.value));
+  },
+
+  setVolume(value) {
+    if (!Number.isFinite(value)) return;
+    this.volume = Math.min(1, Math.max(0, value));
+    if (this.speakers) this.speakers.gain.value = this.volume;
   },
 
   status(state, error) {
@@ -170,12 +187,17 @@ export default {
   play(element, vocals = null) {
     try {
       if (!element) throw new Error('lipsync:play needs { element }');
-      const context = this.audioContext ??= new AudioContext();
+      const context = this.audioContext ??= this.ctx.options.audioContext ?? new AudioContext();
       // Without a tap the browser keeps resume() waiting; closing the context
       // then rejects it. That is no error: there was nothing to hear yet.
       context.resume?.()?.catch?.(() => {});
       const source = this.sourceFor(element, context);
-      source.connect(context.destination); // connecting twice is harmless
+      if (!this.speakers) {
+        this.speakers = context.createGain();
+        this.speakers.gain.value = this.volume;
+        this.speakers.connect(context.destination);
+      }
+      source.connect(this.speakers); // connecting twice is harmless; analysed below, before the volume
       if (!vocals) {
         this.attach(source);
         return;
@@ -303,6 +325,6 @@ export default {
 
   dispose() {
     this.stop();
-    this.audioContext?.close?.();
+    if (this.audioContext !== this.ctx.options.audioContext) this.audioContext?.close?.(); // a context passed in is not ours
   },
 };

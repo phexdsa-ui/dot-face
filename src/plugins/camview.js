@@ -9,14 +9,19 @@
 //   follow no picture at all, but the dot face is still moved and scaled onto
 //          the real face (the page behind it is as in off)
 // In mask and face the picture is dimmed to config.camview.dim, as the dots
-// only add light. In mask, face and follow the camera is locked to the front
-// view (camera.lock), as turning or zooming would break the fit.
+// only add light. In mask, face and follow, while the camera runs, the camera
+// is locked to the front view (camera.lock), as turning or zooming would break
+// the fit. While the camera does not run, every mode looks and behaves as
+// off (no picture, no preview, no fit, no lock); the chosen mode applies as
+// soon as it runs. When the camera stops the fit is dropped: the canvas goes
+// back to its place and the camera is free again.
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
 // canvas, made with contextAttributes { alpha: true } so the picture can show
 // through it in mask mode.
 //
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
+//   core.use(camview, { canvas, mode: 'mask', small: { top: '68px' } })  // small: CSS over the preview's default place
 //
 // Commands:       camview:mode { mode }    'off', 'small', 'mask', 'face' or 'follow'
 //                 camview:background { ... }  same as backdrop:set (older name)
@@ -77,7 +82,9 @@ export default {
     if (!this.canvas) throw new Error('[dotface] camview needs { canvas }');
     this.mode = MODES.includes(ctx.options.mode) ? ctx.options.mode : 'small';
     this.smoothing = ctx.options.smoothing ?? 0.06; // seconds
+    this.smallStyle = { ...SMALL_STYLE, ...ctx.options.small }; // a page can move the preview, e.g. below its menu
     this.video = null;
+    this.running = false; // facetrack's camera; the fit and the lock need it
     this.mirror = true;
     this.target = null; // { x, y, size } of the real eyes, in CSS pixels
     this.fit = null;    // { tx, ty, s }, smoothed canvas transform
@@ -96,11 +103,12 @@ export default {
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
     ctx.events.on('camview:background', (e = {}) => ctx.events.emit('backdrop:set', e));
     ctx.events.on('backdrop:changed', () => this.apply());
-    ctx.events.on('facetrack:status', ({ video }) => {
-      if (video && video !== this.video) {
-        this.video = video;
-        this.apply();
-      }
+    ctx.events.on('facetrack:status', ({ state, video }) => {
+      const changed = (video && video !== this.video) || this.running !== (state === 'running');
+      if (video) this.video = video;
+      this.running = state === 'running';
+      if (!this.running) { this.target = null; this.fit = null; this.landmarks = null; }
+      if (changed) this.apply();
     });
     ctx.events.on('facetrack:mirror', (e = {}) => {
       this.mirror = e.on ?? !this.mirror;
@@ -128,11 +136,17 @@ export default {
     this.ctx.events.emit('camview:changed', { mode });
   },
 
+  // The mode as shown: the chosen one while the camera runs, else off.
+  shownMode() {
+    return this.running ? this.mode : 'off';
+  },
+
   // Styles the picture and the canvas for the current mode.
   apply() {
-    const mask = fitted(this.mode);
-    const face = this.mode === 'face';
-    const follow = this.mode === 'follow';
+    const mode = this.shownMode();
+    const mask = fitted(mode);
+    const face = mode === 'face';
+    const follow = mode === 'follow';
     if (face && !this.stage && typeof document !== 'undefined') {
       this.stage = document.createElement('canvas');
       Object.assign(this.stage.style, STAGE_STYLE);
@@ -156,7 +170,7 @@ export default {
 
     const video = this.video;
     if (!video?.style) return;
-    if (this.mode === 'off' || face || follow) {
+    if (mode === 'off' || face || follow) {
       // In face mode the picture is drawn, cut out, onto the stage instead.
       video.style.display = 'none';
       return;
@@ -164,20 +178,21 @@ export default {
     // In front of the body's background, behind the canvas (which comes later
     // in the page and is positioned too).
     if (video instanceof Node) insertLayer(video);
-    Object.assign(video.style, mask ? MASK_STYLE : SMALL_STYLE);
-    video.style.filter = this.mode === 'mask' ? `brightness(${config.camview.dim})` : '';
+    Object.assign(video.style, mask ? MASK_STYLE : this.smallStyle);
+    video.style.filter = mode === 'mask' ? `brightness(${config.camview.dim})` : '';
     video.style.transform = this.mirror ? 'scaleX(-1)' : '';
   },
 
   // Where the real eyes are on screen, from the latest landmarks.
   place({ landmarks, pose, mirror, video }) {
-    if (!fitted(this.mode) || !landmarks || !video?.videoWidth) return;
+    const mode = this.shownMode();
+    if (!fitted(mode) || !landmarks || !video?.videoWidth) return;
     this.landmarks = landmarks;
     // The box the picture really fills. On phones 100vh and innerHeight can
     // differ from it (address bar), so measure instead of assuming.
     // (In face mode the picture is hidden and the stage covers the window; in
     // follow there is no picture and the window is taken as its box.)
-    const shown = this.mode === 'mask' ? video : this.mode === 'face' ? this.stage : null;
+    const shown = mode === 'mask' ? video : mode === 'face' ? this.stage : null;
     const box = shown?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     const { left, top, width: W, height: H } = box;
     const k = Math.max(W / video.videoWidth, H / video.videoHeight); // object-fit: cover
@@ -203,8 +218,9 @@ export default {
 
   // Moves and scales the canvas so the dot face's eyes land on the real ones.
   afterRender(dt) {
-    if (this.mode === 'face') this.drawStage();
-    if (!fitted(this.mode) || !this.target) return;
+    const mode = this.shownMode();
+    if (mode === 'face') this.drawStage();
+    if (!fitted(mode) || !this.target) return;
     const camera = this.ctx.camera;
     const canvas = this.canvas;
     const css = canvas.clientWidth / canvas.width; // device pixels -> CSS pixels

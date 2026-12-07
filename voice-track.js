@@ -126,9 +126,9 @@ export function createVoiceTrack({ core, audio, bar = document.getElementById('b
           coverText.textContent = `Separating the voice: ${text}`;
         },
       });
+      setVocals(URL.createObjectURL(wav)); // while still busy, so the text below is the one end announcement
       busy = false;
       resumeAll(was);
-      setVocals(URL.createObjectURL(wav));
       text = `voice: separated in ${Math.round((performance.now() - started) / 1000)} s`;
       announce();
     } catch (err) {

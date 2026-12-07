@@ -48,6 +48,11 @@
           '\nCheck that every file under src/ is present and saved.'));
       return;
     }
+    // A song or a video that did not load is the page's to report; any other element is reported here.
+    if (el && el !== window && el.tagName) {
+      if (!['AUDIO', 'VIDEO', 'SOURCE'].includes(el.tagName)) show(`Could not load ${here(el.src || el.href) || el.tagName.toLowerCase()}`);
+      return;
+    }
     // Syntax errors (a half-pasted file) and uncaught errors, with the file.
     const where = e.filename ? `\n  in ${here(e.filename)} line ${e.lineno}:${e.colno}` : '';
     show(`${e.message || e.error}${where}`);

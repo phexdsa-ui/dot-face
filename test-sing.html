@@ -8,15 +8,17 @@
      and a page that scrolls makes the menu jump. */
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; }
-  /* The check list and the readout, below the hot switches; hidden once every check passed. */
-  #out { position: fixed; left: 8px; top: 64px; margin: 0; padding: 4px; max-width: 60vw; max-height: 60vh; overflow: hidden;
-         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  /* The check list and the readout, below the hot switches. Hidden from the start; shown with ?checks,
+     when a check failed, or by the Show the checks tile. */
+  /* Shown, the list scrolls inside the screen, so its summary and a FAIL can be reached on a phone. */
+  #out { position: fixed; left: 8px; top: 64px; margin: 0; padding: 4px; max-width: 60vw; max-height: 60vh; overflow: auto;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: auto; overscroll-behavior: contain; }
   #side { position: fixed; right: 8px; top: 64px; width: 140px; color: #cde; font: 10px monospace; pointer-events: none; }
   #live { margin: 0; white-space: pre; }
 </style>
 <canvas id="c"></canvas>
-<pre id="out">running...</pre>
-<div id="side"><pre id="live"></pre></div>
+<pre id="out" hidden>running...</pre>
+<div id="side" hidden><pre id="live"></pre></div>
 <audio id="audio"></audio>
 <script type="module">
 import { createCore } from './src/core/core.js';
@@ -48,14 +50,27 @@ import { CANONICAL } from './src/face/person/canonical.js';
 // the groups You, Music, Look and Screen at the bottom, and bars for the
 // song, the volume and the dot count. Made for a phone held upright.
 
+// The checks that operate the live page (menu, audio, camera, dots) run only when asked:
+// with ?checks in the address, or ?run=<time> from the index page's runner.
+// The first block below runs on its own core at every load and paints nothing.
+const query = new URLSearchParams(location.search);
+const liveChecks = query.has('checks') || query.has('run');
+const outLines = []; // every check's line, in order
+// With the live checks asked for, the list starts with "running" and has no summary until
+// the live block has finished: the index page's runner waits while #out starts with "running".
+let liveDone = !liveChecks;
+function writeOut() {
+  const failed = outLines.filter((l) => l.startsWith('FAIL')).length;
+  document.getElementById('out').textContent = (liveDone ? [...outLines, '',
+    failed ? `${failed} of ${outLines.length} checks FAILED` : `${outLines.length} checks, all passed`,
+    ...(liveChecks ? [] : ['the live checks did not run: add ?checks to the address'])]
+    : ['running the live checks...', ...outLines]).join('\n');
+  return failed;
+}
+
 // ---------- checks, with a fake camera and made-up spectra ----------
 {
-  const lines = [];
-  let failed = 0;
-  const check = (label, ok) => {
-    if (!ok) failed++;
-    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
-  };
+  const check = (label, ok) => outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
   const near = (x, y, eps = 0.02) => Math.abs(x - y) <= eps;
 
   // Camera: a face turned 0.3 rad with its jaw shut and a slight smile.
@@ -136,9 +151,9 @@ import { CANONICAL } from './src/face/person/canonical.js';
     page.scrollWidth <= page.clientWidth && page.scrollHeight <= page.clientHeight);
   moved.style.transform = '';
 
-  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
-  document.getElementById('out').textContent = lines.join('\n');
+  if (writeOut() || liveChecks) document.getElementById('out').hidden = document.getElementById('side').hidden = false;
 }
+const firstText = document.getElementById('out').textContent; // the first block's list
 
 // ---------- live: your face and your music ----------
 const canvas = document.getElementById('c');
@@ -160,7 +175,9 @@ core.use(person);
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
-core.use(camview, { canvas, mode: 'mask' });
+// View small: the preview goes below the hot row (8 px gap), not under it.
+const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
+core.use(camview, { canvas, mode: 'mask', small: smallPreview });
 
 // Swaps in a field of another size while the page runs. The person and the
 // scheme move over; the camera, the song and the colours stay. Returns false
@@ -200,6 +217,7 @@ const state = { mouth: 'auto', music: 'stopped' };
 let cameraState = 'stopped'; // facetrack's state
 let singer = null;
 let singerGain = 0;     // the singer's own loudness, before the volume bar
+let volume = 1;         // the volume bar: lip sync's gain to the speakers (iOS ignores audio.volume), and the singer's
 let singerStarting = false;
 let makeSinger = startSinger; // replaced by a stand-in while the page's checks run
 let singerTurn = 0;     // a stop while the singer starts makes its start stale
@@ -208,6 +226,11 @@ let backdropUrl = null;
 const VIEWS = ['mask', 'face', 'follow', 'small', 'off'];
 const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join()})`;
 let songDrag = false;
+// While a finger is on the song bar its thumb is left alone; a release anywhere ends that.
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { songDrag = false; });
+// The status line: every text the page shows goes through say, so statusText stays true.
+let statusText = '';
+const say = (text, options) => { statusText = text; menu.status(text, options); };
 const hasLength = () => Number.isFinite(audio.duration) && audio.duration > 0;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const fs = createFullscreen();
@@ -251,7 +274,7 @@ const menu = createLiveMenu({
       if (turn !== singerTurn) return made.stop(); // Stop or a song came first
       singer = made;
       singerGain = singer.out.gain.value;
-      singer.out.gain.value = singerGain * audio.volume;
+      singer.out.gain.value = singerGain * volume;
       core.events.emit('lipsync:attach', { node: singer.out });
       menu.set('demo', { on: true });
       applyMouth();
@@ -263,7 +286,7 @@ const menu = createLiveMenu({
     }),
     mouth: choice('mouth', 'Mouth from', (value) => { state.mouth = value; applyMouth(); }),
     colour: choice('palette', 'Colour', (name) => core.events.emit('colors:scheme', { name })),
-    view: choice('viewMask', 'View', (mode) => core.events.emit('camview:mode', { mode })),
+    view: choice('viewMask', 'View', pickView),
     // A toggle, not a file item: it must show whether a backdrop is set, and a tap then clears it.
     backdrop: toggle('backdrop', 'Backdrop', () => {
       if (!backdropUrl) return backdropPicker.click();
@@ -271,19 +294,25 @@ const menu = createLiveMenu({
     }),
     fullscreen: toggle('fullscreen', 'Fullscreen', fs.toggle),
     checks: toggle('checks', 'Show the checks', () => showChecks(document.getElementById('out').hidden)),
+    // Shown with the list when the live checks did not run: the same page again, with ?checks (the dot count stays).
+    rerun: action('checks', 'Run the live checks', () => {
+      const url = new URL(location.href);
+      url.searchParams.set('checks', '');
+      location.href = url;
+    }),
   },
   hot: ['camera', 'me', 'play', 'colour', 'view', 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
     { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
-    { id: 'screen', icon: 'screen', label: 'Screen', items: ['fullscreen', 'checks'] },
+    { id: 'screen', icon: 'screen', label: 'Screen', items: ['fullscreen', 'checks', 'rerun'] },
   ],
   bars: [
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,
       input: (v) => { songDrag = true; if (hasLength()) audio.currentTime = v * audio.duration; },
       change: () => { songDrag = false; } },
-    { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: (v) => { audio.volume = v; } },
+    { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: setVolume },
     { id: 'dots', icon: 'dots', label: 'Dots', min: 0, max: 100, step: 0.5,
       input: (v) => menu.bar('dots', { text: label(fromSlider(v)) }), change: (v) => dotsChanged(fromSlider(v)) },
   ],
@@ -292,23 +321,35 @@ const menu = createLiveMenu({
 // The dots bar: a new field without a reload; when it cannot be made, the bar goes back.
 function dotsChanged(count, make) {
   const ok = swapDots(count, make);
-  if (!ok) menu.status(`not enough memory for ${label(count)} dots`);
+  if (!ok) say(`not enough memory for ${label(count)} dots`);
   menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
   return ok;
 }
 menu.bar('dots', { value: toSlider(config.dots.count), text: label(config.dots.count) });
-menu.bar('volume', { value: audio.volume });
+menu.bar('volume', { value: volume });
 menu.bar('song', { hidden: true });
 menu.set('mirror', { on: mirrored });
 menu.set('calibrate', { disabled: true });
 menu.set('save', { hidden: true });
 
-// The check list and the readout: hidden when every check passed, shown by the tile.
+// What a plain load does to the live page, recorded from here on and judged at the end.
+const plainLoad = { href: location.href, field: dots, said: [], events: [] };
+if (!liveChecks) {
+  const realStatus = menu.status;
+  menu.status = (text, options) => { if (text) plainLoad.said.push(text); realStatus(text, options); };
+  for (const type of ['facetrack:status', 'person:status', 'lipsync:status', 'camview:changed', 'colors:changed', 'backdrop:changed']) {
+    core.events.on(type, () => plainLoad.events.push(type));
+  }
+}
+
+// The check list and the readout, shown and hidden by the tile.
 function showChecks(on) {
   document.getElementById('out').hidden = !on;
   document.getElementById('side').hidden = !on;
   menu.set('checks', { on });
+  menu.set('rerun', { hidden: liveChecks || !on });
 }
+showChecks(!document.getElementById('out').hidden);
 
 // Esc leaves fullscreen. With a sheet open the menu takes the key first and it never gets here.
 addEventListener('keydown', (e) => { if (e.key === 'Escape') fs.leave(); });
@@ -326,7 +367,8 @@ core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth
 
 // Songs. The mouth follows the separated voice when there is one, else the song.
 function play() {
-  audio.play().catch((err) => menu.status(`the song did not play: ${err.message ?? err}`));
+  // A song that did not load has said so already (the error listener below).
+  audio.play().catch((err) => { if (!audio.error) say(`the song did not play: ${err.message ?? err}`); });
 }
 function playSong(src, options) {
   stopSinger();
@@ -337,6 +379,11 @@ audio.addEventListener('play', () => {
   stopSinger();
   voice.play();
   menu.set('play', { on: true, icon: 'pause' });
+});
+// A song that cannot load: Play goes out and the status line says so.
+audio.addEventListener('error', () => {
+  menu.set('play', { on: false, icon: 'play' });
+  say('the song did not load');
 });
 audio.addEventListener('pause', () => {
   menu.set('play', { on: false, icon: 'play' });
@@ -349,10 +396,11 @@ const showSong = () => menu.bar('song', !hasLength() ? { hidden: true }
 audio.addEventListener('durationchange', showSong);
 audio.addEventListener('emptied', showSong);
 audio.addEventListener('timeupdate', showSong);
-audio.addEventListener('volumechange', () => {
-  menu.bar('volume', { value: audio.volume });
-  if (singer) singer.out.gain.value = singerGain * audio.volume;
-});
+function setVolume(value) {
+  volume = value;
+  core.events.emit('lipsync:volume', { value });
+  if (singer) singer.out.gain.value = singerGain * volume;
+}
 function stopSinger() {
   singerTurn++;
   singer?.stop();
@@ -367,26 +415,27 @@ core.events.on('voice:status', ({ state: s, text, canSplit, saveUrl, saveName })
   voiceFile = { url: saveUrl, name: saveName };
   menu.set('split', { disabled: !canSplit, busy: s === 'splitting' });
   menu.set('save', { hidden: !saveUrl });
-  if (s === 'splitting' || splitting) menu.status(text, { hold: s === 'splitting' }); // the end result fades
+  if (s === 'splitting' || splitting) say(text, { hold: s === 'splitting' }); // the end result fades
   splitting = s === 'splitting';
 });
 // voice-track announced its first state before this listener; this is the same state.
 menu.set('split', { disabled: !voice.canSplit });
 
 // The camera: lit while it runs, busy while it loads. An error goes to the status line.
-let statusText = '';
-const say = (text, options) => { statusText = text; menu.status(text, options); };
 core.events.on('facetrack:status', ({ state: s, error }) => {
   cameraState = s;
   menu.set('camera', { on: s === 'running', busy: s === 'loading' });
   menu.set('calibrate', { disabled: s !== 'running' });
+  dimView(); // the chosen view waits for the camera
   if (s === 'error') return stopMe(`the camera did not start: ${error?.message ?? error}`);
   if (s === 'running') {
     if (meStep === 'starting') return countDown();
-    if (statusText.includes('start the camera first')) say(''); // a running camera makes this note untrue
+    // A running camera makes these notes untrue.
+    if (statusText.includes('start the camera first') || statusText === 'starting the camera') say('');
     return;
   }
   if (s === 'stopped' && meStep) stopMe('no picture taken: the camera stopped');
+  else if (s === 'stopped' && statusText === 'starting the camera') say(''); // stopped while it started
 });
 core.events.on('facetrack:mirror', (e = {}) => {
   mirrored = e.on ?? !mirrored;
@@ -400,6 +449,7 @@ let meStep = '';        // '', 'starting' (waits for the camera) or 'counting'
 let capturing = false;  // the person plugin waits for a usable frame
 let personSet = false;
 let timer = 0;
+let armed = 0;          // the reset protection's timer while a first tap waits for the second
 const showMe = () => menu.set('me', { on: personSet, busy: !!meStep || capturing });
 function stopMe(note = '') {
   clearInterval(timer);
@@ -425,11 +475,30 @@ function countDown() {
     core.events.emit('person:capture');
   }, 1000 * Math.min(1, length));
 }
+// Reset protection: with a person set, a first tap only arms the reset (yellow, a note);
+// a second tap within config.person.resetConfirm seconds goes back to the generic face.
+function disarmMe() {
+  if (!armed) return;
+  clearTimeout(armed);
+  armed = 0;
+  menu.set('me', { warn: false, label: 'Make me the singer' });
+  if (statusText === 'tap again for the generic face') say('');
+}
 function tapMe() {
   const busy = meStep || capturing; // read first: person:reset below clears capturing at once
   if (capturing) core.events.emit('person:reset'); // drops the waiting capture; no person was set
   if (busy) return stopMe();
-  if (personSet) return core.events.emit('person:reset');
+  if (personSet && armed) {
+    disarmMe();
+    return core.events.emit('person:reset');
+  }
+  if (personSet) {
+    const seconds = Number.isFinite(config.person.resetConfirm) && config.person.resetConfirm > 0
+      ? config.person.resetConfirm : DEFAULTS.person.resetConfirm;
+    armed = setTimeout(disarmMe, 1000 * seconds);
+    menu.set('me', { warn: true, label: 'Tap again for the generic face' });
+    return say('tap again for the generic face', { hold: true });
+  }
   if (cameraState === 'running') return countDown();
   meStep = 'starting';
   say('starting the camera', { hold: true });
@@ -439,6 +508,7 @@ function tapMe() {
 core.events.on('person:status', ({ state: s, reason }) => {
   if (s === 'waiting') capturing = true;
   if (s === 'set' || s === 'none') { capturing = false; personSet = s === 'set'; }
+  if (!personSet) disarmMe(); // the person went some other way
   if (reason) say(reason);
   showMe();
 });
@@ -452,8 +522,23 @@ showColours(dots.scheme, dots.schemes());
 
 // View: the camera picture full screen (mask), the cut-out face, follow, the small preview, or off.
 const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
-core.events.on('camview:changed', ({ mode }) => showView(mode));
+let view = 'mask';
+core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); dimView(); });
 showView('mask');
+// Dimmed while the chosen view waits for the camera; off waits for nothing.
+const dimView = () => menu.set('view', { dim: cameraState !== 'running' && view !== 'off' });
+dimView();
+
+// The camera views (all but off) start the camera when picked while it is off, inside the tap,
+// as Me does. The hot switch's first tap then starts the camera with the chosen view;
+// once the camera runs, a tap steps to the next view. Stopping the camera keeps the view.
+function pickView(mode, { hot = false } = {}) {
+  const running = cameraState === 'running';
+  if (!(hot && !running && view !== 'off')) core.events.emit('camview:mode', { mode });
+  if (running || cameraState === 'loading' || view === 'off') return;
+  say('starting the camera', { hold: true });
+  core.events.emit('facetrack:start');
+}
 
 // Backdrop: a picture or video behind everything (backdrop.js).
 const backdropPicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*,video/*', hidden: true });
@@ -485,14 +570,30 @@ applyMouth();
 core.start();
 
 // ---------- checks of the menu (fake camera statuses; nothing reaches the real camera) ----------
-// They run on the live page, so everything they change is put back in the finally below,
-// also when a check throws: else a real tap on Camera or Me would do nothing afterwards.
+// They operate the live page, so they run only with ?checks or ?run (see liveChecks).
+// Everything they change is put back in the finally below, also when a check throws:
+// else a real tap on Camera or Me would do nothing afterwards.
 // They must not start real audio or the real camera on the live page.
-{
-  const saved = { emit: core.events.emit, countdown: config.person.countdown, muted: audio.muted, volume: audio.volume, makeSinger };
-  try {
+if (liveChecks) {
+  const realEmit = core.events.emit;
+  const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
+  const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted, makeSinger,
+    setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume,
+    resetConfirm: config.person.resetConfirm };
+  // The page as it opened: dot count, no person, scheme blue, the address, the dots bar.
+  const putBack = () => {
+    dotsChanged(saved.count);
+    dots.setPerson(null);
+    core.events.emit('colors:scheme', { name: 'blue' });
+    history.replaceState(null, '', saved.href);
+  };
   const results = [];
+  let ranAll = false;
+  const startText = document.getElementById('out').textContent; // as the live block starts
+  try {
   const check = (label, ok) => results.push([label, !!ok]);
+  check('when the live checks start, the list starts with running and has no summary yet',
+    startText.startsWith('running') && !/checks, all passed|checks FAILED/.test(startText));
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const $ = (sel) => document.querySelector(sel);
   const hotRow = $('.menu-hot');
@@ -500,7 +601,7 @@ core.start();
   const tile = (label) => [...document.querySelectorAll('.menu-sheet button')].find((b) => b.title === label);
   const range = (label) => $(`.menu-bar input[aria-label="${label}"]`);
   const barText = (label) => range(label)?.parentElement.querySelector('span')?.textContent;
-  const shown = (e) => !!e && e.checkVisibility();
+  const shown = (e) => !!e && (e.checkVisibility?.() ?? e.getClientRects().length > 0); // Safari before 17.4 lacks it
   const statusLine = $('.menu-status');
   const said = () => (shown(statusLine) ? statusLine.textContent : '');
   const lit = (b) => b?.getAttribute('aria-pressed') === 'true';
@@ -509,13 +610,11 @@ core.start();
   // The real camera and the real capture are not reached: the page's emits are counted here instead.
   // Keep this window short (well under a second): a real tap on Camera or Me in it is swallowed.
   const sent = [];
-  const realEmit = core.events.emit;
   core.events.emit = (type, payload) => {
     sent.push(type);
     if (type !== 'facetrack:start' && type !== 'person:capture') realEmit.call(core.events, type, payload);
   };
   const count = (type) => sent.filter((t) => t === type).length;
-  const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
 
   check('the menu: six hot switches, four tabs, three bars, the song bar hidden',
     hotRow?.querySelectorAll('button').length === 6 && document.querySelectorAll('.menu-tabs button').length === 4
@@ -555,7 +654,7 @@ core.start();
     said() === 'the camera did not start: Permission denied' && !lit(hotOf('Make me the singer'))
     && !busy(hotOf('Make me the singer')) && count('person:capture') === 0);
   fake('stopped');
-  menu.status('');
+  say('');
 
   // Me while the camera starts: a second tap cancels; the camera running later starts no countdown.
   hotOf('Make me the singer')?.click();
@@ -574,7 +673,7 @@ core.start();
     && said() === 'the camera did not start: Permission denied');
   hotOf('Fullscreen')?.click();
   fake('stopped');
-  menu.status('');
+  say('');
 
   // Me with a running camera: the countdown; a second tap cancels it. (A countdown of 50 ms, to keep the window short.)
   config.person.countdown = 0.05;
@@ -587,9 +686,8 @@ core.start();
     counting && said() === '' && count('person:capture') === 0 && !busy(hotOf('Make me the singer')));
 
   // A dot count change during a countdown: the countdown goes on and the capture is sent.
-  const startCount = config.dots.count;
-  const startSearch = location.search;
-  const other = startCount === 20000 ? 25000 : 20000;
+  const startCount = saved.count;
+  const other = startCount === 20000 ? 22000 : 20000; // never 25000, the first count the swap checks below go to
   hotOf('Make me the singer')?.click();
   range('Dots').value = toSlider(other);
   range('Dots').dispatchEvent(new Event('change'));
@@ -624,7 +722,40 @@ core.start();
   fake('stopped');
   check('a camera stop cuts the countdown short and says so',
     counting2 && said() === 'no picture taken: the camera stopped' && !busy(hotOf('Make me the singer')));
-  menu.status('');
+  say('');
+  // The camera views start the camera; while it is off the page looks as in View: off.
+  fake('stopped');
+  const startsBefore = count('facetrack:start');
+  hotOf('View')?.click();
+  check('camera off, View mask chosen: a tap on the View hot switch starts the camera and keeps mask',
+    count('facetrack:start') === startsBefore + 1 && hotOf('View')?.title === 'View: mask' && said() === 'starting the camera');
+  check('...the View switch and its tiles look as waiting for the camera',
+    hotOf('View')?.classList.contains('menu-dim') && [...document.querySelectorAll('.menu-sheet .menu-choices button')]
+      .filter((b) => ['mask', 'face', 'follow', 'small', 'off'].includes(b.title)).every((b) => b.classList.contains('menu-dim')));
+  check('camera off, mask chosen: the camera is free and the canvas has no transform',
+    !camera.locked && canvas.style.transform === '');
+  tile('follow')?.click();
+  check('a tap on the follow tile with the camera off sets follow and starts the camera',
+    hotOf('View')?.title === 'View: follow' && count('facetrack:start') === startsBefore + 2);
+  tile('off')?.click();
+  check('...the off tile starts no camera', hotOf('View')?.title === 'View: off' && count('facetrack:start') === startsBefore + 2);
+  check('...and View off with the camera off is not dimmed: it waits for nothing',
+    !hotOf('View')?.classList.contains('menu-dim') && !tile('off')?.classList.contains('menu-dim'));
+  core.events.emit('camview:mode', { mode: 'mask' });
+  hotOf('View')?.click();
+  fake('loading');
+  const whileLoading = said();
+  fake('stopped');
+  check('a View tap starts the camera; stopped while loading, "starting the camera" goes',
+    whileLoading === 'starting the camera' && said() === '');
+  core.events.emit('camview:mode', { mode: 'mask' });
+  fake('running');
+  hotOf('View')?.click();
+  check('with the camera running the View hot switch steps (mask to face) and starts nothing',
+    hotOf('View')?.title === 'View: face' && count('facetrack:start') === startsBefore + 3 && !hotOf('View')?.classList.contains('menu-dim'));
+  core.events.emit('camview:mode', { mode: 'mask' });
+  fake('stopped');
+  say('');
   core.events.emit = saved.emit; // the window ends here
 
   // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
@@ -658,9 +789,25 @@ core.start();
   core.events.emit('camview:mode', { mode: 'mask' });
   check('the page opens in View mask', viewSaid === 0 && hotOf('View')?.title === 'View: mask');
   const views = [];
+  fake('running'); // with the camera off the first tap would start it instead
   for (let i = 0; i < 5; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
+  fake('stopped');
   stopView();
   check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
+
+  // View small with a stand-in video element: the preview sits below the hot row. On a core of its own
+  // with the page's option, so the live view and its camera are not touched.
+  {
+    const own = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    own.provide('camera', createCamera({})).provide('rig', createRig());
+    own.use(camview, { canvas: document.createElement('canvas'), mode: 'small', small: smallPreview });
+    const stand = document.createElement('video');
+    own.events.emit('facetrack:status', { state: 'running', video: stand });
+    const top = stand.getBoundingClientRect().top, below = hotRow.getBoundingClientRect().bottom;
+    own.dispose();
+    stand.remove();
+    check(`View small: the preview's top (${top} px) is below the hot row (${below} px)`, top >= below);
+  }
 
   // Play with no song: the sample song; the song bar comes with its duration. Muted: nobody should hear the check.
   audio.muted = true;
@@ -685,7 +832,19 @@ core.start();
   audio.load();
   await wait(50);
   check('...and without a song the song bar is hidden again', !shown(range('Song position')));
-  menu.status('');
+  say('');
+
+  // A song that cannot load: Play goes out and the status line says so.
+  menu.set('play', { on: true, icon: 'pause' });
+  audio.dispatchEvent(new Event('error'));
+  check('a song that does not load puts Play out and says the song did not load',
+    !lit(hotOf('Play')) && said() === 'the song did not load');
+  say('');
+  // A drag on the song bar ends with the finger's release, also where no change event comes.
+  range('Song position').dispatchEvent(new Event('input'));
+  const dragging = songDrag;
+  dispatchEvent(new PointerEvent('pointercancel'));
+  check('a drag on the song bar ends on pointerup or pointercancel', dragging && !songDrag);
 
   // A file picker closed without a file changes nothing.
   const src = audio.src;
@@ -724,16 +883,15 @@ core.start();
 
   // Put the camera back for the swap checks.
   fake('stopped');
-  menu.status('');
+  say('');
 
   // The dot count changes without a reload; person and scheme come along.
   const person = { anchors: [], offset(out) { out[0] = out[1] = out[2] = 0; }, colorAt(out) { out[0] = 1; out[1] = 0; out[2] = 0; } };
   const first = dots;
   const fed = [];
-  const realSet = renderer.setSource;
-  renderer.setSource = (f) => { fed.push(f); return realSet(f); };
+  renderer.setSource = (f) => { fed.push(f); return saved.setSource(f); };
   const swapped = swapDots(25000);
-  renderer.setSource = realSet;
+  renderer.setSource = saved.setSource;
   check('a swap makes a field of the new size, in the core, in the address',
     swapped && core.ctx.dots !== first && dots === core.ctx.dots && core.ctx.dots.capacity === 25000
     && location.search.includes('dots=25000') && config.dots.count === 25000);
@@ -764,8 +922,31 @@ core.start();
   check('...and Me is lit while a person is set', lit(hotOf('Make me the singer')));
   core.events.emit('person:reset');
   check('person:reset after a swap clears the new field, Me goes out', dots.person === null && !lit(hotOf('Make me the singer')));
+  // Reset protection on Me: with a person set, the first tap arms a reset, a second tap within the time resets.
+  config.person.resetConfirm = 0.05;
+  const setPerson = () => core.events.emit('person:set', { landmarks, image: { width: 640, height: 480, data }, mirror: false });
+  const me = hotOf('Make me the singer');
+  const meTile = tile('Make me the singer');
+  const warned = () => me.classList.contains('menu-warn') && meTile.classList.contains('menu-warn');
+  setPerson();
+  me.click();
+  check('with a person set, one tap on Me keeps the person and arms the reset: yellow, the status says so, the name too',
+    dots.person != null && warned() && said() === 'tap again for the generic face'
+    && me.getAttribute('aria-label') === 'Tap again for the generic face' && me.title === 'Tap again for the generic face');
+  me.click();
+  check('...a second tap within the time resets to the generic face', dots.person === null && !warned() && !lit(me));
+  setPerson();
+  meTile.click();
+  await wait(100);
+  check('one tap and then the time passing leaves the person, clears the yellow and the status',
+    dots.person != null && !warned() && lit(me) && said() === '' && me.title === 'Make me the singer');
+  core.events.emit('person:reset');
+  me.click();
+  check('a tap on Me without a person does not arm the reset', !warned() && !said().startsWith('tap again'));
+  me.click(); // cancels the countdown that tap started
+  config.person.resetConfirm = saved.resetConfirm;
   fake('stopped');
-  menu.status('');
+  say('');
   // Which field runs: a spy on a method only that field owns (its step calls physics.step as a property).
   const spy = (field) => {
     const real = field.physics.step;
@@ -784,60 +965,106 @@ core.start();
   const keep = dots;
   const spawnsBefore = config.dots.maxSpawnsPerFrame;
   const boom = () => { throw new Error('no memory (made up by the check)'); };
-  const realError = console.error;
   console.error = () => {};
   range('Dots').value = toSlider(40000);
   const failedSwap = dotsChanged(40000, boom);
-  console.error = realError;
+  console.error = saved.error;
   check('a swap that throws returns false and leaves the old field and count',
     failedSwap === false && core.ctx.dots === keep && dots === keep && config.dots.count === 30000
     && config.dots.maxSpawnsPerFrame === spawnsBefore && location.search.includes('dots=30000'));
   check('...the status line says not enough memory for 40k dots and the dots bar goes back',
     said() === 'not enough memory for 40k dots' && fromSlider(Number(range('Dots').value)) === 30000 && barText('Dots') === '30k');
-  menu.status('');
+  say('');
   const keepSpy = spy(keep);
   core.tick(0.016);
   keepSpy.undo();
   check('...and the old field runs again', keepSpy.n === 1);
   check('a count that is not a number in the dot range is refused and changes nothing',
     [NaN, Infinity, 5, 2e6, '30000'].every((c) => swapDots(c) === false) && dots === keep && config.dots.count === 30000);
-  // Put the page back.
-  dotsChanged(startCount);
-  dots.setPerson(null);
-  core.events.emit('colors:scheme', { name: 'blue' });
-  history.replaceState(null, '', location.pathname + startSearch + location.hash);
+  // The volume bar goes to lip sync's gain, not to audio.volume (which iOS ignores).
+  const sentVolumes = [];
+  const stopVolume = core.events.on('lipsync:volume', ({ value }) => sentVolumes.push(value));
+  range('Volume').value = 0.3;
+  range('Volume').dispatchEvent(new Event('input'));
+  stopVolume();
+  check('the volume bar sends lipsync:volume and leaves audio.volume alone',
+    sentVolumes.join() === '0.3' && audio.volume === 1 && volume === 0.3);
+  setVolume(saved.volume);
+  menu.bar('volume', { value: saved.volume });
+
+  putBack();
   check('the page is put back: count, no person, scheme blue, the address, the dots bar',
     config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
-    && location.search === startSearch && barText('Dots') === label(startCount));
+    && location.href === saved.href && barText('Dots') === label(startCount));
 
   // The checks leave no singer behind: nothing starting, nothing singing, the Demo tile at rest.
   const demoTile = tile('Demo singer');
   check('after the checks the Demo tile is at rest: not pressed, not busy, no singer',
     demoTile?.getAttribute('aria-pressed') === 'false' && !demoTile.classList.contains('menu-busy') && !singerStarting && singer === null);
 
-  // The check list: hidden when all passed, the Show the checks tile brings it up.
+  // The check list: shown, as the address asked for the checks; the Show the checks tile hides it and shows it again.
+  for (const [l, ok] of results.splice(0)) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
+  writeOut();
   const out = document.getElementById('out');
-  const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
-  for (const [l, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
-  const write = () => {
-    const failed = lines.filter((l) => l.startsWith('FAIL')).length;
-    out.textContent = [...lines, '', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`].join('\n');
-    showChecks(failed > 0);
-    return failed;
-  };
-  const allPassed = write() === 0;
   const listShown = () => shown(out) && shown(document.getElementById('side')) && lit(tile('Show the checks'));
   const shownBefore = listShown();
   tile('Show the checks')?.click();
-  const shownAfter = listShown();
-  lines.push(`${shownBefore === !allPassed && shownAfter === allPassed ? 'ok  ' : 'FAIL'} the check list is hidden when all passed and shown when one failed; the tile toggles it`);
-  write();
+  const hiddenAfter = !shown(out) && !lit(tile('Show the checks'));
+  tile('Show the checks')?.click();
+  outLines.push(`${shownBefore && hiddenAfter && listShown() && tile('Run the live checks')?.hidden === true ? 'ok  ' : 'FAIL'}`
+    + ' with ?checks the check list is shown and offers no rerun; the tile hides it and shows it again');
+  ranAll = true;
   } finally {
+    // The final list, also when a check threw: then its results so far and a FAIL line.
+    for (const [l, ok] of results) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
+    if (!ranAll) outLines.push('FAIL the live checks stopped early: a check threw (see the error box)');
+    liveDone = true;
+    writeOut();
     core.events.emit = saved.emit;
     config.person.countdown = saved.countdown;
+    config.person.resetConfirm = saved.resetConfirm;
+    disarmMe();
     makeSinger = saved.makeSinger;
+    renderer.setSource = saved.setSource;
+    console.error = saved.error;
+    stopMe(); // no countdown left, an empty status line
+    stopSinger();
+    if (cameraState !== 'stopped') fake('stopped');
+    audio.pause();
+    if (audio.getAttribute('src')) { audio.removeAttribute('src'); audio.load(); } // no song, as the page opened
+    delete audio.duration; // a check's made-up length
     audio.muted = saved.muted;
-    audio.volume = saved.volume;
+    if (volume !== saved.volume) { setVolume(saved.volume); menu.bar('volume', { value: saved.volume }); }
+    if (fs.on) fs.leave();
+    menu.open(null);
+    core.events.emit('camview:mode', { mode: 'mask' });
+    putBack();
   }
+}
+
+// ---------- a plain load leaves the live page alone ----------
+// No fake camera status, no status text, no song, no dot swap, no address change, the switches at rest.
+// Judged at once, in the same task as the page's setup: a person's own first taps are not judged.
+if (!liveChecks) {
+  const out = document.getElementById('out');
+  const firstOnly = out.textContent === firstText;
+  const check = (label, ok) => outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  const statusLine = document.querySelector('.menu-status');
+  const atRest = (b) => !!b && b.getAttribute('aria-pressed') === 'false' && !b.classList.contains('menu-busy');
+  const buttons = (label) => [...document.querySelectorAll('.menu-hot button, .menu-sheet button')]
+    .filter((b) => b.title === label || b.title.startsWith(`${label}:`));
+  check('plain load: no live check ran, the list holds the first block alone and is hidden',
+    firstOnly && out.hidden && document.getElementById('side').hidden);
+  check(`plain load: nothing was said on the status line (${plainLoad.said.join(' | ')})`,
+    plainLoad.said.length === 0 && statusLine.textContent === '');
+  check(`plain load: no camera, person, music, view, colour or backdrop event (${plainLoad.events.join()})`,
+    plainLoad.events.length === 0);
+  const songs = performance.getEntriesByType('resource').filter((e) => /\/media\/.*\.(mp3|wav|ogg|m4a)$/.test(e.name));
+  check('plain load: no song set and no song or voice file fetched', !audio.getAttribute('src') && songs.length === 0);
+  check('plain load: the same dots and the same address', dots === plainLoad.field && location.href === plainLoad.href);
+  check('plain load: Camera, Me, Play and Demo at rest, no sheet open, not fullscreen',
+    ['Camera', 'Make me the singer', 'Play', 'Demo singer'].every((l) => buttons(l).length > 0 && buttons(l).every(atRest))
+    && menu.opened === null && !document.documentElement.classList.contains('dotface-clean'));
+  if (writeOut()) showChecks(true);
 }
 </script>
