@@ -9,6 +9,8 @@
 //   facetrack:stop                   release the camera
 //   facetrack:calibrate              take the current face as rest
 //   facetrack:mirror  { on }         mirror image (default on)
+//   facetrack:mouth   { on }         off: leave the mouth (MOUTH_KEYS) to other layers,
+//                                    e.g. lip sync; head, eyes, brows and smile stay
 // Announcements (events it emits):
 //   facetrack:status  { state, error, video }   state: loading, running, stopped, error;
 //                     video is the camera source, e.g. for a preview
@@ -104,6 +106,9 @@ export function poseFromMatrix(data) {
     roll: Math.atan2(m(1, 0) / sx, m(1, 1) / sy),       // top towards -X is positive
   };
 }
+
+// Parameters that facetrack:mouth { on: false } hands over to other layers.
+export const MOUTH_KEYS = ['jawOpen', 'mouthWide', 'mouthRound', 'lipPress'];
 
 // ---------- defaults ----------
 
@@ -205,6 +210,8 @@ export default {
     ctx.events.on('facetrack:stop', () => this.stop());
     ctx.events.on('facetrack:calibrate', () => this.calibrate());
     ctx.events.on('facetrack:mirror', (e = {}) => { this.mirror = e.on ?? !this.mirror; });
+    ctx.events.on('facetrack:mouth', (e = {}) => { this.mouth = e.on ?? !this.mouth; });
+    this.mouth = true;
 
     if (o.autoStart ?? c.autoStart) this.start();
   },
@@ -334,6 +341,8 @@ export default {
 
   params(out) {
     for (const key of this.keys) out[key] = this.now[key];
+    // Not writing a parameter lets the layers below (and adding ones above) decide it.
+    if (!this.mouth) for (const key of MOUTH_KEYS) delete out[key];
   },
 
   dispose() {

@@ -1,0 +1,220 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="test-errors.js"></script>
+<title>dotface sing along test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px; max-width: 60vw;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  #out.done { opacity: 0.35; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 6px; text-align: center;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button, #bar label { margin: 2px; padding: 5px 10px; }
+  #bar audio { vertical-align: middle; height: 30px; max-width: 100%; }
+  #side { position: fixed; right: 8px; top: 8px; width: 140px; color: #cde; font: 10px monospace; }
+  #side video { width: 140px; border: 1px solid #6af; display: block; margin-bottom: 4px; transform: scaleX(-1); }
+  #live { margin: 0; white-space: pre; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<div id="side"><pre id="live"></pre></div>
+<div id="bar">
+  <button id="camera">Start camera</button>
+  <button id="calibrate">Calibrate</button>
+  <button id="mouth">Mouth: auto</button><br>
+  <label>Music <input id="file" type="file" accept="audio/*"></label>
+  <button id="demo">Demo singer</button>
+  <button id="stop">Stop music</button><br>
+  <span id="status">camera stopped · music stopped</span><br>
+  <audio id="audio" controls></audio>
+</div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import facetrack from './src/plugins/facetrack.js';
+import lipsync from './src/plugins/lipsync.js';
+import { startSinger } from './test-singer.js';
+
+// Webcam and music on one face: the camera drives head, eyes, brows and
+// smile; while music plays, the mouth follows the singing instead
+// ("Mouth: auto"). "music" or "camera" pins the mouth to one of them.
+
+// ---------- checks, with a fake camera and made-up spectra ----------
+{
+  const lines = [];
+  let failed = 0;
+  const check = (label, ok) => {
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  };
+  const near = (x, y, eps = 0.02) => Math.abs(x - y) <= eps;
+
+  // Camera: a face turned 0.3 rad with its jaw shut and a slight smile.
+  const turned = (yaw) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, -40, 1];
+  };
+  let face = { jawOpen: 0, mouthSmileLeft: 0.4, mouthSmileRight: 0.4, browInnerUp: 0.5 };
+  const video = { readyState: 4, currentTime: 0 };
+  const landmarker = {
+    detectForVideo: () => ({
+      faceBlendshapes: [{ categories: Object.entries(face).map(([categoryName, score]) => ({ categoryName, score })) }],
+      facialTransformationMatrixes: [{ data: turned(0.3) }],
+    }),
+  };
+
+  // Music: a sung "ah" (formants 730, 1090, 2440 Hz) or silence.
+  const binHz = 44100 / 2048;
+  const silence = new Float32Array(1024).fill(-110);
+  const ah = silence.map((_, i) => {
+    const f = i * binHz;
+    const res = (F, B) => (F * F) / Math.hypot(F * F - f * f, f * B);
+    return i && i % 9 === 0 ? -20 + 20 * Math.log10((9 / i) * res(730, 90) * res(1090, 110) * res(2440, 170)) : -110;
+  });
+  let spectrum = silence;
+
+  const core = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+  core.use(expression);
+  core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
+  core.use(lipsync, { readSpectra: () => ({ mid: spectrum, side: null, binHz }) });
+  const P = core.ctx.params;
+  const tick = (seconds) => {
+    for (let i = 0; i < Math.round(seconds * 120); i++) {
+      video.currentTime += 1 / 120;
+      core.tick(1 / 120);
+    }
+  };
+
+  core.events.emit('facetrack:start');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  tick(1);
+  check('camera alone: the head turns and the mouth stays shut', near(P.headYaw, -0.3) && P.jawOpen < 0.02);
+  check('...and the smile and brows follow the camera', P.smile > 0.4 && P.browInnerUp > 0.5);
+
+  spectrum = ah;
+  tick(0.5);
+  check('music with the camera on the mouth: both add up, so the jaw opens', P.jawOpen > 0.8);
+
+  core.events.emit('facetrack:mouth', { on: false });
+  tick(0.5);
+  check('mouth handed to the music: the jaw follows the singing', P.jawOpen > 0.8);
+  check('...while the head, smile and brows still follow the camera',
+    near(P.headYaw, -0.3) && P.smile > 0.4 && P.browInnerUp > 0.5);
+
+  spectrum = silence;
+  tick(0.5);
+  check('a pause in the song closes the mouth, even with the camera on', P.jawOpen < 0.05);
+
+  face = { ...face, jawOpen: 0.5 };
+  tick(0.5);
+  check('the camera\'s open jaw is ignored while the music has the mouth', P.jawOpen < 0.05);
+
+  core.events.emit('facetrack:mouth', { on: true });
+  tick(0.5);
+  check('mouth back to the camera: the jaw follows the face again', P.jawOpen > 0.6);
+
+  core.events.emit('facetrack:stop');
+  core.events.emit('lipsync:stop');
+  tick(1);
+  check('both stopped: the face rests', Math.abs(P.headYaw) < 0.01 && P.jawOpen < 0.01 && P.smile < 0.01);
+
+  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+  const out = document.getElementById('out');
+  out.textContent = lines.join('\n');
+  if (!failed) out.classList.add('done');
+}
+
+// ---------- live: your face and your music ----------
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3 });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(facetrack);
+core.use(lipsync);
+core.use(dots.system);
+core.use(renderer.system);
+
+const audio = document.getElementById('audio');
+const side = document.getElementById('side');
+const live = document.getElementById('live');
+const status = document.getElementById('status');
+const mouthButton = document.getElementById('mouth');
+const state = { camera: 'stopped', music: 'stopped', mouth: 'auto' };
+let singer = null;
+
+// Who has the mouth: in "auto", the music while it plays, else the camera.
+function applyMouth() {
+  const musicOn = state.music === 'listening' && (singer || !audio.paused);
+  const toCamera = state.mouth === 'camera' || (state.mouth === 'auto' && !musicOn);
+  core.events.emit('facetrack:mouth', { on: toCamera });
+  mouthButton.textContent = `Mouth: ${state.mouth}`;
+  const who = toCamera ? 'camera' : 'music';
+  status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}`;
+}
+
+core.events.on('facetrack:status', ({ state: s, error, video }) => {
+  state.camera = error ? `error: ${error.message ?? error}` : s;
+  if (video && !video.isConnected) side.prepend(video);
+  applyMouth();
+});
+core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
+audio.addEventListener('play', () => { stopSinger(); core.events.emit('lipsync:play', { element: audio }); });
+audio.addEventListener('pause', applyMouth);
+
+document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
+document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
+mouthButton.onclick = () => {
+  state.mouth = { auto: 'music', music: 'camera', camera: 'auto' }[state.mouth];
+  applyMouth();
+};
+document.getElementById('file').addEventListener('change', (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  stopSinger();
+  audio.src = URL.createObjectURL(file);
+  audio.play();
+});
+document.getElementById('demo').onclick = async () => {
+  audio.pause();
+  stopSinger();
+  singer = await startSinger();
+  core.events.emit('lipsync:attach', { node: singer.out });
+};
+document.getElementById('stop').onclick = () => {
+  audio.pause();
+  stopSinger();
+  core.events.emit('lipsync:stop');
+};
+function stopSinger() {
+  singer?.stop();
+  singer = null;
+}
+
+core.use({
+  name: 'sing-readout',
+  afterRender() {
+    const P = core.ctx.params;
+    live.textContent = ['headYaw', 'headPitch', 'smile', 'browRaise', 'eyeClose', 'jawOpen', 'mouthWide', 'mouthRound']
+      .map((k) => `${k.padEnd(10)} ${P[k].toFixed(2).padStart(5)}`).join('\n');
+  },
+});
+
+window.__params = core.ctx.params;
+applyMouth();
+core.start();
+</script>
