@@ -64,7 +64,8 @@ import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
 import { createVoiceTrack } from './voice-track.js';
-import { dotOptions, addDotSlider } from './dot-slider.js';
+import { dotOptions, addDotSlider, DOT_RANGE } from './dot-slider.js';
+import { CANONICAL } from './src/face/person/canonical.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -193,6 +194,7 @@ core.use(camview, { canvas, mode: 'small' });
 // The core runs every phase over all plugins, so the dots, registered last
 // now, still simulate before the renderer draws.
 function swapDots(count, make = createField) {
+  if (!(Number.isFinite(count) && count >= DOT_RANGE.min && count <= DOT_RANGE.max)) return false;
   if (count === config.dots.count) return true;
   const old = dots;
   const before = { ...config.dots };
@@ -208,7 +210,7 @@ function swapDots(count, make = createField) {
     return false;
   }
   core.provide('dots', field).use(field.system);
-  renderer.setSource(field);
+  renderer.setSource(field); // cannot fail for a field just made: it has position, fade, heat and seed
   field.setPerson(old.person);
   field.setScheme(old.scheme);
   dots = field;
@@ -404,7 +406,7 @@ core.start();
   results.push(['a swap makes a field of the new size, in the core, in the address',
     swapped && core.ctx.dots !== first && dots === core.ctx.dots && core.ctx.dots.capacity === other
     && location.search.includes(`dots=${other}`) && config.dots.count === other]);
-  results.push(['...and the renderer draws the new field', fed.length === 1 && fed[0] === dots && (renderer.render(0, 0), true)]);
+  results.push(['...and the renderer draws the new field', fed.length === 1 && fed[0] === dots && (() => { try { renderer.render(0, 0); return true; } catch { return false; } })()]);
   results.push(['the same count does nothing and says true', swapDots(other) && dots === core.ctx.dots && fed.length === 1]);
   dots.setPerson(person);
   dots.setScheme('amber');
@@ -414,23 +416,29 @@ core.start();
   dots.setScheme('person');
   swapDots(other);
   results.push(['the scheme person survives a swap', dots.person === person && dots.scheme === 'person']);
-  // A capture waiting for a frame survives a swap; its next write goes to the new field.
+  // A capture waits through a swap; a person set afterwards lands on the new field.
+  // (A real frame would need the plugin's grab, which this page does not pass; person:set takes the picture directly.)
   core.events.emit('facetrack:status', { state: 'running' });
   const said = [];
   const stopSay = core.events.on('person:status', (e) => said.push(e.state));
   core.events.emit('person:capture');
   swapDots(30000);
-  let writes = 0;
-  const realPerson = dots.setPerson;
-  dots.setPerson = (p) => { writes++; return realPerson(p); };
-  core.events.emit('person:reset');
-  dots.setPerson = realPerson;
+  const landmarks = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  for (const [i, [x, y, z]] of Object.entries(CANONICAL)) landmarks[i] = { x: (320 + 14 * x) / 640, y: (240 - 14 * y) / 480, z: (-14 * z) / 640 };
+  const data = new Uint8ClampedArray(640 * 480 * 4).fill(180);
+  core.events.emit('person:set', { landmarks, image: { width: 640, height: 480, data }, mirror: false });
   stopSay();
-  results.push(['a capture waiting during a swap stays waiting, and person:reset reaches the new field',
-    said[0] === 'waiting' && writes === 1 && dots.person === null && dots.capacity === 30000]);
+  results.push(['a capture waiting during a swap is not refused, and a person set after it lands on the new field',
+    said[0] === 'waiting' && said.at(-1) === 'set' && core.ctx.dots.person != null && dots.capacity === 30000 && dots.person === core.ctx.dots.person]);
+  core.events.emit('person:reset');
+  results.push(['person:reset after a swap clears the new field', dots.person === null]);
   core.events.emit('facetrack:status', { state: 'stopped' });
+  // Every step of a field poses the shared rig once, so one tick must pose it once.
+  const moved = () => { const pose = rig.pose; let n = 0; rig.pose = (...a) => { n++; return pose.apply(rig, a); }; core.tick(0.016); rig.pose = pose; return n === 1; };
+  results.push(['after a swap the new field simulates', moved()]);
   // A swap that fails keeps the old field and the old numbers.
   const keep = dots;
+  const spawnsBefore = config.dots.maxSpawnsPerFrame;
   const boom = () => { throw new Error('no memory (made up by the check)'); };
   const realError = console.error;
   console.error = () => {};
@@ -438,7 +446,10 @@ core.start();
   console.error = realError;
   results.push(['a swap that throws returns false and leaves the old field and count',
     failedSwap === false && core.ctx.dots === keep && dots === keep && config.dots.count === 30000
-    && location.search.includes('dots=30000')]);
+    && config.dots.maxSpawnsPerFrame === spawnsBefore && location.search.includes('dots=30000')]);
+  results.push(['...and the old field runs again', moved()]);
+  results.push(['a count that is not a number in the dot range is refused and changes nothing',
+    [NaN, Infinity, 5, 2e6, '30000'].every((c) => swapDots(c) === false) && dots === keep && config.dots.count === 30000]);
   // Put the page back.
   swapDots(startCount);
   dots.setPerson(null);
