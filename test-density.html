@@ -1,0 +1,147 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface density test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  pre { position: fixed; margin: 0; font: 11px monospace; color: #cde; background: #000a; padding: 4px; }
+  #out { left: 8px; top: 8px; }
+  #probe { right: 8px; top: 8px; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<pre id="probe">move the pointer over the map</pre>
+<script type="module">
+import { REGIONS, REGION_COUNT, REGION_COLOR as C } from './src/face/regions/names.js';
+import { LAYOUT as L } from './src/face/regions/layout.js';
+import { CURVES, curveAt } from './src/face/regions/curves.js';
+import { regionAt } from './src/face/regions/masks.js';
+import { density, DENSITY_BOUNDS as B } from './src/face/regions/density.js';
+
+// ---------- checks ----------
+const problems = [];
+let lo = Infinity;
+let hi = -Infinity;
+let worstMirror = 0;
+let total = 0;
+let cells = 0;
+const perRegion = new Float64Array(REGION_COUNT);
+
+const STEP = 0.01;
+for (let u = B.uMin; u <= B.uMax; u += STEP) {
+  for (let v = B.vMin; v <= B.vMax; v += STEP) {
+    const d = density(u, v);
+    lo = Math.min(lo, d);
+    hi = Math.max(hi, d);
+    worstMirror = Math.max(worstMirror, Math.abs(d - density(-u, v)));
+    total += d;
+    cells++;
+    if (d > 0) perRegion[regionAt(u, v)] += d;
+  }
+}
+if (lo < 0 || hi > 1) problems.push(`density leaves the range 0..1 (${lo} to ${hi})`);
+if (worstMirror > 1e-6) problems.push('left and right halves differ');
+
+const mustBeEmpty = [
+  ['eye centre', L.eye.center],
+  ['nostril', L.nose.nostril],
+  ['below the jaw', [0.5, -0.98]],
+  ['behind the ear', [L.scan.uEnd + 0.02, 0]],
+  ['crown', [0, 0.99]],
+];
+for (const [label, [u, v]] of mustBeEmpty) {
+  for (const side of [1, -1]) {
+    const d = density(u * side, v);
+    if (d > 0.02) problems.push(`${label}: should be empty, density is ${d.toFixed(2)}`);
+  }
+}
+
+const atLeast = [
+  ['mouth centre', L.mouth.center, 0.9],
+  ['nose tip', L.nose.tip, 0.8],
+  ['under the eye', [L.eye.center[0], L.eye.center[1] - L.eye.lower - 0.03], 0.8],
+  ['cheek bone', L.cheek.bone, 0.4],
+  ['forehead', [0, 0.45], 0.3],
+];
+for (const [label, [u, v], min] of atLeast) {
+  const d = density(u, v);
+  if (d < min) problems.push(`${label}: expected at least ${min}, density is ${d.toFixed(2)}`);
+}
+
+let text = `range ${lo.toFixed(2)} to ${hi.toFixed(2)}\n`;
+text += `accepted positions: ${((total / cells) * 100).toFixed(0)}%\n\n`;
+text += 'skin dots per region\n';
+REGIONS.forEach((name, i) => {
+  text += `${name.padEnd(6)} ${((perRegion[i] / total) * 100).toFixed(1).padStart(5)}%\n`;
+});
+text += '\n' + (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems');
+document.getElementById('out').textContent = text;
+
+// ---------- drawing ----------
+const canvas = document.getElementById('c');
+const g = canvas.getContext('2d');
+const p = [0, 0];
+const CELL = 3; // pixels per sample
+let toU = () => 0;
+let toV = () => 0;
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = (canvas.width = Math.round(canvas.clientWidth * dpr));
+  const H = (canvas.height = Math.round(canvas.clientHeight * dpr));
+  const S = Math.min(W / (2.7 * L.aspect), H / 2.3);
+  const X = (u) => W / 2 + u * S * L.aspect;
+  const Y = (v) => H / 2 - v * S;
+  toU = (x) => (x * dpr - W / 2) / (S * L.aspect);
+  toV = (y) => (H / 2 - y * dpr) / S;
+
+  const cols = Math.ceil(W / CELL);
+  const rows = Math.ceil(H / CELL);
+  const image = new ImageData(cols, rows);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const u = ((col + 0.5) * CELL - W / 2) / (S * L.aspect);
+      const v = (H / 2 - (row + 0.5) * CELL) / S;
+      const k = (row * cols + col) * 4;
+      const grey = density(u, v) * 255;
+      image.data[k] = grey;
+      image.data[k + 1] = grey;
+      image.data[k + 2] = grey;
+      image.data[k + 3] = 255;
+    }
+  }
+  const small = document.createElement('canvas');
+  small.width = cols;
+  small.height = rows;
+  small.getContext('2d').putImageData(image, 0, 0);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(small, 0, 0, cols * CELL, rows * CELL);
+
+  // Curves on top, in their region colours.
+  g.lineWidth = dpr;
+  g.globalAlpha = 0.8;
+  for (const c of CURVES) {
+    g.strokeStyle = C[REGIONS[c.region]];
+    g.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      curveAt(p, c, i / 64);
+      if (i) g.lineTo(X(p[0]), Y(p[1]));
+      else g.moveTo(X(p[0]), Y(p[1]));
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+
+canvas.addEventListener('pointermove', (ev) => {
+  const u = toU(ev.clientX);
+  const v = toV(ev.clientY);
+  document.getElementById('probe').textContent =
+    `u ${u.toFixed(3)}  v ${v.toFixed(3)}\n` +
+    `density ${density(u, v).toFixed(2)}\n` +
+    `region  ${REGIONS[regionAt(u, v)]}`;
+});
+
+window.addEventListener('resize', draw);
+draw();
+</script>
