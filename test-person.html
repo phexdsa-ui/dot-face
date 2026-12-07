@@ -7,8 +7,21 @@
   html, body { margin: 0; height: 100%; background: #000; }
   #out { margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
   #out.done { opacity: 0.35; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; z-index: -1; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
+         display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
+                border: 1px solid #6af; border-radius: 4px; }
 </style>
+<canvas id="c"></canvas>
 <pre id="out">running...</pre>
+<div id="bar">
+  <button id="start">Start camera</button>
+  <button id="me">Make me the singer</button>
+  <button id="view">View: small</button>
+  <span id="status">stopped</span>
+</div>
 <script type="module">
 import { ANCHORS } from './src/face/person/anchors.js';
 import { createInterp } from './src/face/person/interp.js';
@@ -24,6 +37,11 @@ import { createField } from './src/dots/field.js';
 import { createRenderer } from './src/render/renderer.js';
 import { createCamera } from './src/render/camera.js';
 import { PARAMS } from './src/face/params.js';
+import expression from './src/plugins/expression.js';
+import person from './src/plugins/person.js';
+import facetrack from './src/plugins/facetrack.js';
+import camview, { MODES } from './src/plugins/camview.js';
+import { dotOptions, addDotSlider } from './dot-slider.js';
 
 const lines = [];
 let failed = 0;
@@ -291,8 +309,95 @@ if (!ext) {
   check('renderer: after a context restore the colours are uploaded again', ren.colorUploads > before);
 }
 
+// Task 6: the plugin.
+const fake = { setPerson(p) { this.person = p; } };
+const core6 = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
+core6.use(expression);
+core6.provide('dots', fake);
+core6.use(person, { grab: () => pic });
+const seen = [];
+core6.events.on('person:status', (e) => seen.push(e.state + (e.reason ? `: ${e.reason}` : '')));
+let calibrated = 0;
+core6.events.on('facetrack:calibrate', () => calibrated++);
+const frame = (lm, scores = {}) => core6.events.emit('facetrack:frame', { landmarks: lm, mirror: false, video: {}, scores });
+
+core6.events.emit('person:capture');
+check('plugin: capture with the camera stopped says so, and nothing changes',
+  seen.at(-1) === 'refused: start the camera first' && fake.person === undefined);
+
+core6.events.emit('facetrack:status', { state: 'running' });
+core6.events.emit('person:capture');
+check('plugin: capture waits for a frame', seen.at(-1) === 'waiting');
+frame(fakeLandmarks(none, { yaw: 0.4 }));
+check('plugin: a turned face is refused with the reason', seen.at(-1) === 'refused: look straight at the camera');
+frame(fakeLandmarks(wide));
+check('plugin: the next usable frame is taken', seen.at(-1) === 'set' && fake.person?.colorAt);
+check('plugin: ...and becomes the resting face', calibrated === 1);
+frame(fakeLandmarks(none));
+check('plugin: later frames change nothing', seen.at(-1) === 'set');
+
+core6.events.emit('person:reset');
+check('plugin: reset clears the person', fake.person === null && seen.at(-1) === 'none');
+
+core6.events.emit('person:capture');
+for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
+check('plugin: no face within the time is reported, and waiting ends', seen.at(-1) === 'refused: no face found');
+frame(fakeLandmarks(wide));
+check('plugin: a frame after the time is up is not taken', fake.person === null);
+
+core6.events.emit('person:set', { landmarks: fakeLandmarks(wide), image: pic, mirror: false });
+check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
+
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
 out.textContent = lines.join('\n');
 if (!failed) out.classList.add('done');
+
+// ---------- live: your face, from the camera ----------
+{
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider({ parent: document.getElementById('bar') });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(facetrack);
+core.use(dots.system);
+core.use(person);
+core.use(renderer.system);
+core.use(camview, { canvas, mode: 'small' });
+
+const status = document.getElementById('status');
+const me = document.getElementById('me');
+let timer = 0;
+document.getElementById('start').onclick = () => core.events.emit('facetrack:start');
+me.onclick = () => {
+  if (dots.person) return core.events.emit('person:reset');
+  clearInterval(timer);
+  let left = config.person.countdown;
+  status.textContent = `hold still, look straight: ${left}`;
+  timer = setInterval(() => {
+    if (--left > 0) return (status.textContent = `hold still, look straight: ${left}`);
+    clearInterval(timer);
+    core.events.emit('person:capture');
+  }, 1000);
+};
+core.events.on('person:status', ({ state, reason }) => {
+  status.textContent = reason ?? state;
+  if (state === 'set') me.textContent = 'Generic face';
+  if (state === 'none') me.textContent = 'Make me the singer';
+});
+document.getElementById('view').onclick = (ev) => {
+  const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
+  ev.target.dataset.mode = next;
+  ev.target.textContent = `View: ${next}`;
+  core.events.emit('camview:mode', { mode: next });
+};
+core.start();
+}
 </script>

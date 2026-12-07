@@ -15,8 +15,9 @@
 //   facetrack:status  { state, error, video }   state: loading, running, stopped, error;
 //                     video is the camera source, e.g. for a preview
 //   facetrack:face    { found }          fired when the face appears or is lost
-//   facetrack:frame   { landmarks, pose, mirror, video }   each detection with a face;
-//                     landmarks are MediaPipe's, x and y from 0 to 1 across the picture
+//   facetrack:frame   { landmarks, pose, mirror, video, scores }   each detection with a face;
+//                     landmarks are MediaPipe's, x and y from 0 to 1 across the picture;
+//                     scores are the raw blendshape scores by MediaPipe name (jawOpen ...)
 //
 // Options (all optional; defaults come from config.facetrack):
 //   autoStart            start at once instead of waiting for facetrack:start
@@ -293,7 +294,7 @@ export default {
     this.apply();
     // Where the face is in the picture, for overlays (camview.js).
     this.ctx.events.emit('facetrack:frame', {
-      landmarks: result.faceLandmarks?.[0] ?? null, pose: this.raw.pose, mirror: this.mirror, video,
+      landmarks: result.faceLandmarks?.[0] ?? null, pose: this.raw.pose, mirror: this.mirror, video, scores: this.raw.blend,
     });
     this.sinceFace = 0;
     if (!this.found) {

@@ -1,0 +1,110 @@
+// Person plugin: gives the dot face a real person's colours and proportions
+// from one camera picture. Needs the dots (provided as "dots") and facetrack.js
+// for the camera.
+//
+//   core.use(person)
+//   core.use(person, { grab: (video) => imageData })   // tests: no camera
+//
+// Commands:       person:capture      for up to config.person.retry seconds, try
+//                                     each new camera frame; the first usable one
+//                                     is set and becomes the resting face
+//                 person:set { landmarks, image, mirror, scores }
+//                                     one try, from any source; no calibration
+//                 person:reset        back to the built-in face
+// Announcements:  person:status { state, reason }
+//                   state: waiting, refused (with the reason), set, none
+//                 person:changed { person }   after the dots have it; null after a reset
+//
+// Options:  grab(video)  returns an ImageData of the current frame, or null
+//                        when the video has no size (default: draws the video
+//                        to a scratch canvas)
+//
+// The picture stays on the device; only the colour map built from it is kept.
+
+import { createPerson } from '../face/person/person.js';
+
+// The current video frame as ImageData.
+function grabFrame(video) {
+  const w = video?.videoWidth, h = video?.videoHeight;
+  if (!w || !h) return null;
+  const g = (grabFrame.canvas ??= document.createElement('canvas')).getContext('2d', { willReadFrequently: true });
+  grabFrame.canvas.width = w;
+  grabFrame.canvas.height = h;
+  g.drawImage(video, 0, 0, w, h);
+  return g.getImageData(0, 0, w, h);
+}
+
+export default {
+  name: 'person',
+
+  init(ctx) {
+    this.ctx = ctx;
+    this.grab = ctx.options.grab ?? grabFrame;
+    this.state = 'none';
+    this.camera = 'stopped';
+    this.capture = null; // { left, reason, before } while waiting for a usable frame
+
+    ctx.events.on('facetrack:status', ({ state }) => { this.camera = state; });
+    ctx.events.on('facetrack:frame', (e) => this.frame(e));
+    ctx.events.on('person:capture', () => this.start());
+    ctx.events.on('person:set', (e = {}) => this.try(e));
+    ctx.events.on('person:reset', () => this.reset());
+  },
+
+  say(state, reason) {
+    this.ctx.events.emit('person:status', reason ? { state, reason } : { state });
+  },
+
+  start() {
+    if (this.camera !== 'running') return this.say('refused', 'start the camera first');
+    this.capture = { left: this.ctx.config.person.retry, reason: null, before: this.state };
+    this.say('waiting');
+  },
+
+  // One try. Returns true when the person was set.
+  try({ landmarks, image, mirror = false, scores = null }) {
+    const made = createPerson({ landmarks, image, mirror, scores }, this.ctx.config);
+    if (!made.ok) return this.refuse(made.reason);
+    this.ctx.dots.setPerson(made.person);
+    this.state = 'set';
+    this.capture = null;
+    this.ctx.events.emit('person:changed', { person: made.person });
+    this.say('set');
+    return true;
+  },
+
+  refuse(reason) {
+    if (this.capture) {
+      if (this.capture.reason === reason) return false;
+      this.capture.reason = reason;
+    }
+    this.say('refused', reason);
+    return false;
+  },
+
+  frame({ landmarks, mirror, video, scores }) {
+    if (!this.capture || !landmarks) return;
+    const image = this.grab(video);
+    if (!image) return;
+    if (this.try({ landmarks, image, mirror, scores })) this.ctx.events.emit('facetrack:calibrate');
+  },
+
+  reset() {
+    this.capture = null;
+    this.ctx.dots.setPerson(null);
+    this.state = 'none';
+    this.ctx.events.emit('person:changed', { person: null });
+    this.say('none');
+  },
+
+  // The retry clock.
+  update(dt) {
+    const c = this.capture;
+    if (!c) return;
+    c.left -= dt;
+    if (c.left > 0) return;
+    this.capture = null;
+    this.state = c.before;
+    if (!c.reason) this.say('refused', 'no face found');
+  },
+};

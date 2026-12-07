@@ -28,6 +28,7 @@
 <div id="bar">
   <div class="row">
     <button id="camera">Start camera</button>
+    <button id="me">Make me the singer</button>
     <button id="calibrate">Calibrate</button>
     <button id="mouth">Mouth: auto</button>
     <button id="view">View: small</button>
@@ -53,6 +54,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack from './src/plugins/facetrack.js';
+import person from './src/plugins/person.js';
 import lipsync from './src/plugins/lipsync.js';
 import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
@@ -175,6 +177,7 @@ core.use(expression);
 core.use(facetrack);
 core.use(lipsync);
 core.use(dots.system);
+core.use(person);
 core.use(renderer.system);
 core.use(camview, { canvas, mode: 'small' });
 
@@ -182,7 +185,7 @@ const audio = document.getElementById('audio');
 const live = document.getElementById('live');
 const status = document.getElementById('status');
 const mouthButton = document.getElementById('mouth');
-const state = { camera: 'stopped', music: 'stopped', mouth: 'auto' };
+const state = { camera: 'stopped', music: 'stopped', mouth: 'auto', note: '' };
 let singer = null;
 
 // Who has the mouth: in "auto", the music while it plays, else the camera.
@@ -192,7 +195,7 @@ function applyMouth() {
   core.events.emit('facetrack:mouth', { on: toCamera });
   mouthButton.textContent = `Mouth: ${state.mouth}`;
   const who = toCamera ? 'camera' : 'music';
-  status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}`;
+  status.textContent = `camera ${state.camera} · music ${musicOn ? 'playing' : 'stopped'} · mouth from ${who}${state.note}`;
 }
 
 core.events.on('facetrack:status', ({ state: s, error }) => {
@@ -232,6 +235,31 @@ bgFile.onchange = () => {
   bgButton.textContent = 'Background: picture';
   bgFile.value = '';
 };
+
+// Make me the singer: a countdown, then the camera picture gives the dots your colours.
+const me = document.getElementById('me');
+let timer = 0;
+me.onclick = () => {
+  if (dots.person) return core.events.emit('person:reset');
+  clearInterval(timer);
+  let left = config.person.countdown;
+  const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
+  const show = () => { state.note = ` · hold still, look straight: ${left}${hint}`; applyMouth(); };
+  show();
+  timer = setInterval(() => {
+    if (--left > 0) return show();
+    clearInterval(timer);
+    state.note = '';
+    core.events.emit('person:capture');
+  }, 1000);
+};
+core.events.on('person:status', ({ state: s, reason }) => {
+  if (s !== 'waiting') clearInterval(timer);
+  state.note = reason ? ` · ${reason}` : '';
+  if (s === 'set') me.textContent = 'Generic face';
+  if (s === 'none') me.textContent = 'Make me the singer';
+  applyMouth();
+});
 
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
