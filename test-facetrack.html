@@ -35,6 +35,7 @@ import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
 import camview, { MODES } from './src/plugins/camview.js';
+import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // Column-major 4 x 4 from rig angles: R = Ry(yaw) Rx(pitch) Rz(roll), times scale.
 function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
@@ -224,11 +225,15 @@ const check = (label, ok) => {
   Object.assign(marks[33], { x: 0.40, y: 0.45 }); Object.assign(marks[133], { x: 0.46, y: 0.45 });
   Object.assign(marks[362], { x: 0.54, y: 0.45 }); Object.assign(marks[263], { x: 0.60, y: 0.45 });
   const video = { readyState: 4, currentTime: 0, videoWidth: 640, videoHeight: 480, style: {} };
+  // Head pose, column-major. Starts level; later checks nod and turn it.
+  let matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1];
+  const rotX = (a) => [1, 0, 0, 0, 0, Math.cos(a), Math.sin(a), 0, 0, -Math.sin(a), Math.cos(a), 0, 0, 0, -40, 1];
+  const rotY = (a) => [Math.cos(a), 0, -Math.sin(a), 0, 0, 1, 0, 0, Math.sin(a), 0, Math.cos(a), 0, 0, 0, -40, 1];
   const landmarker = {
     detectForVideo: () => ({
       faceLandmarks: [marks],
       faceBlendshapes: [{ categories: [] }],
-      facialTransformationMatrixes: [{ data: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1] }],
+      facialTransformationMatrixes: [{ data: matrix }],
     }),
   };
   const box = document.createElement('canvas');
@@ -241,6 +246,8 @@ const check = (label, ok) => {
   const config = createConfig({ seed: 1 });
   const core = createCore({ config, schema: PARAMS });
   core.provide('camera', cam).provide('rig', createRig());
+  // What the dots system does each frame: pose the rig from the parameters.
+  core.use({ name: 'poser', simulate() { core.ctx.rig.pose(core.ctx.params); } });
   core.use(facetrack, { createLandmarker: async () => landmarker, openVideo: async () => video, closeVideo() {} });
   core.use(camview, { canvas: box, mode: 'small', smoothing: 0 });
   const modes = [];
@@ -256,10 +263,13 @@ const check = (label, ok) => {
   core.events.emit('camview:mode', { mode: 'mask' });
   tick(0.5);
   check('mask view: the picture fills the screen and the background is clear',
-    video.style.width === '100vw' && video.style.objectFit === 'cover' && config.render.backgroundAlpha === 0);
-  const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(box.style.transform);
-  check('mask view: the canvas is moved and scaled', !!m);
-  if (m) {
+    video.style.width === '100%' && video.style.objectFit === 'cover' && config.render.backgroundAlpha === 0);
+  check('mask view: the canvas is moved and scaled', /translate\(.*\) scale\(/.test(box.style.transform));
+  // Where the dot face's eyes end up on screen, as posed this frame, against
+  // where the real eyes are.
+  const fitCheck = (label) => {
+    const m = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(box.style.transform);
+    if (!m) return check(`${label}: the canvas has a transform`, false);
     const [tx, ty, s] = m.slice(1).map(Number);
     // Where the real eyes are on screen (picture covers the window, mirrored).
     const W = innerWidth, H = innerHeight;
@@ -267,21 +277,32 @@ const check = (label, ok) => {
     const sx = (x) => W - ((W - 640 * k) / 2 + x * 640 * k);
     const sy = (y) => (H - 480 * k) / 2 + y * 480 * k;
     const want = { x: (sx(0.43) + sx(0.57)) / 2, y: sy(0.45), size: Math.abs(sx(0.43) - sx(0.57)) };
-    // Where the dot face's eyes end up after the transform.
-    const record = new Float32Array(core.ctx.rig.recordSize);
-    const eye = (u) => {
-      core.ctx.rig.bind(record, 0, 0, u, 0.035);
+    // The dot face's eyes, posed like the drawn face, then moved with the canvas.
+    const rig = core.ctx.rig;
+    const records = new Float32Array(rig.recordSize * 2);
+    rig.bind(records, 0, 0, 0.235, 0.035);
+    rig.bind(records, rig.recordSize, 0, -0.235, 0.035);
+    const posed = new Float32Array(6);
+    rig.placeAll(posed, records, 2);
+    const eye = (i) => {
       const p = [0, 0, 0, 0];
-      cam.project(p, record[0], record[1], record[2]);
-      return [tx + s * p[0], ty + s * p[1]];
+      cam.project(p, posed[i], posed[i + 1], posed[i + 2]);
+      return [box.offsetLeft + tx + s * p[0], box.offsetTop + ty + s * p[1]];
     };
-    const [a, b] = [eye(0.235), eye(-0.235)];
+    const [a, b] = [eye(0), eye(3)];
     const got = { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, size: Math.hypot(a[0] - b[0], a[1] - b[1]) };
-    check(`mask view: the dot eyes land on the real eyes (off by ${Math.hypot(got.x - want.x, got.y - want.y).toFixed(1)} px)`,
-      Math.hypot(got.x - want.x, got.y - want.y) < 1);
-    check(`mask view: the dot eyes are as far apart as the real ones (${got.size.toFixed(0)} vs ${want.size.toFixed(0)} px)`,
+    const off = Math.hypot(got.x - want.x, got.y - want.y);
+    check(`${label}: the dot eyes land on the real eyes (off by ${off.toFixed(1)} px)`, off < 1);
+    check(`${label}: the dot eyes are as far apart as the real ones (${got.size.toFixed(0)} vs ${want.size.toFixed(0)} px)`,
       Math.abs(got.size - want.size) < 1);
-  }
+  };
+  fitCheck('mask view');
+  matrix = rotX(0.3);
+  tick(1);
+  fitCheck('mask view, head nodded');
+  matrix = rotY(0.4);
+  tick(1);
+  fitCheck('mask view, head turned');
 
   core.events.emit('camview:mode', { mode: 'off' });
   tick(0.1);
@@ -298,7 +319,8 @@ document.getElementById('out').textContent = lines.join('\n');
 
 // ---------- live face, driven by the webcam ----------
 const canvas = document.getElementById('c');
-const config = createConfig({ seed: 3 });
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 // alpha: true, so the camera picture can show through in mask view.

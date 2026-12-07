@@ -26,9 +26,11 @@ import { createRenderer } from './src/render/renderer.js';
 import { PARAMS, PARAM_NAMES, GROUPS } from './src/face/params.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
+import { dotOptions, addDotSlider } from './dot-slider.js';
 
 const canvas = document.getElementById('c');
-const config = createConfig({ seed: 3 });
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
