@@ -165,14 +165,18 @@ check('colour: cells outside the picture take the nearest seen colour',
   (unPx[0] < 0 || unPx[0] >= 640 || unPx[1] < 0 || unPx[1] >= 480) && lum(c) > 0.05 && c[1] > c[0] + 0.05);
 
 // A cell facing away from the camera does not read its own pixel.
+const EU = -1.15 + (94.5 / cfg.mapSize) * 2.3; // centre of a cell near the map edge
 const edge = [0, 0, 0], edgePx = [0, 0], nrm = [0, 0, 0];
 const fit0 = fitAnchors(fakeLandmarks(none), opt);
-SURFACE.normal(nrm, 1.12, 0); SURFACE.neutral(edge, 1.12, 0); fit0.toPicture(edgePx, edge[0], edge[1], edge[2]);
+SURFACE.normal(nrm, EU, 0); SURFACE.neutral(edge, EU, 0); fit0.toPicture(edgePx, edge[0], edge[1], edge[2]);
 const seenPx = [0, 0], seenAt = [0, 0, 0];
-SURFACE.neutral(seenAt, 0.9, 0); fit0.toPicture(seenPx, seenAt[0], seenAt[1], seenAt[2]);
-const r2 = (Math.hypot(edgePx[0] - seenPx[0], edgePx[1] - seenPx[1]) / 2) ** 2; // red only nearer to the edge cell than to a seen one
-colorAt = bake((px, py) => ((px - edgePx[0]) ** 2 + (py - edgePx[1]) ** 2 < r2 ? [250, 20, 20] : [40, 200, 40]), fit0);
-colorAt(c, 1.12, 0);
+let seenU = EU; // the outermost cell centre that still faces the camera
+do { seenU -= 2.3 / cfg.mapSize; SURFACE.normal(nrm, seenU, 0); } while (nrm[2] <= 0);
+SURFACE.normal(nrm, EU, 0);
+SURFACE.neutral(seenAt, seenU, 0); fit0.toPicture(seenPx, seenAt[0], seenAt[1], seenAt[2]);
+const mid = (edgePx[0] + seenPx[0]) / 2; // red on the edge cell's side of the line between the two pixels
+colorAt = bake((px) => ((px - mid) * (edgePx[0] - mid) > 0 ? [250, 20, 20] : [40, 200, 40]), fit0);
+colorAt(c, EU, 0);
 check('colour: a cell facing away from the camera takes the nearest seen colour',
   nrm[2] <= 0 && edgePx[0] >= 0 && edgePx[0] < 640 && edgePx[1] >= 0 && edgePx[1] < 480 && c[1] > c[0]);
 
