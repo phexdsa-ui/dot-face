@@ -192,7 +192,7 @@ function patchPicture(colourOf) {
 const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 const base = createConfig().render.color;
 const bake = (colourOf, fit = fitAnchors(fakeLandmarks(none), opt)) =>
-  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain });
+  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
 const c = [0, 0, 0];
 
 let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
@@ -254,7 +254,7 @@ check('colour: a cell facing away from the camera takes the nearest seen colour'
 
 // No cell seen at all: the map is the built-in colour, and the bake ends.
 const nowhere = bakeColors(patchPicture(() => [200, 160, 140]),
-  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain });
+  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
 nowhere(c, 0, 0);
 check('colour: a picture that shows no part of the face gives the built-in colour',
   near(c[0], base[0], 1e-4) && near(c[1], base[1], 1e-4) && near(c[2], base[2], 1e-4));
@@ -269,12 +269,17 @@ const faceTop = toPx(0, 0.8)[1], faceChin = toPx(0, -1)[1], faceX = toPx(0, 0)[0
 const faceRx = Math.abs(toPx(1, 0)[0] - faceX), faceRy = (faceChin - faceTop) / 2, faceY = (faceTop + faceChin) / 2;
 const cheekPx = toPx(0.35, -0.15), cheekR = Math.abs(toPx(0.5, -0.15)[0] - cheekPx[0]);
 const browY = toPx(0, 0.45)[1], beardY = toPx(0, -0.45)[1]; // the lower third: from hairline (0.65) to chin (-1)
+// outer: the sides (|u| > 0.7) and the top (v > 0.6) of the face map, where
+// the skin density is low but there are many cells: hair, or a bright window.
+const sideDx = Math.abs(toPx(0.7, 0)[0] - faceX), topY = toPx(0, 0.6)[1];
 const SKIN_RGB = [150, 115, 95];
-const facePicture = ({ room = [60, 60, 60], skin = SKIN_RGB, cheek = null, forehead = null, beard = null } = {}) => (px, py) => {
+const facePicture = ({ room = [60, 60, 60], skin = SKIN_RGB, cheek = null, forehead = null, beard = null,
+  beardTo = -0.45, outer = null } = {}) => (px, py) => {
   if (cheek && Math.hypot(px - cheekPx[0], py - cheekPx[1]) < cheekR) return cheek;
+  if (outer && (Math.abs(px - faceX) > sideDx || py < topY)) return outer;
   if (((px - faceX) / faceRx) ** 2 + ((py - faceY) / faceRy) ** 2 > 1) return room;
   if (forehead && py < browY) return forehead;
-  if (beard && py > beardY) return beard;
+  if (beard && py > toPx(0, beardTo)[1]) return beard;
   return skin;
 };
 const cheekOf = (picture) => { bake(picture, fitS)(c, 0.35, -0.15); return [...c]; };
@@ -290,6 +295,15 @@ const shaven = cheekOf(facePicture()), bearded = cheekOf(facePicture({ beard: [4
 check('colour: a dark beard over the lower third does not change the cheek\'s brightness',
   near(lum(shaven), lum(bearded), 0.05));
 check('colour: ...and the skin over most of the face lands on the built-in level', near(lum(shaven), lum(base), 0.02));
+const tipped = cheekOf(facePicture({ beard: [40, 30, 25], beardTo: -0.3, outer: [35, 28, 22] }));
+check('colour: a beard up to v -0.3 with dark hair at the sides and top does not change the cheek\'s brightness',
+  near(lum(shaven), lum(tipped), 0.08));
+const windowPicture = patchPicture(facePicture({ outer: [240, 235, 230] }));
+const weighted = [0, 0, 0], counted = [0, 0, 0];
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(weighted, 0.35, -0.15);
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, skinWeight: () => 1 })(counted, 0.35, -0.15);
+check('colour: the skin density weighting keeps a bright area at the sides and top from moving the cheek, counting cells would not',
+  near(lum(weighted), lum(shaven), 0.02) && lum(counted) < lum(shaven) - 0.1);
 
 // The skin gain is one for the whole face: a brighter forehead keeps its ratio to the rest.
 colorAt = bake(facePicture({ forehead: [220, 180, 160], skin: [140, 110, 95] }), fitS);

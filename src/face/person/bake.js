@@ -1,18 +1,28 @@
 // Bakes one camera picture into a colour map over the face map.
 //
-// bakeColors(image, { toPicture, residual, size, base, maxGain, surface }) -> colorAt(out, u, v, feature)
+// bakeColors(image, { toPicture, residual, size, base, maxGain, skinQuantile, skinWeight, surface })
+//   -> colorAt(out, u, v, feature)
 //   image:     { width, height, data } as an ImageData (RGBA bytes).
 //   toPicture: from fitAnchors, world point -> picture pixels.
 //   residual:  (out, u, v) the person's offset in head units, or null.
 //   size:      cells per side. The map covers u -1.15..1.15, v -1..1.
 //   base:      the built-in dot colour [r, g, b].
-//   maxGain:   the largest skin gain (config.person.maxGain).
+//   maxGain:      the largest skin gain (config.person.maxGain, default 4).
+//   skinQuantile: which share of the skin is darker than the reference
+//                 (config.person.skinQuantile, default 0.7).
+//   skinWeight:   (u, v) how much a seen cell counts; default: the skin
+//                 density of the face map, which fades at the hairline and
+//                 the sides.
 // colorAt writes r, g, b in 0..1 into out.
 //   Skin: the picture's colour times one gain for the whole face. The gain
-//   brings the median luminance of the face skin to that of base, at most
-//   maxGain. Each seen cell counts by the skin density of the face map, so
-//   hair, the room, beard, brows and glasses do not pull it. Where the
-//   largest channel would pass 1, the colour is divided by it: the hue stays.
+//   brings the skinQuantile quantile of the luminance, weighted by
+//   skinWeight, to the luminance of base, at most maxGain. Skin is the
+//   bright part of a face; beard, hair, brows, glasses and shadow are
+//   darker, so the reference stays on skin while skin is more than about
+//   a third of the weight. As the reference is the brighter skin, the
+//   typical skin of an evenly lit, clean shaven face lands a little below
+//   the built-in brightness. Where the largest channel would pass 1, the
+//   colour is divided by it: the hue stays.
 //   Other features: tint only. Scaled to the luminance of base; where that
 //   would pass 1, the colour is blended towards white instead. A colour too
 //   dark for a tint (luminance under 0.02) becomes base.
@@ -24,20 +34,22 @@ import { SKIN, density } from '../regions.js';
 const U_MAX = 1.15, V_MAX = 1;
 const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-// The luminance below which half of the weight lies.
-function weightedMedian(lums, weights) {
+// The luminance below which the share q of the weight lies.
+function weightedQuantile(lums, weights, q) {
   const order = [...lums.keys()].sort((a, b) => lums[a] - lums[b]);
   let total = 0;
   for (const w of weights) total += w;
   let acc = 0;
   for (const k of order) {
     acc += weights[k];
-    if (acc >= total / 2) return lums[k];
+    if (acc >= total * q) return lums[k];
   }
   return 0;
 }
 
-export function bakeColors(image, { toPicture, residual = null, size, base, maxGain, surface = SURFACE }) {
+export function bakeColors(image, {
+  toPicture, residual = null, size, base, maxGain = 4, skinQuantile = 0.7, skinWeight = density, surface = SURFACE,
+}) {
   const { width, height, data } = image;
   const map = new Float32Array(size * size * 3);
   const seen = new Uint8Array(size * size);
@@ -67,12 +79,12 @@ export function bakeColors(image, { toPicture, residual = null, size, base, maxG
   const lums = [], weights = [];
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
-      const c = j * size + i, w = density(uOf(i), vOf(j));
+      const c = j * size + i, w = skinWeight(uOf(i), vOf(j));
       if (seen[c] && w > 0) { lums.push(lum(map[c * 3], map[c * 3 + 1], map[c * 3 + 2])); weights.push(w); }
     }
   }
   const gain = lums.length
-    ? Math.min(maxGain, lum(base[0], base[1], base[2]) / Math.max(weightedMedian(lums, weights), 1e-6)) : 1;
+    ? Math.min(maxGain, lum(base[0], base[1], base[2]) / Math.max(weightedQuantile(lums, weights, skinQuantile), 1e-6)) : 1;
 
   // Spread the seen cells outwards, ring by ring, so every cell has a colour.
   let count = 0;
