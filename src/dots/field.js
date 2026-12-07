@@ -33,7 +33,9 @@ export function createField({ config, rig, rng, sampler } = {}) {
     dots.a[i] = spot.a;
     dots.b[i] = spot.b;
     dots.region[i] = spot.region;
-    rig.bind(dots.record, i * SIZE, spot.feature, spot.a, spot.b);
+    // Bind from the stored (32-bit) values, so the record matches the place
+    // the dot keeps, to the last bit.
+    rig.bind(dots.record, i * SIZE, dots.feature[i], dots.a[i], dots.b[i]);
   }
 
   // Each part gets its own random stream; the main one only decides places.
