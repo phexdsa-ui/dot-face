@@ -16,7 +16,8 @@ functions people toggle all the time one tap away.
 - Layout A from the mockup: group tabs at the bottom, each opening a sheet
   above them; hot switches in a row along the top.
 - Hot switches for the most interesting functions. They stay visible in
-  fullscreen; everything else hides there.
+  fullscreen (and the status line while it has something to say: added
+  after the review, the controller's ruling); everything else hides there.
 - Taking the picture ("Make me the singer") turns the camera on by itself.
 - The page opens in full view: the camera picture fills the screen behind
   the dots, not the small preview.

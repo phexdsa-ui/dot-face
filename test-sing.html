@@ -20,7 +20,7 @@
 <audio id="audio"></audio>
 <script type="module">
 import { createCore } from './src/core/core.js';
-import { createConfig } from './src/config.js';
+import { createConfig, DEFAULTS } from './src/config.js';
 import { createCamera } from './src/render/camera.js';
 import { createRenderer } from './src/render/renderer.js';
 import { PARAMS } from './src/face/params.js';
@@ -201,6 +201,7 @@ let cameraState = 'stopped'; // facetrack's state
 let singer = null;
 let singerGain = 0;     // the singer's own loudness, before the volume bar
 let singerStarting = false;
+let makeSinger = startSinger; // replaced by a stand-in while the page's checks run
 let singerTurn = 0;     // a stop while the singer starts makes its start stale
 let mirrored = true;    // facetrack and camview start mirrored
 let backdropUrl = null;
@@ -242,7 +243,7 @@ const menu = createLiveMenu({
       menu.set('demo', { busy: true });
       let made;
       try {
-        made = await startSinger();
+        made = await makeSinger();
       } finally {
         singerStarting = false;
         menu.set('demo', { busy: false });
@@ -410,7 +411,10 @@ function stopMe(note = '') {
 function countDown() {
   meStep = 'counting';
   // Whole seconds; a countdown below one second (the checks use one) is a single step of that length.
-  let left = Math.ceil(config.person.countdown);
+  // A length that is not a number above 0 counts the default instead of firing at once.
+  const length = Number.isFinite(config.person.countdown) && config.person.countdown > 0
+    ? config.person.countdown : DEFAULTS.person.countdown;
+  let left = Math.ceil(length);
   const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
   const show = () => say(`hold still, look straight: ${left}${hint}`, { hold: true });
   show();
@@ -419,7 +423,7 @@ function countDown() {
     if (--left > 0) return show();
     stopMe();
     core.events.emit('person:capture');
-  }, 1000 * Math.min(1, config.person.countdown));
+  }, 1000 * Math.min(1, length));
 }
 function tapMe() {
   const busy = meStep || capturing; // read first: person:reset below clears capturing at once
@@ -483,8 +487,9 @@ core.start();
 // ---------- checks of the menu (fake camera statuses; nothing reaches the real camera) ----------
 // They run on the live page, so everything they change is put back in the finally below,
 // also when a check throws: else a real tap on Camera or Me would do nothing afterwards.
+// They must not start real audio or the real camera on the live page.
 {
-  const saved = { emit: core.events.emit, countdown: config.person.countdown, muted: audio.muted, volume: audio.volume, AudioContext };
+  const saved = { emit: core.events.emit, countdown: config.person.countdown, muted: audio.muted, volume: audio.volume, makeSinger };
   try {
   const results = [];
   const check = (label, ok) => results.push([label, !!ok]);
@@ -602,6 +607,16 @@ core.start();
   check('a tap while the picture is awaited cancels it: no new countdown, no capture',
     waiting && afterTap === '' && said() === '' && !busy(hotOf('Make me the singer')) && count('person:capture') === 1);
 
+  // A countdown length that is not a number above 0 counts the default 3 seconds, not none.
+  config.person.countdown = NaN;
+  const capturesBefore = count('person:capture');
+  hotOf('Make me the singer')?.click();
+  const nanText = said();
+  await wait(50);
+  check('a countdown of NaN seconds counts down from 3 and takes no picture at once',
+    nanText.startsWith('hold still, look straight: 3') && count('person:capture') === capturesBefore && said().startsWith('hold still'));
+  hotOf('Make me the singer')?.click();
+
   // A camera stop during the countdown cuts it short and says so. (The real countdown, for its text.)
   config.person.countdown = saved.countdown;
   hotOf('Make me the singer')?.click();
@@ -613,13 +628,19 @@ core.start();
   core.events.emit = saved.emit; // the window ends here
 
   // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
-  let contexts = 0;
-  window.AudioContext = class extends saved.AudioContext { constructor(...a) { super(...a); contexts++; } };
+  // A stand-in singer on a silent offline context, released by the check: no real audio starts.
+  let starts = 0, stops = 0, release;
+  const stand = { out: new OfflineAudioContext(2, 128, 44100).createGain(), stop() { stops++; } };
+  makeSinger = () => { starts++; return new Promise((resolve) => { release = resolve; }); };
   tile('Demo singer')?.click();
   tile('Demo singer')?.click();
-  window.AudioContext = saved.AudioContext;
-  check('two quick taps on Demo singer start one singer, busy while it starts', contexts === 1 && busy(tile('Demo singer')));
+  check('two quick taps on Demo singer start one singer, busy while it starts', starts === 1 && busy(tile('Demo singer')));
+  release(stand);
+  await wait(0);
+  check('...once it sings the tile is lit and not busy', lit(tile('Demo singer')) && !busy(tile('Demo singer')));
   tile('Stop')?.click();
+  check('...and Stop silences it', stops === 1 && !lit(tile('Demo singer')));
+  makeSinger = saved.makeSinger;
 
   // Colour: the tiles are the schemes; the hot switch goes to the next one.
   menu.open('look');
@@ -789,6 +810,11 @@ core.start();
     config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
     && location.search === startSearch && barText('Dots') === label(startCount));
 
+  // The checks leave no singer behind: nothing starting, nothing singing, the Demo tile at rest.
+  const demoTile = tile('Demo singer');
+  check('after the checks the Demo tile is at rest: not pressed, not busy, no singer',
+    demoTile?.getAttribute('aria-pressed') === 'false' && !demoTile.classList.contains('menu-busy') && !singerStarting && singer === null);
+
   // The check list: hidden when all passed, the Show the checks tile brings it up.
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
@@ -809,7 +835,7 @@ core.start();
   } finally {
     core.events.emit = saved.emit;
     config.person.countdown = saved.countdown;
-    window.AudioContext = saved.AudioContext;
+    makeSinger = saved.makeSinger;
     audio.muted = saved.muted;
     audio.volume = saved.volume;
   }
