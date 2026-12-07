@@ -4,6 +4,8 @@
 //   small  a small mirror-like preview in a corner
 //   mask   the picture fills the screen and the dot face is drawn on top of
 //          the real face, following where it is and how big it is
+//   face   like mask, but only the real face shows, cut out along its
+//          outline; the rest is a dark background or a picture of your own
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
 // canvas, made with contextAttributes { alpha: true } so the picture can show
@@ -11,7 +13,9 @@
 //
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
 //
-// Commands:       camview:mode { mode }    'off', 'small' or 'mask'
+// Commands:       camview:mode { mode }    'off', 'small', 'mask' or 'face'
+//                 camview:background { color } or { src } or { image }
+//                   what is behind the face in face mode (default '#000')
 // Announcements:  camview:changed { mode } after every change
 //
 // The fit in mask mode is a 2D one: the dot face is moved and scaled so its
@@ -19,10 +23,22 @@
 
 import { SKIN, LAYOUT } from '../face/regions.js';
 
-export const MODES = ['off', 'small', 'mask'];
+export const MODES = ['off', 'small', 'mask', 'face'];
 
 // MediaPipe Face Mesh landmarks at the corners of each eye.
 const EYE_CORNERS = [[33, 133], [362, 263]];
+
+// The face outline (MediaPipe FACE_OVAL), in order around the face.
+export const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378,
+  400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+
+const STAGE_STYLE = {
+  position: 'fixed', left: '0', top: '0', width: '100%', height: '100%',
+  display: 'block', pointerEvents: 'none',
+};
+
+// Both full-screen modes line the dot face up with the real one.
+const fitted = (mode) => mode === 'mask' || mode === 'face';
 
 const SMALL_STYLE = {
   position: 'fixed', right: '8px', top: '8px', left: 'auto', bottom: 'auto',
@@ -48,6 +64,12 @@ export default {
     this.mirror = true;
     this.target = null; // { x, y, size } of the real eyes, in CSS pixels
     this.fit = null;    // { tx, ty, s }, smoothed canvas transform
+    this.landmarks = null; // latest, for the face cut-out
+    this.feather = ctx.options.feather ?? 0.06; // soft edge, as a share of the face width
+    this.stage = null;     // 2D canvas behind the dots in face mode
+    this.cut = null;       // scratch canvas for the cut-out
+    this.background = { color: '#000', image: null };
+    this.setBackground(ctx.options.background ?? '#000');
 
     // The rig's two eye centres, bound like dots, so the rig can pose them
     // (head turn and nod included) the same way it poses the drawn face.
@@ -59,6 +81,7 @@ export default {
     this.eyes = new Float32Array(6); // posed eye centres, world units
 
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
+    ctx.events.on('camview:background', (e = {}) => this.setBackground(e.image ?? e.src ?? e.color));
     ctx.events.on('facetrack:status', ({ video }) => {
       if (video && video !== this.video) {
         this.video = video;
@@ -70,7 +93,9 @@ export default {
       this.apply();
     });
     ctx.events.on('facetrack:frame', (e) => this.place(e));
-    ctx.events.on('facetrack:face', ({ found }) => { if (!found) this.target = null; });
+    ctx.events.on('facetrack:face', ({ found }) => {
+      if (!found) { this.target = null; this.landmarks = null; }
+    });
     this.apply();
   },
 
@@ -82,9 +107,32 @@ export default {
     this.ctx.events.emit('camview:changed', { mode });
   },
 
+  // A colour ('#000', 'rgb(...)'), an image URL, or an image element.
+  setBackground(value) {
+    if (!value) return;
+    if (typeof value === 'string' && /^(#|rgb|hsl)|^[a-z]+$/i.test(value)) {
+      this.background = { color: value, image: null };
+    } else if (typeof value === 'string') {
+      const image = new Image();
+      image.src = value;
+      this.background = { color: '#000', image };
+    } else {
+      this.background = { color: '#000', image: value };
+    }
+  },
+
   // Styles the picture and the canvas for the current mode.
   apply() {
-    const mask = this.mode === 'mask';
+    const mask = fitted(this.mode);
+    const face = this.mode === 'face';
+    if (face && !this.stage && typeof document !== 'undefined') {
+      this.stage = document.createElement('canvas');
+      Object.assign(this.stage.style, STAGE_STYLE);
+    }
+    if (this.stage) {
+      this.stage.style.display = face ? 'block' : 'none';
+      if (face && document.body.firstChild !== this.stage) document.body.prepend(this.stage);
+    }
     const config = this.ctx.config;
     if (config.render) config.render.backgroundAlpha = mask ? 0 : 1;
     const canvas = this.canvas;
@@ -94,7 +142,8 @@ export default {
 
     const video = this.video;
     if (!video?.style) return;
-    if (this.mode === 'off') {
+    if (this.mode === 'off' || face) {
+      // In face mode the picture is drawn, cut out, onto the stage instead.
       video.style.display = 'none';
       return;
     }
@@ -107,10 +156,13 @@ export default {
 
   // Where the real eyes are on screen, from the latest landmarks.
   place({ landmarks, pose, mirror, video }) {
-    if (this.mode !== 'mask' || !landmarks || !video?.videoWidth) return;
+    if (!fitted(this.mode) || !landmarks || !video?.videoWidth) return;
+    this.landmarks = landmarks;
     // The box the picture really fills. On phones 100vh and innerHeight can
     // differ from it (address bar), so measure instead of assuming.
-    const box = video.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    // (In face mode the picture is hidden and the stage covers the window.)
+    const shown = this.mode === 'mask' ? video : this.stage;
+    const box = shown?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     const { left, top, width: W, height: H } = box;
     const k = Math.max(W / video.videoWidth, H / video.videoHeight); // object-fit: cover
     const ox = (W - video.videoWidth * k) / 2;
@@ -135,7 +187,8 @@ export default {
 
   // Moves and scales the canvas so the dot face's eyes land on the real ones.
   afterRender(dt) {
-    if (this.mode !== 'mask' || !this.target) return;
+    if (this.mode === 'face') this.drawStage();
+    if (!fitted(this.mode) || !this.target) return;
     const camera = this.ctx.camera;
     const canvas = this.canvas;
     const css = canvas.clientWidth / canvas.width; // device pixels -> CSS pixels
@@ -163,7 +216,57 @@ export default {
     canvas.style.transform = `translate(${f.tx.toFixed(1)}px, ${f.ty.toFixed(1)}px) scale(${f.s.toFixed(4)})`;
   },
 
+  // Face mode: the background, then the real face cut out along its outline
+  // with a soft edge.
+  drawStage() {
+    const stage = this.stage;
+    if (!stage) return;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const W = Math.max(1, Math.round(stage.clientWidth * dpr));
+    const H = Math.max(1, Math.round(stage.clientHeight * dpr));
+    if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
+    const g = stage.getContext('2d');
+    g.save();
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = this.background.color;
+    g.fillRect(0, 0, W, H);
+    const image = this.background.image;
+    if (image && (image.naturalWidth || image.videoWidth || image.getContext)) {
+      cover(g, image, W, H, false);
+    }
+    g.restore();
+
+    const video = this.video;
+    const marks = this.landmarks;
+    if (!marks || !video?.videoWidth) return;
+    const cut = this.cut ??= document.createElement('canvas');
+    if (cut.width !== W || cut.height !== H) { cut.width = W; cut.height = H; }
+    const c = cut.getContext('2d');
+    c.save();
+    c.globalCompositeOperation = 'source-over';
+    c.clearRect(0, 0, W, H);
+    const { k, ox, oy } = cover(c, video, W, H, this.mirror);
+    // The outline, in the same place as the picture of it.
+    const point = (p) => {
+      const x = ox + p.x * video.videoWidth * k;
+      return [this.mirror ? W - x : x, oy + p.y * video.videoHeight * k];
+    };
+    const outline = FACE_OVAL.map((i) => point(marks[i]));
+    let minX = Infinity, maxX = -Infinity;
+    for (const [x] of outline) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
+    const soft = Math.max(1, (maxX - minX) * this.feather);
+    c.globalCompositeOperation = 'destination-in';
+    c.filter = `blur(${soft.toFixed(1)}px)`;
+    c.beginPath();
+    outline.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.closePath();
+    c.fill();
+    c.restore();
+    g.drawImage(cut, 0, 0);
+  },
+
   dispose() {
+    this.stage?.remove();
     this.mode = 'off';
     if (this.ctx.config.render) this.ctx.config.render.backgroundAlpha = 1;
     this.canvas.style.transform = '';
@@ -171,3 +274,18 @@ export default {
     if (this.video) this.video.style.display = 'none';
   },
 };
+
+// Draws a picture to fill w x h like CSS object-fit: cover, optionally
+// mirrored. Returns the scale and offsets it used.
+function cover(g, source, w, h, mirror) {
+  const sw = source.videoWidth || source.naturalWidth || source.width;
+  const sh = source.videoHeight || source.naturalHeight || source.height;
+  const k = Math.max(w / sw, h / sh);
+  const ox = (w - sw * k) / 2;
+  const oy = (h - sh * k) / 2;
+  g.save();
+  if (mirror) { g.translate(w, 0); g.scale(-1, 1); }
+  g.drawImage(source, ox, oy, sw * k, sh * k);
+  g.restore();
+  return { k, ox, oy };
+}

@@ -23,7 +23,7 @@
   <button id="camera">Start camera</button>
   <button id="calibrate">Calibrate</button>
   <button id="mouth">Mouth: auto</button>
-  <button id="view">View: small</button><br>
+  <button id="view">View: small</button><button id="bg" title="What is behind your face in View: face">Background: dark</button><input id="bgfile" type="file" accept="image/*" hidden><br>
   <label>Music <input id="file" type="file" accept="audio/*"></label>
   <button id="sample">Sample song</button>
   <button id="demo">Demo singer</button>
@@ -191,6 +191,27 @@ document.getElementById('view').onclick = (ev) => {
   ev.target.textContent = `View: ${next}`;
   core.events.emit('camview:mode', { mode: next });
 };
+
+// Face view background: dark, or a picture you pick.
+const bgButton = document.getElementById('bg');
+const bgFile = document.getElementById('bgfile');
+let bgUrl = null;
+bgButton.onclick = () => {
+  if (!bgUrl) return bgFile.click();
+  URL.revokeObjectURL(bgUrl);
+  bgUrl = null;
+  core.events.emit('camview:background', { color: '#000' });
+  bgButton.textContent = 'Background: dark';
+};
+bgFile.onchange = () => {
+  const file = bgFile.files?.[0];
+  if (!file) return;
+  bgUrl = URL.createObjectURL(file);
+  core.events.emit('camview:background', { src: bgUrl });
+  bgButton.textContent = 'Background: picture';
+  bgFile.value = '';
+};
+
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
 mouthButton.onclick = () => {
