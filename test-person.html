@@ -315,6 +315,14 @@ colorAt = bake(() => [12, 10, 8]);
 colorAt(c, 0.2, -0.2);
 check('colour: a very dark picture is lifted by at most config.person.maxGain',
   near(c[0], (12 / 255) * cfg.maxGain, 1e-4) && lum(c) < lum(base) - 0.1);
+{
+  const picture = patchPicture(facePicture({ beard: [40, 30, 25], outer: [200, 170, 150] }));
+  const given = [0, 0, 0], left = [0, 0, 0];
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, maxGain: 4, skinQuantile: 0.7 })(given, 0.35, -0.15);
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(left, 0.35, -0.15);
+  check('colour: maxGain and skinQuantile left out default to 4 and 0.7, no NaN',
+    left.every((x, k) => Number.isFinite(x) && x === given[k]) && cfg.maxGain === 4 && cfg.skinQuantile === 0.7);
+}
 
 // ---- the average human face (MediaPipe's canonical model)
 // Camera landmarks of the canonical table, 14 pixels per model unit, in the
@@ -673,6 +681,25 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   check('schemes: clearing the person from scheme person gives blue', fs.scheme === 'blue' && !fs.schemes().includes('person'));
   fs.setPerson(shaped); fs.setScheme('rose'); fs.setPerson(null);
   check('schemes: clearing the person from another scheme keeps it', fs.scheme === 'rose');
+  steps(600);
+  fs.wipe();
+  steps(27);
+  const leaving = living().filter((i) => fs.state[i] === 4).length;
+  fs.setScheme('green');
+  const greenNow = all(bytes(schemes.green.color));
+  steps(600);
+  check('schemes: a scheme change while a wipe runs colours the leaving dots at once, and the respawned dots take it too',
+    leaving > 1000 && greenNow && living().length > 1000 && all(bytes(schemes.green.color)));
+  // A face still assembling: most dots are unborn when the scheme changes.
+  const fa = createField({ config: createConfig({ seed: 9, dots: { count: 2000 } }), rig: createRig(), rng: coreS.rng.fork('assemble') });
+  fa.step(1 / 60, coreS.ctx.params);
+  const unborn = [...Array(2000).keys()].filter((i) => fa.state[i] === 0).length;
+  fa.setScheme('amber');
+  for (let i = 0; i < 600; i++) fa.step(1 / 60, coreS.ctx.params);
+  const amber = bytes(schemes.amber.color);
+  check('schemes: dots unborn at a scheme change take its colour when they are born',
+    unborn > 1000 && fa.state.filter((st) => st !== 0).length > 1500 && [...Array(2000).keys()].every((i) => fa.state[i] === 0 || [0, 1, 2].every((k) => fa.color[i * 3 + k] === amber[k])));
+  fs.setScheme('rose');
 
   const cvS = document.createElement('canvas'); cvS.width = cvS.height = 16;
   const renS = createRenderer(cvS, { config: cfgS, camera: createCamera({ fov: cfgS.render.fov }), fitRadius: 1 });
