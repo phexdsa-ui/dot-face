@@ -444,6 +444,7 @@ let meStep = '';        // '', 'starting' (waits for the camera) or 'counting'
 let capturing = false;  // the person plugin waits for a usable frame
 let personSet = false;
 let timer = 0;
+let armed = 0;          // the reset protection's timer while a first tap waits for the second
 const showMe = () => menu.set('me', { on: personSet, busy: !!meStep || capturing });
 function stopMe(note = '') {
   clearInterval(timer);
@@ -469,11 +470,30 @@ function countDown() {
     core.events.emit('person:capture');
   }, 1000 * Math.min(1, length));
 }
+// Reset protection: with a person set, a first tap only arms the reset (yellow, a note);
+// a second tap within config.person.resetConfirm seconds goes back to the generic face.
+function disarmMe() {
+  if (!armed) return;
+  clearTimeout(armed);
+  armed = 0;
+  menu.set('me', { warn: false, label: 'Make me the singer' });
+  if (statusText === 'tap again for the generic face') say('');
+}
 function tapMe() {
   const busy = meStep || capturing; // read first: person:reset below clears capturing at once
   if (capturing) core.events.emit('person:reset'); // drops the waiting capture; no person was set
   if (busy) return stopMe();
-  if (personSet) return core.events.emit('person:reset');
+  if (personSet && armed) {
+    disarmMe();
+    return core.events.emit('person:reset');
+  }
+  if (personSet) {
+    const seconds = Number.isFinite(config.person.resetConfirm) && config.person.resetConfirm > 0
+      ? config.person.resetConfirm : DEFAULTS.person.resetConfirm;
+    armed = setTimeout(disarmMe, 1000 * seconds);
+    menu.set('me', { warn: true, label: 'Tap again for the generic face' });
+    return say('tap again for the generic face', { hold: true });
+  }
   if (cameraState === 'running') return countDown();
   meStep = 'starting';
   say('starting the camera', { hold: true });
@@ -483,6 +503,7 @@ function tapMe() {
 core.events.on('person:status', ({ state: s, reason }) => {
   if (s === 'waiting') capturing = true;
   if (s === 'set' || s === 'none') { capturing = false; personSet = s === 'set'; }
+  if (!personSet) disarmMe(); // the person went some other way
   if (reason) say(reason);
   showMe();
 });
@@ -550,7 +571,8 @@ if (liveChecks) {
   const realEmit = core.events.emit;
   const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
   const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted, makeSinger,
-    setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume };
+    setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume,
+    resetConfirm: config.person.resetConfirm };
   // The page as it opened: dot count, no person, scheme blue, the address, the dots bar.
   const putBack = () => {
     dotsChanged(saved.count);
@@ -880,6 +902,29 @@ if (liveChecks) {
   check('...and Me is lit while a person is set', lit(hotOf('Make me the singer')));
   core.events.emit('person:reset');
   check('person:reset after a swap clears the new field, Me goes out', dots.person === null && !lit(hotOf('Make me the singer')));
+  // Reset protection on Me: with a person set, the first tap arms a reset, a second tap within the time resets.
+  config.person.resetConfirm = 0.05;
+  const setPerson = () => core.events.emit('person:set', { landmarks, image: { width: 640, height: 480, data }, mirror: false });
+  const me = hotOf('Make me the singer');
+  const meTile = tile('Make me the singer');
+  const warned = () => me.classList.contains('menu-warn') && meTile.classList.contains('menu-warn');
+  setPerson();
+  me.click();
+  check('with a person set, one tap on Me keeps the person and arms the reset: yellow, the status says so, the name too',
+    dots.person != null && warned() && said() === 'tap again for the generic face'
+    && me.getAttribute('aria-label') === 'Tap again for the generic face' && me.title === 'Tap again for the generic face');
+  me.click();
+  check('...a second tap within the time resets to the generic face', dots.person === null && !warned() && !lit(me));
+  setPerson();
+  meTile.click();
+  await wait(100);
+  check('one tap and then the time passing leaves the person, clears the yellow and the status',
+    dots.person != null && !warned() && lit(me) && said() === '' && me.title === 'Make me the singer');
+  core.events.emit('person:reset');
+  me.click();
+  check('a tap on Me without a person does not arm the reset', !warned() && !said().startsWith('tap again'));
+  me.click(); // cancels the countdown that tap started
+  config.person.resetConfirm = saved.resetConfirm;
   fake('stopped');
   say('');
   // Which field runs: a spy on a method only that field owns (its step calls physics.step as a property).
@@ -952,6 +997,8 @@ if (liveChecks) {
   } finally {
     core.events.emit = saved.emit;
     config.person.countdown = saved.countdown;
+    config.person.resetConfirm = saved.resetConfirm;
+    disarmMe();
     makeSinger = saved.makeSinger;
     renderer.setSource = saved.setSource;
     console.error = saved.error;

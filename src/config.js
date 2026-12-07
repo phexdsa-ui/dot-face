@@ -96,6 +96,7 @@ export const DEFAULTS = {
     maxSmile: 0.4,     // largest smile accepted for the picture
     maxBlink: 0.5,     // largest eye closing accepted for the picture
     countdown: 3,      // seconds from the button to the picture
+    resetConfirm: 3,   // seconds a first tap on Me (with a person set) waits for the second that resets
     retry: 5,          // seconds a capture keeps trying the camera frames, in all
   },
 

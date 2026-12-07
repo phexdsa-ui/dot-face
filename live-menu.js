@@ -12,6 +12,7 @@
 //   });
 //   menu.set('camera', { on, busy, hidden, disabled, dim, icon, label, color });  // any subset
 //     dim: dimmed, for an item that waits for something (still works)
+//     warn: yellow, for an item whose next tap does something to think about
 //   menu.choices('view', [{ value, icon, label, color }, ...], current);
 //   menu.bar('dots', { value, text, hidden });
 //   menu.status('text', { hold });  // fades after 4 seconds unless held; '' clears
@@ -62,6 +63,7 @@ const MENU_STYLE = `
 .menu-dock svg.menu-solid, .menu-hot svg.menu-solid { fill: currentColor; }
 .menu-hot [aria-pressed=true], .menu-dock [aria-pressed=true], .menu-tabs [aria-expanded=true] {
   background: #6af; border-color: #9cf; color: #012; box-shadow: 0 0 12px #6af9; }
+.menu-hot .menu-warn, .menu-dock .menu-warn { background: #fc3; border-color: #fe9; color: #210; box-shadow: 0 0 12px #fc39; }
 .menu-hot button:disabled, .menu-dock button:disabled { opacity: .35; cursor: default; }
 .menu-hot button:focus-visible, .menu-dock button:focus-visible, .menu-bar input:focus-visible { outline: 2px solid #9cf; outline-offset: 2px; }
 .menu-hot .menu-dim, .menu-dock .menu-dim { opacity: .5; }
@@ -268,6 +270,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
       button.disabled = !!s.disabled;
       button.classList.toggle('menu-busy', !!s.busy);
       button.classList.toggle('menu-dim', !!s.dim);
+      button.classList.toggle('menu-warn', !!s.warn);
     }
     for (const section of lists[id]?.sections ?? []) section.hidden = !!s.hidden;
     for (const grid of lists[id]?.grids ?? []) {

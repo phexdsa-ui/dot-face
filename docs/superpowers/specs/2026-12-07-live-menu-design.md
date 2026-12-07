@@ -97,7 +97,7 @@ Always on screen, one tap, lit when on:
 | Switch | Tap | Lit when |
 |--------|-----|----------|
 | Camera | on / off | the camera runs (pulses while it starts) |
-| Me | Make me the singer / Generic face | a person is set |
+| Me | Make me the singer / Generic face; with a person set the first tap arms the reset and a second within 3 s resets (added after the first use) | a person is set; yellow while the reset is armed |
 | Play | play / pause; with no song loaded, loads and plays the sample song | music plays |
 | Colour | next colour scheme | never lit; shows the current scheme's colour |
 | View | next view: mask, face, follow, small, off; with the camera off and a camera view chosen, starts the camera instead (added after the first use) | shows the current view's icon; dimmed while the chosen view waits for the camera |
@@ -109,6 +109,15 @@ Always on screen, one tap, lit when on:
   starts it, waits until it runs, then counts down and takes the picture.
   If the camera cannot start (no permission, no camera), the status says so
   and nothing else happens. The camera stays on afterwards.
+- **Reset protection on Me.** (Added after the first use, Phex's
+  decision.) With a person set, the first tap on Me (hot switch or tile)
+  changes nothing: it arms the reset for `config.person.resetConfirm`
+  seconds (3). The switch and the tile turn yellow (the menu's `warn`
+  state), the status says `tap again for the generic face`, and the
+  item's name and tooltip say `Tap again for the generic face`. A second
+  tap in that time goes back to the generic face; without one the switch
+  is lit again and the status clears. Other actions leave the person
+  alone. It works in fullscreen, where the status line stays.
 - **Opening view.** The page starts with View: mask (the whole camera
   picture behind the dots). Until the camera runs there is no picture, so
   it looks like the plain dot face. (Controller's call: mask, not face.

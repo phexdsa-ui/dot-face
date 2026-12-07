@@ -217,6 +217,15 @@ const check = (label, ok) => {
   calls.length = 0;
   hotOf('Camera').click();
   check('menu: a toggle tap calls run', calls.length === 1 && calls[0][0] === 'cam');
+  menu.set('cam', { warn: true });
+  await wait(250); // past the background transition
+  const warnBg = getComputedStyle(hotOf('Camera')).backgroundColor;
+  check(`menu: warn paints the hot switch and the tile yellow (${warnBg})`,
+    hotOf('Camera').classList.contains('menu-warn') && tile('Camera').classList.contains('menu-warn')
+    && warnBg === getComputedStyle(tile('Camera')).backgroundColor && /^rgb\(2[0-9]{2}, 2[0-9]{2}, [0-9]{1,2}\)$/.test(warnBg));
+  menu.set('cam', { warn: false });
+  check('menu: warn false clears it in both places',
+    !hotOf('Camera').classList.contains('menu-warn') && !tile('Camera').classList.contains('menu-warn'));
   menu.set('cam', { on: false, busy: true });
   check('menu: set off and busy', hotOf('Camera').getAttribute('aria-pressed') === 'false'
     && hotOf('Camera').classList.contains('menu-busy'));
