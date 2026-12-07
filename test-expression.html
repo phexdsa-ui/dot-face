@@ -36,6 +36,8 @@ import { createField } from './src/dots/field.js';
 import { PRESETS, PRESET_NAMES } from './src/plugins/presets.js';
 import expression from './src/plugins/expression.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
+import backdrop from './src/plugins/backdrop.js';
+import { addBackdropButton } from './backdrop-button.js';
 
 // ---------- checks, on a core without rendering ----------
 {
@@ -138,7 +140,7 @@ const config = createConfig({ seed: 3, dots: dotOptions() });
 addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
-const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
 const dots = createField({ config, rig, rng: core.rng.fork('dots') });
@@ -147,6 +149,8 @@ core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(backdrop, { canvas });
+addBackdropButton({ core });
 
 const intensity = document.getElementById('intensity');
 const level = () => Number(intensity.value);
