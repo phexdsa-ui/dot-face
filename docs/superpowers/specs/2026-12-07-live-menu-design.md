@@ -82,7 +82,7 @@ line while it has something to say; everything else hides.
 | You | Camera on/off · Make me the singer / Generic face · Calibrate · Mirror on/off |
 | Music | Play/pause · Stop · Sample song · Music file · Demo singer · Split voice · Save voice (only after a split) · Mouth: auto / music / camera |
 | Look | Colour scheme (one swatch per scheme) · View: mask / face / follow / small / off · Backdrop picture |
-| Screen | Fullscreen · Show the checks |
+| Screen | Fullscreen · Show the checks · Run the live checks (while the list shows and they did not run) |
 
 A sheet shows icon tiles with a short label under each. A tap on a tile
 acts and leaves the sheet open; a tap on the open tab, on another tab or
@@ -141,9 +141,16 @@ Always on screen, one tap, lit when on:
 - **Status line.** One short line above the bars, shown only when it has
   something to say (a countdown, a refusal, "loading the camera", a split's
   progress); it fades after a few seconds.
-- **The checks.** The page's own check list is hidden when all checks pass
-  and shown when one fails. "Show the checks" in the Screen tab brings it
-  up. The parameter readout goes with it.
+- **The checks.** (Changed after the review, the controller's ruling.) A
+  plain load runs only the checks that use their own core; they paint
+  nothing over the face. The checks that operate the live page (menu,
+  audio, camera, dots) run only with `?checks` in the address, or `?run`
+  from the index page's runner. The check list is hidden from the start
+  and shown when the address asks for the checks or when a check fails.
+  "Show the checks" in the Screen tab brings it up; when the live checks
+  did not run, the list ends with a line that says so, and a "Run the live
+  checks" tile reloads the page with `?checks` (the dot count stays). The
+  parameter readout goes with the list.
 - **Keyboard.** Every switch, tab and tile is a real button: reachable with
   Tab, operated with Enter and Space, with a text label for screen readers
   and as a tooltip. Esc closes an open sheet.
