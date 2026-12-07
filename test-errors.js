@@ -2,8 +2,15 @@
 // console (phones). Include it as a plain script before the page's module:
 //   <script src="test-errors.js"></script>
 // Plain script on purpose: it must run even when a module fails to load.
+//
+// It also catches a page that hangs without an error: if the page has not
+// finished loading after STALL_AFTER seconds, it fetches the page's modules
+// and everything they import, one by one, and reports any file that fails
+// or never answers.
 
 (function () {
+  const STALL_AFTER = 8;  // seconds before a page that is still loading counts as stuck
+  const FILE_TIMEOUT = 6; // seconds to wait for one file while checking
   let box = null;
   const seen = new Set();
 
@@ -45,6 +52,74 @@
     const where = e.filename ? `\n  in ${here(e.filename)} line ${e.lineno}:${e.colno}` : '';
     show(`${e.message || e.error}${where}`);
   }, true);
+
+  // ---------- a page that never finishes loading ----------
+
+  const IMPORT = /(?:^|[\s;])(?:import|export)\s+(?:[^'";=()]*?\sfrom\s*)?['"]([^'"]+)['"]/g;
+  const COMMENT = /\/\*[\s\S]*?\*\/|(^|[^:'"])\/\/.*$/gm;
+
+  async function fetchText(url) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), FILE_TIMEOUT * 1000);
+    try {
+      const res = await fetch(url, { cache: 'no-store', signal: stop.signal });
+      if (!res.ok) return { problem: `HTTP ${res.status}` };
+      return { text: await res.text() };
+    } catch (err) {
+      return { problem: stop.signal.aborted ? `no answer after ${FILE_TIMEOUT} s` : `could not fetch (${err.message})` };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Walks the static imports of the page's modules, one file at a time.
+  async function findStuckFiles() {
+    const queue = [];
+    for (const s of document.querySelectorAll('script[type=module]')) {
+      if (s.src) queue.push(s.src);
+      else queue.push({ url: location.href, text: s.textContent });
+    }
+    const seen = new Set();
+    const problems = [];
+    let checked = 0;
+    while (queue.length) {
+      const item = queue.shift();
+      let url = typeof item === 'string' ? item : item.url;
+      let text = typeof item === 'string' ? null : item.text;
+      if (text === null) {
+        if (seen.has(url) || new URL(url).origin !== location.origin) continue;
+        seen.add(url);
+        checked++;
+        const got = await fetchText(url);
+        if (got.problem) {
+          problems.push(`  ${here(url)}: ${got.problem}`);
+          continue;
+        }
+        text = got.text;
+      }
+      for (const m of text.replace(COMMENT, '$1').matchAll(IMPORT)) queue.push(new URL(m[1], url).href);
+    }
+    return { problems, checked };
+  }
+
+  function watchForStall() {
+    setTimeout(async () => {
+      if (document.readyState === 'complete' || box) return;
+      show(`The page is still loading after ${STALL_AFTER} s. Checking its files...`);
+      const { problems, checked } = await findStuckFiles();
+      if (document.readyState === 'complete') {
+        show('...it has finished loading since, so it was only slow.');
+      } else if (problems.length) {
+        show(`These files failed or never answered:\n${problems.join('\n')}`);
+      } else {
+        show(`All ${checked} files load fine one at a time. The server may be stalling when ` +
+          'the browser asks for many files at once, or the browser is using an old cached copy: ' +
+          'close the tab and open the page again.');
+      }
+    }, STALL_AFTER * 1000);
+  }
+  // Started at once: a stuck module also holds back DOMContentLoaded.
+  watchForStall();
 
   window.addEventListener('unhandledrejection', (e) => {
     const err = e.reason;
