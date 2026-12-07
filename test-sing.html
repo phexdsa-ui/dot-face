@@ -200,10 +200,14 @@ const state = { mouth: 'auto', music: 'stopped' };
 let cameraState = 'stopped'; // facetrack's state
 let singer = null;
 let singerGain = 0;     // the singer's own loudness, before the volume bar
+let singerStarting = false;
+let singerTurn = 0;     // a stop while the singer starts makes its start stale
 let mirrored = true;    // facetrack and camview start mirrored
 let backdropUrl = null;
 const VIEWS = ['mask', 'face', 'follow', 'small', 'off'];
 const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join()})`;
+let songDrag = false;
+const hasLength = () => Number.isFinite(audio.duration) && audio.duration > 0;
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const fs = createFullscreen();
 const voice = createVoiceTrack({ core, audio, bar: null });
@@ -230,9 +234,21 @@ const menu = createLiveMenu({
     sample: action('song', 'Sample song', () => playSong(sample.file, { vocals: sample.vocals })),
     music: { icon: 'file', label: 'Music file', kind: 'file', accept: 'audio/*', run: (file) => playSong(URL.createObjectURL(file), { file }) },
     demo: toggle('demo', 'Demo singer', async () => {
+      if (singerStarting) return; // a second tap while it starts does nothing
       if (singer) { stopSinger(); core.events.emit('lipsync:stop'); return; }
       audio.pause();
-      singer = await startSinger();
+      const turn = ++singerTurn;
+      singerStarting = true;
+      menu.set('demo', { busy: true });
+      let made;
+      try {
+        made = await startSinger();
+      } finally {
+        singerStarting = false;
+        menu.set('demo', { busy: false });
+      }
+      if (turn !== singerTurn) return made.stop(); // Stop or a song came first
+      singer = made;
       singerGain = singer.out.gain.value;
       singer.out.gain.value = singerGain * audio.volume;
       core.events.emit('lipsync:attach', { node: singer.out });
@@ -264,7 +280,8 @@ const menu = createLiveMenu({
   ],
   bars: [
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,
-      input: (v) => { if (audio.duration > 0) audio.currentTime = v * audio.duration; } },
+      input: (v) => { songDrag = true; if (hasLength()) audio.currentTime = v * audio.duration; },
+      change: () => { songDrag = false; } },
     { id: 'volume', icon: 'volume', label: 'Volume', min: 0, max: 1, step: 0.01, input: (v) => { audio.volume = v; } },
     { id: 'dots', icon: 'dots', label: 'Dots', min: 0, max: 100, step: 0.5,
       input: (v) => menu.bar('dots', { text: label(fromSlider(v)) }), change: (v) => dotsChanged(fromSlider(v)) },
@@ -325,8 +342,9 @@ audio.addEventListener('pause', () => {
   applyMouth();
 });
 // The song bar: shown while a song with a length is loaded.
-const showSong = () => menu.bar('song', audio.duration > 0
-  ? { hidden: false, value: audio.currentTime / audio.duration, text: clock(audio.currentTime) } : { hidden: true });
+// While a finger drags the thumb, timeupdate leaves the thumb alone.
+const showSong = () => menu.bar('song', !hasLength() ? { hidden: true }
+  : { hidden: false, text: clock(audio.currentTime), ...(songDrag ? {} : { value: audio.currentTime / audio.duration }) });
 audio.addEventListener('durationchange', showSong);
 audio.addEventListener('emptied', showSong);
 audio.addEventListener('timeupdate', showSong);
@@ -335,6 +353,7 @@ audio.addEventListener('volumechange', () => {
   if (singer) singer.out.gain.value = singerGain * audio.volume;
 });
 function stopSinger() {
+  singerTurn++;
   singer?.stop();
   singer = null;
   menu.set('demo', { on: false });
@@ -390,7 +409,8 @@ function stopMe(note = '') {
 }
 function countDown() {
   meStep = 'counting';
-  let left = config.person.countdown;
+  // Whole seconds; a countdown below one second (the checks use one) is a single step of that length.
+  let left = Math.ceil(config.person.countdown);
   const hint = innerWidth < 600 ? " · hold the phone at arm's length" : '';
   const show = () => say(`hold still, look straight: ${left}${hint}`, { hold: true });
   show();
@@ -399,11 +419,12 @@ function countDown() {
     if (--left > 0) return show();
     stopMe();
     core.events.emit('person:capture');
-  }, 1000);
+  }, 1000 * Math.min(1, config.person.countdown));
 }
 function tapMe() {
+  const busy = meStep || capturing; // read first: person:reset below clears capturing at once
   if (capturing) core.events.emit('person:reset'); // drops the waiting capture; no person was set
-  if (meStep || capturing) return stopMe();
+  if (busy) return stopMe();
   if (personSet) return core.events.emit('person:reset');
   if (cameraState === 'running') return countDown();
   meStep = 'starting';
@@ -460,7 +481,11 @@ applyMouth();
 core.start();
 
 // ---------- checks of the menu (fake camera statuses; nothing reaches the real camera) ----------
+// They run on the live page, so everything they change is put back in the finally below,
+// also when a check throws: else a real tap on Camera or Me would do nothing afterwards.
 {
+  const saved = { emit: core.events.emit, countdown: config.person.countdown, muted: audio.muted, volume: audio.volume, AudioContext };
+  try {
   const results = [];
   const check = (label, ok) => results.push([label, !!ok]);
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -477,6 +502,7 @@ core.start();
   const busy = (b) => !!b?.classList.contains('menu-busy');
 
   // The real camera and the real capture are not reached: the page's emits are counted here instead.
+  // Keep this window short (well under a second): a real tap on Camera or Me in it is swallowed.
   const sent = [];
   const realEmit = core.events.emit;
   core.events.emit = (type, payload) => {
@@ -534,14 +560,24 @@ core.start();
     !said().includes('hold still') && !busy(hotOf('Make me the singer')));
   fake('stopped');
 
-  // Me with a running camera: the countdown; a second tap cancels it. (A short countdown, to save time.)
-  const countdown = config.person.countdown;
-  config.person.countdown = 1;
+  // In fullscreen the status line still says why Me stopped.
+  hotOf('Fullscreen')?.click();
+  hotOf('Make me the singer')?.click();
+  fake('error', new Error('Permission denied'));
+  check('in fullscreen a camera error after Me is shown: the camera did not start: <message>',
+    document.documentElement.classList.contains('dotface-clean') && shown(statusLine)
+    && said() === 'the camera did not start: Permission denied');
+  hotOf('Fullscreen')?.click();
+  fake('stopped');
+  menu.status('');
+
+  // Me with a running camera: the countdown; a second tap cancels it. (A countdown of 50 ms, to keep the window short.)
+  config.person.countdown = 0.05;
   fake('running');
   hotOf('Make me the singer')?.click();
   const counting = said().startsWith('hold still, look straight: 1');
   hotOf('Make me the singer')?.click();
-  await wait(1200);
+  await wait(100);
   check('Me with the camera running counts down; a second tap cancels it, no capture',
     counting && said() === '' && count('person:capture') === 0 && !busy(hotOf('Make me the singer')));
 
@@ -553,19 +589,37 @@ core.start();
   range('Dots').value = toSlider(other);
   range('Dots').dispatchEvent(new Event('change'));
   const stillCounting = said().startsWith('hold still');
-  await wait(1200);
+  await wait(100);
   check('a dot count change during a countdown keeps it: the capture is sent once',
     stillCounting && dots.capacity === other && count('person:capture') === 1);
-  config.person.countdown = countdown;
 
-  // A camera stop during the countdown cuts it short and says so.
+  // A tap while the person plugin waits for a usable frame cancels the capture and starts nothing new.
+  realEmit.call(core.events, 'person:capture');
+  const waiting = busy(hotOf('Make me the singer'));
+  hotOf('Make me the singer')?.click();
+  const afterTap = said();
+  await wait(100);
+  check('a tap while the picture is awaited cancels it: no new countdown, no capture',
+    waiting && afterTap === '' && said() === '' && !busy(hotOf('Make me the singer')) && count('person:capture') === 1);
+
+  // A camera stop during the countdown cuts it short and says so. (The real countdown, for its text.)
+  config.person.countdown = saved.countdown;
   hotOf('Make me the singer')?.click();
   const counting2 = said().startsWith('hold still, look straight: 3');
   fake('stopped');
-  await wait(1200);
   check('a camera stop cuts the countdown short and says so',
     counting2 && said() === 'no picture taken: the camera stopped' && !busy(hotOf('Make me the singer')));
   menu.status('');
+  core.events.emit = saved.emit; // the window ends here
+
+  // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
+  let contexts = 0;
+  window.AudioContext = class extends saved.AudioContext { constructor(...a) { super(...a); contexts++; } };
+  tile('Demo singer')?.click();
+  tile('Demo singer')?.click();
+  window.AudioContext = saved.AudioContext;
+  check('two quick taps on Demo singer start one singer, busy while it starts', contexts === 1 && busy(tile('Demo singer')));
+  tile('Stop')?.click();
 
   // Colour: the tiles are the schemes; the hot switch goes to the next one.
   menu.open('look');
@@ -587,7 +641,8 @@ core.start();
   stopView();
   check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
 
-  // Play with no song: the sample song; the song bar comes with its duration.
+  // Play with no song: the sample song; the song bar comes with its duration. Muted: nobody should hear the check.
+  audio.muted = true;
   hotOf('Play')?.click();
   check('play with no song loads the sample song', audio.getAttribute('src') === SAMPLES[0].file);
   // Headless the file does not load (no user gesture, no media fetch): a made-up duration stands in then.
@@ -600,6 +655,10 @@ core.start();
   check(`...and the song bar is shown once the audio has a duration (${real ? 'the real file' : 'a fake durationchange'})`,
     shown(range('Song position')) && barText('Song position') === '0:00');
   if (!real) delete audio.duration;
+  Object.defineProperty(audio, 'duration', { value: Infinity, configurable: true });
+  audio.dispatchEvent(new Event('durationchange'));
+  check('a song of endless duration (a stream) hides the song bar', !shown(range('Song position')));
+  delete audio.duration;
   audio.pause();
   audio.removeAttribute('src'); // no song again, as the page opened
   audio.load();
@@ -642,8 +701,7 @@ core.start();
     && [...document.querySelectorAll('.menu-sheet:not([hidden]) button')].every((b) => b.getBoundingClientRect().right <= innerWidth));
   menu.open(null);
 
-  // Put the camera and the count back for the swap checks.
-  core.events.emit = realEmit;
+  // Put the camera back for the swap checks.
   fake('stopped');
   menu.status('');
 
@@ -742,10 +800,18 @@ core.start();
     return failed;
   };
   const allPassed = write() === 0;
-  const hiddenNow = !shown(out) && !shown(document.getElementById('side')) && !lit(tile('Show the checks'));
+  const listShown = () => shown(out) && shown(document.getElementById('side')) && lit(tile('Show the checks'));
+  const shownBefore = listShown();
   tile('Show the checks')?.click();
-  const back = shown(out) && shown(document.getElementById('side')) && lit(tile('Show the checks'));
-  lines.push(`${allPassed === hiddenNow && back ? 'ok  ' : 'FAIL'} the check list is hidden after all passed (shown after a failure); the tile shows it`);
+  const shownAfter = listShown();
+  lines.push(`${shownBefore === !allPassed && shownAfter === allPassed ? 'ok  ' : 'FAIL'} the check list is hidden when all passed and shown when one failed; the tile toggles it`);
   write();
+  } finally {
+    core.events.emit = saved.emit;
+    config.person.countdown = saved.countdown;
+    window.AudioContext = saved.AudioContext;
+    audio.muted = saved.muted;
+    audio.volume = saved.volume;
+  }
 }
 </script>

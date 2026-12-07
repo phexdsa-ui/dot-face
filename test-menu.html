@@ -325,6 +325,19 @@ const check = (label, ok) => {
   const sw = hotOf('Camera');
   check('menu: clean state keeps the hot row, hides tabs and bars',
     shown(hot) && shown(sw) && !shown(tabRow) && !shown(range('Volume')));
+  // A menu fixed to the window, as on the Sing along page: its status line stays in the clean state.
+  const bodyMenu = createLiveMenu({ items: { b: { icon: 'camera', label: 'B', kind: 'toggle', run() {} } }, hot: ['b'],
+    groups: [{ id: 'g', icon: 'you', label: 'G', items: ['b'] }], bars: [{ id: 'v', icon: 'volume', label: 'V', min: 0, max: 1 }] });
+  const bodyStatus = [...document.querySelectorAll('body > .menu-dock > .menu-status')].at(-1);
+  const bodyHot = [...document.querySelectorAll('body > .menu-hot')].at(-1);
+  bodyMenu.status('in fullscreen', { hold: true });
+  check('menu: in the clean state a status with text is shown, just below the hot row',
+    shown(bodyStatus) && box(bodyStatus).top >= box(bodyHot).bottom && box(bodyStatus).top < box(bodyHot).bottom + 40);
+  check('menu: ...while the hot row is shown and the tabs and bars are not', shown(bodyHot)
+    && !shown(document.querySelector('body > .menu-dock > .menu-tabs')) && !shown(document.querySelector('body > .menu-dock > .menu-bar')));
+  bodyMenu.status('');
+  check('menu: in the clean state an empty status is not shown', !shown(bodyStatus));
+  bodyMenu.dispose();
   check('menu: clean state rests the hot switches at 0.35', getComputedStyle(sw).opacity === '0.35');
   sw.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   check('menu: a pointer down on a hot switch shows it fully', getComputedStyle(sw).opacity === '1');

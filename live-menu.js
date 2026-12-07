@@ -24,7 +24,9 @@
 //
 // The hot row carries dotface-keep, so it stays in fullscreen
 // (fullscreen-button.js); there it rests dimmed and is fully shown while
-// pressed and for 2 seconds after a tap. Esc closes an open, shown sheet and
+// pressed and for 2 seconds after a tap. The status line stays in fullscreen
+// too while it has something to say, just below the hot row; the sheets,
+// bars and tabs hide there. Esc closes an open, shown sheet and
 // goes no further; otherwise the menu leaves the key alone. The clean state
 // (dotface-clean on <html>) closes the open sheet.
 
@@ -92,7 +94,8 @@ const MENU_STYLE = `
 .menu-tabs button { width: 64px; min-height: 48px; border-radius: 12px; border-color: transparent; background: none;
   display: grid; justify-items: center; align-content: center; gap: 2px; }
 
-html.dotface-clean .menu-dock { display: none !important; }
+html.dotface-clean .menu-dock { justify-content: flex-start; }
+html.dotface-clean .menu-dock > :not(.menu-status) { display: none !important; }
 html.dotface-clean .menu-hot button { opacity: .35; }
 html.dotface-clean .menu-hot.menu-awake button, html.dotface-clean .menu-hot button:focus-visible { opacity: 1; }
 `;
@@ -137,7 +140,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   if (local && getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
 
   const hotRow = el('div', 'menu-hot dotface-keep', parent);
-  const dock = el('div', 'menu-dock', parent);
+  const dock = el('div', 'menu-dock dotface-keep', parent); // kept for the status line; the clean state hides the rest
   if (local) { hotRow.classList.add('menu-local'); dock.classList.add('menu-local'); }
 
   const state = {};   // id -> { on, busy, hidden, disabled, icon, label, color }

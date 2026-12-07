@@ -71,7 +71,8 @@ functions people toggle all the time one tap away.
 +--------------------------------------+
 ```
 
-In fullscreen only the hot switches stay, dimmed until touched.
+In fullscreen the hot switches stay, dimmed until touched, and the status
+line while it has something to say; everything else hides.
 
 ## Groups and what is in them
 
