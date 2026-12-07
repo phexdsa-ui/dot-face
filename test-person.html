@@ -16,6 +16,7 @@ import { createConfig } from './src/config.js';
 import { SURFACE } from './src/face/rig/surface.js';
 import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
+import { createPerson } from './src/face/person/person.js';
 import { FEATURE_ID } from './src/face/regions.js';
 
 const lines = [];
@@ -94,10 +95,10 @@ check('fit: toPicture puts the face middle near the picture middle', near(px[0],
 
 const fm = fitAnchors(fakeLandmarks(none, { mirror: true }), { ...opt, mirror: true });
 check('fit: a mirrored capture fitted with mirror gives no differences', fm.diff.every((d) => Math.abs(d) < 1e-3));
-const side = [0, 0, 0], pu = [0, 0], pm = [0, 0];
-SURFACE.neutral(side, 0.4, 0);
-fitAnchors(fakeLandmarks(none), opt).toPicture(pu, side[0], side[1], side[2]);
-fm.toPicture(pm, side[0], side[1], side[2]);
+const sideW = [0, 0, 0], pu = [0, 0], pm = [0, 0];
+SURFACE.neutral(sideW, 0.4, 0);
+fitAnchors(fakeLandmarks(none), opt).toPicture(pu, sideW[0], sideW[1], sideW[2]);
+fm.toPicture(pm, sideW[0], sideW[1], sideW[2]);
 check('fit: with mirror, toPicture lands on the other side of the picture middle (original picture)',
   Math.abs(pu[0] - 320) > 20 && near(pm[0], 640 - pu[0], 1) && near(pm[1], pu[1], 1));
 
@@ -192,6 +193,54 @@ colorAt = bake((px, py) => (py < 240 ? [220, 180, 160] : [70, 55, 45]));
 let sum = 0, cnt = 0;
 for (let u = -0.4; u <= 0.4; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) { colorAt(c, u, v); sum += lum(c); cnt++; }
 check('colour: the mean skin brightness over the face equals the built-in level (two tones)', near(sum / cnt, lum(base), 0.05));
+
+// ---- createPerson
+const config = createConfig();
+const pic = patchPicture(() => [200, 160, 140]);
+const make = (lm, extra = {}) => createPerson({ landmarks: lm, image: pic, ...extra }, config);
+
+// One anchor moved alone. (A move shared by all anchors is taken up by the
+// fit as shift or scale and leaves no difference.)
+const side = ANCHORS.find((a) => a.name === 'jawCornerR');
+const tip = ANCHORS.find((a) => a.name === 'noseTip');
+const only = (anchor, move) => (a) => (a === anchor ? move : [0, 0, 0]);
+let r = make(fakeLandmarks(only(side, [0.03, 0, 0])));
+check('person: a straight, neutral face is taken', r.ok === true);
+const d = [0, 0, 0];
+r.person.offset(d, side.u, side.v);
+check('person: the offset at an anchor is its difference', near(d[0], 0.03 / S, 4e-3));
+r.person.offset(d, 0, 3);
+check('person: no offset far from the face', Math.hypot(...d) < 1e-3);
+
+const deep = make(fakeLandmarks(only(tip, [0, 0, 0.05])));
+deep.person.offset(d, tip.u, tip.v);
+check('person: depth is taken at half strength', near(d[2], 0.5 * 0.05 / S, 4e-3));
+
+check('person: a turned face is refused', make(fakeLandmarks(none, { yaw: 0.4 })).reason === 'look straight at the camera');
+check('person: an open mouth is refused', make(fakeLandmarks(none), { scores: { jawOpen: 0.6 } }).reason === 'close your mouth');
+check('person: a smile is refused',
+  make(fakeLandmarks(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7 } }).reason === 'relax your face');
+check('person: a slight resting smile is let through',
+  make(fakeLandmarks(none), { scores: { jawOpen: 0.05, mouthSmileLeft: 0.2, mouthSmileRight: 0.2 } }).ok);
+check('person: no landmarks is refused', make(null).reason === 'no face found');
+check('person: a picture of size zero is refused',
+  createPerson({ landmarks: fakeLandmarks(none), image: { width: 0, height: 0, data: new Uint8ClampedArray(0) } }, config)
+    .reason === 'no face found');
+check('person: a turned, open mouthed face is refused for the turn',
+  make(fakeLandmarks(none, { yaw: 0.4 }), { scores: { jawOpen: 0.6 } }).reason === 'look straight at the camera');
+
+// Several close anchors pushed to the limit in different directions: the blend must not pass the limit.
+const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const strong = make(fakeLandmarks((a, i) => (a.v > -0.4 && a.v < 0.4 ? dirs[i % 6].map((x) => x * cfg.limit * S) : [0, 0, 0])));
+let worst = 0;
+if (strong.ok) {
+  strong.person.offset(d, 0, 0);
+  for (let u = -1.15; u <= 1.15; u += 0.05) for (let v = -1; v <= 1; v += 0.05) {
+    strong.person.offset(d, u, v);
+    worst = Math.max(worst, Math.hypot(d[0], d[1], d[2]));
+  }
+}
+check('person: no place on the face moves farther than the limit', strong.ok && worst <= cfg.limit + 1e-4);
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
