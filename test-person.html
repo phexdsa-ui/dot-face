@@ -376,7 +376,10 @@ const status = document.getElementById('status');
 const me = document.getElementById('me');
 let timer = 0;
 let cameraState = 'stopped';
-core.events.on('facetrack:status', (e) => { cameraState = e.state; });
+core.events.on('facetrack:status', (e) => {
+  cameraState = e.state;
+  if (e.state === 'running' && status.textContent === 'start the camera first') status.textContent = 'running';
+});
 document.getElementById('start').onclick = () => core.events.emit('facetrack:start');
 me.onclick = () => {
   if (dots.person || cameraState !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown

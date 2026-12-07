@@ -199,6 +199,8 @@ function applyMouth() {
 }
 
 core.events.on('facetrack:status', ({ state: s, error }) => {
+  // A running camera makes this note untrue; other notes (a refused picture) stay.
+  if (s === 'running' && state.note.includes('start the camera first')) state.note = '';
   state.camera = error ? `error: ${error.message ?? error}` : s;
   applyMouth();
 });
@@ -312,13 +314,22 @@ window.__params = core.ctx.params;
 applyMouth();
 core.start();
 
-// A click with the camera stopped says why at once; the button and the face stay as they were.
+// A click with the camera stopped says why; the button and the face stay as they were.
 {
+  const results = [];
   me.click();
-  const ok = status.textContent.includes('start the camera first') && me.textContent === 'Make me the singer' && dots.person == null;
+  results.push(['the button with the camera stopped says why, at once, and changes nothing',
+    status.textContent.includes('start the camera first') && me.textContent === 'Make me the singer' && dots.person == null]);
+  // Starting the camera makes that note untrue, so it goes. (A fake status; stopped puts it back.)
+  core.events.emit('facetrack:status', { state: 'running' });
+  results.push(['...and the note goes when the camera runs', !status.textContent.includes('start the camera first')]);
+  core.events.emit('facetrack:status', { state: 'stopped' });
+  state.note = '';
+  applyMouth();
+  results.push(['...and the status line is as before the click', status.textContent === 'camera stopped · music stopped · mouth from camera']);
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
-  lines.push(`${ok ? 'ok  ' : 'FAIL'} the button with the camera stopped says why, at once, and changes nothing`);
+  for (const [label, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
   const failed = lines.filter((l) => l.startsWith('FAIL')).length;
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
   out.textContent = lines.join('\n');
