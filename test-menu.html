@@ -61,6 +61,7 @@ const check = (label, ok) => {
   check('voice: with a bar element, the bar holds its button', bar.querySelectorAll('button').length === 1
     && bar.children[0] === withBar.button);
   check('voice: default bar still exposes the button', withBar.button instanceof HTMLButtonElement);
+  bar.remove(); // its button and note would stay visible above the demo
 }
 
 // ---------- fullscreen ----------
@@ -223,6 +224,17 @@ const check = (label, ok) => {
   check('menu: the hot choice calls the next value, then wraps', calls.map((c) => c[1]).join() === 'person,blue');
   menu.choices('colour', COLOURS.slice(0, 2), 'blue');
   check('menu: choices again with two entries leaves two tiles', ctiles().length === 2);
+  check('menu: the hot choice is named with the current value', hotColour.getAttribute('aria-label') === 'Colour: Blue');
+  ctiles()[1].focus();
+  menu.choices('colour', COLOURS.slice(0, 2), 'amber');
+  check('menu: choices again keeps the focus on the tile with the same value',
+    ctiles().includes(document.activeElement) && document.activeElement.getAttribute('aria-label') === 'Amber');
+  menu.choices('colour', COLOURS.slice(1), 'blue');
+  calls.length = 0;
+  hotColour.click();
+  check('menu: a current value missing from the list makes the hot tap run the first entry',
+    calls.length === 1 && calls[0][1] === 'amber');
+  menu.choices('colour', COLOURS.slice(0, 2), 'blue');
 
   menu.open('you');
   const input = parent.querySelector('input[type=file]');
@@ -234,6 +246,12 @@ const check = (label, ok) => {
   calls.length = 0;
   input.dispatchEvent(new Event('change'));
   check('menu: a change with no file does not call run', calls.length === 0);
+  calls.length = 0;
+  hotOf('Camera').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  hotOf('Camera').click();
+  check('menu: a hot tap with a sheet open closes it and runs once',
+    menu.opened === null && calls.length === 1 && calls[0][0] === 'cam');
+  menu.open('you');
 
   menu.set('calib', { hidden: true });
   check('menu: hidden removes the item from the sheet', !tile('Calibrate'));
@@ -256,6 +274,8 @@ const check = (label, ok) => {
   menu.bar('dots', { hidden: true });
   check('menu: a hidden bar is not shown', !shown(range('Dots')));
   menu.bar('dots', { hidden: false });
+  check('menu: a drag on a bar does not scroll, a tap does not zoom',
+    getComputedStyle(range('Dots')).touchAction === 'none' && getComputedStyle(hotOf('Camera')).touchAction === 'manipulation');
 
   // layout: the hot row above, the bars above the tabs, the sheet above the bars
   menu.open('you');
@@ -285,7 +305,16 @@ const check = (label, ok) => {
   const root = document.documentElement;
   parent.classList.add('dotface-keep'); // the real menu is in the body; here its container must stay
   const fs = createFullscreen({ root });
+  menu.open('you');
   fs.enter();
+  await wait(0);
+  check('menu: the clean state closes the open sheet', menu.opened === null);
+  let escSeen = 0;
+  const seeEsc = (e) => { if (e.key === 'Escape') escSeen++; };
+  addEventListener('keydown', seeEsc);
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  removeEventListener('keydown', seeEsc);
+  check('menu: in the clean state Esc goes on to the page', escSeen === 1);
   const sw = hotOf('Camera');
   check('menu: clean state keeps the hot row, hides tabs and bars',
     shown(hot) && shown(sw) && !shown(tabRow) && !shown(range('Volume')));
@@ -330,9 +359,13 @@ const check = (label, ok) => {
   six.dispose();
 
   menu.dispose();
+  menu.dispose();
   const left = [...document.querySelectorAll('*')].filter((e) => !before.has(e) && e !== parent);
   check('menu: dispose removes everything it added', left.length === 0 && parent.children.length === 0
     && parent.style.position === '');
+  const again = createLiveMenu({ parent, items: {}, hot: [], groups: [], bars: [] });
+  check('menu: after a double dispose a new menu still has its style', !!document.getElementById('live-menu-style'));
+  again.dispose();
   parent.remove();
 }
 

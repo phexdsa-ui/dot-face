@@ -18,13 +18,15 @@
 //
 // Kinds: 'action' (tap calls run()), 'toggle' (run(); lit while on),
 // 'choice' (one tile per choice; run(value); in the hot row a tap runs the
-// next value), 'file' (a picker with the item's accept; run(file) only when
+// next value, or the first entry when the current value is not in the
+// list), 'file' (a picker with the item's accept; run(file) only when
 // a file was chosen).
 //
 // The hot row carries dotface-keep, so it stays in fullscreen
 // (fullscreen-button.js); there it rests dimmed and is fully shown while
-// pressed and for 2 seconds after a tap. Esc closes an open sheet and goes
-// no further; with no sheet open the menu leaves the key alone.
+// pressed and for 2 seconds after a tap. Esc closes an open, shown sheet and
+// goes no further; otherwise the menu leaves the key alone. The clean state
+// (dotface-clean on <html>) closes the open sheet.
 
 import { MENU_ICONS, MENU_SOLID } from './live-icons.js';
 
@@ -41,7 +43,8 @@ const MENU_STYLE = `
   align-items: center; gap: 6px; padding-bottom: env(safe-area-inset-bottom); }
 .menu-dock > * { pointer-events: auto; width: calc(100% - 16px); max-width: 480px; box-sizing: border-box; }
 .menu-hot button, .menu-dock button { pointer-events: auto; font: inherit; color: inherit; cursor: pointer;
-  border: 1px solid #6af6; background: #0b1626cc; padding: 0; transition: background .15s, box-shadow .15s; }
+  border: 1px solid #6af6; background: #0b1626cc; padding: 0; transition: background .15s, box-shadow .15s;
+  touch-action: manipulation; }
 .menu-hot button { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; }
 .menu-hot svg { width: 22px; height: 22px; }
 .menu-dock svg, .menu-hot svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
@@ -77,7 +80,7 @@ const MENU_STYLE = `
   background: #ffffff14; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .menu-bar svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75;
   stroke-linecap: round; stroke-linejoin: round; }
-.menu-bar input { flex: 1; min-width: 0; height: 36px; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.menu-bar input { flex: 1; min-width: 0; height: 36px; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; touch-action: none; }
 .menu-bar input::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: #cde5; }
 .menu-bar input::-moz-range-track { height: 3px; border-radius: 2px; background: #cde5; }
 .menu-bar input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8.5px;
@@ -239,7 +242,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
       if (items[id].kind === 'choice') {
         const now = lists[id].list.find((c) => c.value === lists[id].current);
         paint(button, { icon: now?.icon ?? s.icon, color: now?.color, label: s.label }, withLabel);
-        if (now) button.title = `${s.label}: ${now.label}`;
+        if (now) button.setAttribute('aria-label', button.title = `${s.label}: ${now.label}`);
       } else {
         paint(button, { icon: s.icon, label: s.label }, withLabel);
         if (s.color) button.firstChild.style.color = s.color; // outside a choice, colour tints the icon
@@ -261,8 +264,10 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   }
 
   function choices(id, list, current) {
+    const old = lists[id].list;
     Object.assign(lists[id], { list, current });
     for (const grid of lists[id].grids) {
+      const focused = old[[...grid.children].indexOf(document.activeElement)]; // kept for keyboard users
       grid.replaceChildren();
       for (const choice of list) {
         const b = el('button', '', grid);
@@ -270,6 +275,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
         paint(b, choice, true);
         b.setAttribute('aria-pressed', String(choice.value === current));
         b.onclick = () => items[id].run(choice.value);
+        if (focused && focused.value === choice.value) b.focus();
       }
     }
     show(id);
@@ -304,7 +310,7 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   }
 
   const onKey = (e) => {
-    if (e.key !== 'Escape' || opened === null) return;
+    if (e.key !== 'Escape' || opened === null || !sheets[opened].checkVisibility()) return;
     open(null);
     e.preventDefault();
     e.stopImmediatePropagation(); // the sheet took the key: fullscreen stays
@@ -314,10 +320,18 @@ export function createLiveMenu({ parent = document.body, items, hot = [], groups
   };
   addEventListener('keydown', onKey, true);
   document.addEventListener('pointerdown', onDown, true);
+  const clean = new MutationObserver(() => {
+    if (document.documentElement.classList.contains('dotface-clean')) open(null);
+  });
+  clean.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
   for (const id of Object.keys(items)) show(id);
 
+  let disposed = false;
   function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clean.disconnect();
     removeEventListener('keydown', onKey, true);
     document.removeEventListener('pointerdown', onDown, true);
     clearTimeout(statusTimer);
