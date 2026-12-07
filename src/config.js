@@ -79,6 +79,7 @@ export const DEFAULTS = {
     maxTurn: 0.2,      // largest head turn accepted for the picture, in radians
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
     maxSmile: 0.4,     // largest smile accepted for the picture
+    maxBlink: 0.5,     // largest eye closing accepted for the picture
     countdown: 3,      // seconds from the button to the picture
     retry: 5,          // seconds a capture keeps trying the camera frames, in all
   },

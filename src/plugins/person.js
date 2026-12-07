@@ -23,7 +23,9 @@
 //                        when the video has no size (default: draws the video
 //                        to a scratch canvas)
 //
-// The picture stays on the device; only the colour map built from it is kept.
+// The picture stays on the device. The scratch canvas is cleared after each
+// grab and the picture is dropped after the try; only the colour map built
+// from it is kept.
 
 import { createPerson } from '../face/person/person.js';
 
@@ -35,7 +37,9 @@ function grabFrame(video) {
   grabFrame.canvas.width = w;
   grabFrame.canvas.height = h;
   g.drawImage(video, 0, 0, w, h);
-  return g.getImageData(0, 0, w, h);
+  const image = g.getImageData(0, 0, w, h);
+  grabFrame.canvas.width = 0; // frees the canvas, so it keeps no picture
+  return image;
 }
 
 export default {

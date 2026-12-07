@@ -125,6 +125,8 @@ const check = (label, ok) => {
   const faces = [];
   core.events.on('facetrack:status', (e) => states.push(e.state));
   core.events.on('facetrack:face', (e) => faces.push(e.found));
+  let lastFrame = null;
+  core.events.on('facetrack:frame', (e) => { lastFrame = e; });
   const tick = (seconds) => {
     const frames = Math.round(seconds * 120);
     for (let i = 0; i < frames; i++) {
@@ -149,6 +151,7 @@ const check = (label, ok) => {
   check('detection is capped at the configured rate', detections > 25 && detections < 35);
   check('the layer fades in fully', near(layer.weight, 1));
   check('jawOpen follows the blendshape', near(P.jawOpen, 1, 0.01));
+  check('facetrack:frame carries the raw blendshape scores', lastFrame?.scores?.jawOpen === 0.6);
   check('tracking overrides the expression (no smile tracked)', near(P.smile, 0, 0.01));
 
   face = { blend: { mouthSmileLeft: 0.75, mouthSmileRight: 0.65 } };

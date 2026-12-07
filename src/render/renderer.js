@@ -133,8 +133,10 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     colorStale = true;
   }
 
-  // src: { count, position: Float32Array(n * 3), fade, heat, seed: Float32Array(n) }
+  // src: { count, position: Float32Array(n * 3), fade, heat, seed: Float32Array(n),
+  //        color?: Uint8Array(n * 3), colorDirty? }
   // The arrays are read every frame; call again only if they are replaced.
+  // color is uploaded when colorDirty is set; the renderer then clears colorDirty.
   function setSource(src) {
     if (!src?.position) throw new Error('[dotface] dot source needs a position array');
     source = src;

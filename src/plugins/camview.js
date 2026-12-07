@@ -20,6 +20,8 @@
 //
 // The fit in mask mode is a 2D one: the dot face is moved and scaled so its
 // eyes sit on the real eyes. Head turns come from the rig itself.
+// On person:changed it binds its eye points again, as the person's shape
+// moves them.
 
 import { SKIN, LAYOUT } from '../face/regions.js';
 

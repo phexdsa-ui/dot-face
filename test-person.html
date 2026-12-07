@@ -143,7 +143,7 @@ check('fit: a turned head is reported as yaw', near(Math.abs(f.turn.yaw), 0.4, 0
 
 f = fitAnchors(fakeLandmarks((a, i) => (i === 3 ? [2, 0, 0] : [0, 0, 0])), opt);
 check('fit: one wild landmark is cut to the limit',
-  Math.hypot(f.diff[9], f.diff[10], f.diff[11]) <= cfg.limit + 1e-6);
+  Math.abs(Math.hypot(f.diff[9], f.diff[10], f.diff[11]) - cfg.limit) < 1e-4);
 
 const px = [0, 0]; const w = [0, 0, 0];
 f = fitAnchors(fakeLandmarks(none), opt);
@@ -171,10 +171,8 @@ check('fit: with mirror, toPicture lands on the other side of the picture middle
     && Math.hypot(...mirrored.diff.subarray(jR * 3, jR * 3 + 3)) < 0.01);
 }
 
-check('fit: a list without iris points (468) is refused when an anchor needs them, never NaN', (() => {
-  const r = fitAnchors(fakeLandmarks(none).slice(0, 468), opt);
-  return r === null || r.diff.every(Number.isFinite);
-})());
+check('fit: a list without iris points (468) is refused, as anchors need them',
+  fitAnchors(fakeLandmarks(none).slice(0, 468), opt) === null);
 check('fit: no landmarks, or a picture of size zero, is refused',
   fitAnchors(null, opt) === null && fitAnchors(fakeLandmarks(none), { ...opt, width: 0 }) === null);
 
@@ -327,6 +325,13 @@ check('person: a smile is refused',
 check('person: a slight resting smile is let through',
   make(avg(none), { scores: { jawOpen: 0.05, mouthSmileLeft: 0.2, mouthSmileRight: 0.2 } }).ok);
 check('person: no landmarks is refused', make(null).reason === 'no face found');
+check('person: closed eyes are refused', make(avg(none), { scores: { eyeBlinkLeft: 0.8, eyeBlinkRight: 0.8 } }).reason === 'open your eyes');
+check('person: a smile with closed eyes is refused for the smile',
+  make(avg(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7, eyeBlinkLeft: 0.8, eyeBlinkRight: 0.8 } }).reason === 'relax your face');
+check('person: missing scores count as 0', make(avg(none), { scores: { jawOpen: 0.1 } }).ok === true);
+check('person: a picture without pixel data is refused, no exception', (() => {
+  try { return createPerson({ landmarks: avg(none), image: { width: 640, height: 480 } }, config).reason === 'no face found'; } catch { return false; }
+})());
 check('person: a picture of size zero is refused',
   createPerson({ landmarks: avg(none), image: { width: 0, height: 0, data: new Uint8ClampedArray(0) } }, config)
     .reason === 'no face found');
@@ -359,6 +364,7 @@ check('dots: without a person every dot has the built-in colour',
 
 const red = { anchors: [], offset: (o) => { o[0] = o[1] = o[2] = 0; },
   colorAt: (o, u, v, feature) => { o[0] = 1; o[1] = feature ? 0.5 : 0; o[2] = 0; } };
+field.colorDirty = false;
 field.setPerson(red);
 check('dots: the person reads back', field.person === red);
 for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params); // long enough for every dot to respawn
@@ -370,12 +376,20 @@ check('dots: a change marks the colours for upload', field.colorDirty === true);
 
 field.setPerson(null);
 for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+const holding = () => [...Array(2000).keys()].filter((i) => field.state[i] === 3).length;
+const held = holding();
+field.setPerson(null);
+for (let i = 0; i < 60; i++) field.step(1 / 60, core5.ctx.params);
+check('dots: a reset without a person leaves the face as it is (no wipe)', held > 1000 && holding() > 0.9 * held);
 check('dots: reset gives the built-in colour back',
   [...Array(2000).keys()].filter((i) => field.state[i] === 3).every((i) => rgbOf(i).every((x, k) => x === baseBytes[k])));
 
 const cv = document.createElement('canvas'); cv.width = cv.height = 64;
 const ren = createRenderer(cv, { config: cfg5, camera: createCamera({ fov: cfg5.render.fov }), fitRadius: 1 });
 ren.setSource(field);
+field.colorDirty = true;
+ren.render(0.016, 0);
+check('renderer: a render uploads the colours and clears colorDirty', field.colorDirty === false);
 const gl5 = cv.getContext('webgl2');
 const ext = gl5.getExtension('WEBGL_lose_context');
 if (!ext) {
@@ -396,6 +410,8 @@ core6.use(expression);
 core6.provide('dots', fake);
 core6.use(person, { grab: () => pic });
 const seen = [];
+const changed = [];
+core6.events.on('person:changed', (e) => changed.push(e.person));
 core6.events.on('person:status', (e) => seen.push(e.state + (e.reason ? `: ${e.reason}` : '')));
 let calibrated = 0;
 core6.events.on('facetrack:calibrate', () => calibrated++);
@@ -412,12 +428,14 @@ frame(avg(none, { yaw: 0.4 }));
 check('plugin: a turned face is refused with the reason', seen.at(-1) === 'refused: look straight at the camera');
 frame(avg(wide));
 check('plugin: the next usable frame is taken', seen.at(-1) === 'set' && fake.person?.colorAt);
+check('plugin: person:changed carries the person', changed.length === 1 && changed[0] === fake.person);
 check('plugin: ...and becomes the resting face', calibrated === 1);
 frame(avg(none));
 check('plugin: later frames change nothing', seen.at(-1) === 'set');
 
 core6.events.emit('person:reset');
 check('plugin: reset clears the person', fake.person === null && seen.at(-1) === 'none');
+check('plugin: ...and person:changed carries null', changed.length === 2 && changed[1] === null);
 
 core6.events.emit('person:capture');
 for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
@@ -461,17 +479,43 @@ check('shape: the shared built-in surface stays untouched', (() => {
   return q.every((x, i) => x === q2[i]);
 })());
 
-// The mouth still works on a person's face. t = 0.5 is the middle of the seams.
-const gap = (jawOpen) => {
-  at7(FEATURE_ID.upperLipSeam, 0.5, 0, 0); at7(FEATURE_ID.lowerLipSeam, 0.5, 0, 1);
-  pose7({ jawOpen });
-  return home[1] - home[4];
-};
-const shut = gap(0), open = gap(1);
 rig7.setOffset(null);
-const shut0 = gap(0), open0 = gap(1);
-check('shape: with a person the lips still meet', near(shut, shut0, 0.01));
-check('shape: ...and the jaw opens as far as before', near(open, open0, 0.02) && open > shut + 0.05);
+
+// The mouth still sings on a person's face, measured at points along both lip seams.
+const T = [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1]; // 0 and 1 are the mouth corners
+function mouth(offset) {
+  const rig = createRig(), n = T.length;
+  rig.setOffset(offset);
+  const recs = new Float32Array(rig.recordSize * n * 2), q = new Float32Array(n * 2 * 3);
+  T.forEach((t, k) => {
+    rig.bind(recs, k * rig.recordSize, FEATURE_ID.upperLipSeam, t, 0);
+    rig.bind(recs, (n + k) * rig.recordSize, FEATURE_ID.lowerLipSeam, t, 0);
+  });
+  const pose = (params) => { rig.pose({ ...P0, ...params }); rig.placeAll(q, recs, n * 2); return q.slice(); };
+  const gaps = (p) => T.slice(1, -1).map((t, k) => p[(k + 1) * 3 + 1] - p[(n + k + 1) * 3 + 1]); // upper y minus lower y
+  const width = (p) => Math.abs(p[0] - p[(n - 1) * 3]);
+  const rest = pose({}), open = pose({ jawOpen: 1 }), wide = pose({ mouthWide: 1 }), round = pose({ mouthRound: 1 });
+  return { rest, shut: gaps(rest), open: gaps(open), wide: width(wide) - width(rest), round: width(round) - width(rest) };
+}
+const builtIn = mouth(null);
+const named = (moves) => (a) => moves[a.name] ?? [0, 0, 0];
+for (const [name, moves] of [
+  ['lips and corners moved', { mouthCornerL: [-0.03, 0, 0], mouthCornerR: [0.03, 0, 0], upperLipDip: [0, -0.02, 0],
+    upperLipPeakL: [0, -0.02, 0], upperLipPeakR: [0, -0.02, 0], lowerLipEdge: [0, -0.02, 0] }],
+  ['offsets that differ across the mouth', { mouthCornerL: [-0.04, 0.01, 0], mouthCornerR: [-0.02, -0.01, 0.01],
+    upperLipPeakL: [0, 0.02, 0], upperLipPeakR: [0.01, -0.01, 0], lowerLipEdge: [0.01, -0.02, -0.01] }],
+]) {
+  const made = createPerson({ landmarks: avg(named(moves)), image: pic }, config);
+  const m = made.ok ? mouth(made.person.offset) : null;
+  check(`mouth (${name}): the person's lips sit elsewhere than the built-in ones`,
+    m && Math.max(...m.rest.map((x, k) => Math.abs(x - builtIn.rest[k]))) > 0.01);
+  check(`mouth (${name}): the lips meet as on the built-in face`,
+    m && m.shut.every((g, k) => near(g, builtIn.shut[k], 0.01)));
+  check(`mouth (${name}): ...the jaw opens as far`, m && m.open.every((g, k) =>
+    near(g - m.shut[k], builtIn.open[k] - builtIn.shut[k], 0.02) && builtIn.open[k] - builtIn.shut[k] > 0.02));
+  check(`mouth (${name}): ...wider under mouthWide, narrower under mouthRound, as on the built-in face`,
+    m && builtIn.wide > 0 && builtIn.round < 0 && m.wide > 0.25 * builtIn.wide && m.round < 0.25 * builtIn.round);
+}
 
 at7(SKIN, side.u, side.v); pose7({});
 check('shape: reset gives the built-in point back exactly', home[0] === before7);

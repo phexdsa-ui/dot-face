@@ -10,8 +10,9 @@
 //   uncut: Float32Array n * 3, person minus built-in per anchor, in head units,
 //          head axes (+x viewer's right, +y up, +z towards the viewer).
 //   diff:  uncut with each vector cut to length `limit` (the same without limit).
-//   turn:  { yaw, pitch, roll } in radians, the rotation the fit removed
-//          (same angle order and signs as poseFromMatrix in plugins/facetrack.js).
+//   turn:  { yaw, pitch, roll } in radians, the rotation the fit removed, in
+//          the angle order of poseFromMatrix in plugins/facetrack.js. Only the
+//          sizes are meant to be used; the signs are not checked against it.
 //   toPicture(out, x, y, z): a world point of the built-in face to pixels
 //          [px, py] of the raw picture, also under mirror.
 // The fit is a least squares similarity (scale, rotation, shift) from the
