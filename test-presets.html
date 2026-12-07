@@ -34,6 +34,7 @@ import { PRESETS, PRESET_NAMES } from './src/plugins/presets.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 
 const rig = createRig();
 const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
@@ -149,5 +150,6 @@ core.use(dots.system);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
 addBackdropButton({ core });
+addFullscreenButton();
 core.start();
 </script>

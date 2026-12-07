@@ -43,6 +43,7 @@ import { createVoiceTrack } from './voice-track.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 
 // ---------- checks, with made-up spectra instead of audio ----------
 {
@@ -226,6 +227,7 @@ core.use(dots.system);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
 addBackdropButton({ core });
+addFullscreenButton();
 
 const audio = document.getElementById('audio');
 const status = document.getElementById('status');

@@ -55,6 +55,7 @@ import facetrack from './src/plugins/facetrack.js';
 import lipsync from './src/plugins/lipsync.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 import camview, { MODES } from './src/plugins/camview.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
@@ -217,6 +218,7 @@ document.getElementById('view').onclick = (ev) => {
 
 // Background: a picture or video behind everything (backdrop.js).
 addBackdropButton({ core, button: document.getElementById('bg') });
+addFullscreenButton();
 
 document.getElementById('camera').onclick = () => core.events.emit('facetrack:start');
 document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');

@@ -45,6 +45,7 @@ import expression from './src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 import camview, { MODES, FACE_OVAL } from './src/plugins/camview.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 
@@ -224,7 +225,7 @@ const check = (label, ok) => {
   });
   core2.events.emit('facetrack:start'); // prints one error in the console, as intended
   await settle(); await settle();
-  check('a failed start is reported and the camera released', errors === 1 && closedVideo === 3);
+  check(`a failed start is reported and the camera released (${closedVideo})`, errors === 1 && closedVideo === 4); // 3 earlier, plus the camera this start opened
 
 }
 
@@ -471,6 +472,7 @@ document.getElementById('view').onclick = (ev) => {
 };
 // Background: a picture or video behind everything (backdrop.js).
 addBackdropButton({ core, button: document.getElementById('bg') });
+addFullscreenButton();
 core.events.on('facetrack:face', ({ found }) => { status.textContent = found ? 'running, face found' : 'running, no face'; });
 
 // The tracked parameters, as resolved this frame.

@@ -38,6 +38,7 @@ import expression from './src/plugins/expression.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 
 // ---------- checks, on a core without rendering ----------
 {
@@ -151,6 +152,7 @@ core.use(dots.system);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
 addBackdropButton({ core });
+addFullscreenButton();
 
 const intensity = document.getElementById('intensity');
 const level = () => Number(intensity.value);
