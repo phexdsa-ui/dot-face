@@ -5,7 +5,7 @@
 //   mask   the picture fills the screen and the dot face is drawn on top of
 //          the real face, following where it is and how big it is
 //   face   like mask, but only the real face shows, cut out along its
-//          outline; the rest is a dark background or a picture of your own
+//          outline; the rest is dark, or the backdrop (backdrop.js) if set
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
 // canvas, made with contextAttributes { alpha: true } so the picture can show
@@ -14,8 +14,7 @@
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
 //
 // Commands:       camview:mode { mode }    'off', 'small', 'mask' or 'face'
-//                 camview:background { color } or { src } or { image }
-//                   what is behind the face in face mode (default '#000')
+//                 camview:background { ... }  same as backdrop:set (older name)
 // Announcements:  camview:changed { mode } after every change
 //
 // The fit in mask mode is a 2D one: the dot face is moved and scaled so its
@@ -24,6 +23,17 @@
 // moves them.
 
 import { SKIN, LAYOUT } from '../face/regions.js';
+import { BACKDROP_ATTR } from './backdrop.js';
+
+// Camera layers go just above the backdrop, if there is one, and below the dots.
+function insertLayer(el) {
+  const backdrop = document.querySelector(`[${BACKDROP_ATTR}]`);
+  if (backdrop) {
+    if (backdrop.nextSibling !== el) backdrop.after(el);
+  } else if (document.body.firstChild !== el) {
+    document.body.prepend(el);
+  }
+}
 
 export const MODES = ['off', 'small', 'mask', 'face'];
 
@@ -70,8 +80,6 @@ export default {
     this.feather = ctx.options.feather ?? 0.06; // soft edge, as a share of the face width
     this.stage = null;     // 2D canvas behind the dots in face mode
     this.cut = null;       // scratch canvas for the cut-out
-    this.background = { color: '#000', image: null };
-    this.setBackground(ctx.options.background ?? '#000');
 
     // The rig's two eye centres, bound like dots, so the rig can pose them
     // (head turn and nod included) the same way it poses the drawn face.
@@ -81,7 +89,8 @@ export default {
 
     ctx.events.on('person:changed', () => this.bindEyes()); // the rig has the new shape by now
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
-    ctx.events.on('camview:background', (e = {}) => this.setBackground(e.image ?? e.src ?? e.color));
+    ctx.events.on('camview:background', (e = {}) => ctx.events.emit('backdrop:set', e));
+    ctx.events.on('backdrop:changed', () => this.apply());
     ctx.events.on('facetrack:status', ({ video }) => {
       if (video && video !== this.video) {
         this.video = video;
@@ -114,20 +123,6 @@ export default {
     this.ctx.events.emit('camview:changed', { mode });
   },
 
-  // A colour ('#000', 'rgb(...)'), an image URL, or an image element.
-  setBackground(value) {
-    if (!value) return;
-    if (typeof value === 'string' && /^(#|rgb|hsl)|^[a-z]+$/i.test(value)) {
-      this.background = { color: value, image: null };
-    } else if (typeof value === 'string') {
-      const image = new Image();
-      image.src = value;
-      this.background = { color: '#000', image };
-    } else {
-      this.background = { color: '#000', image: value };
-    }
-  },
-
   // Styles the picture and the canvas for the current mode.
   apply() {
     const mask = fitted(this.mode);
@@ -138,12 +133,16 @@ export default {
     }
     if (this.stage) {
       this.stage.style.display = face ? 'block' : 'none';
-      if (face && document.body.firstChild !== this.stage) document.body.prepend(this.stage);
+      if (face) insertLayer(this.stage);
     }
     const config = this.ctx.config;
-    if (config.render) config.render.backgroundAlpha = mask ? 0 : 1;
+    const backdrop = !!config.render?.backdrop;
+    if (config.render) {
+      config.render.cameraLayer = mask;
+      config.render.backgroundAlpha = mask || backdrop ? 0 : 1;
+    }
     const canvas = this.canvas;
-    canvas.style.position = mask ? 'relative' : '';
+    canvas.style.position = mask || backdrop ? 'relative' : '';
     if (!mask) canvas.style.transform = '';
     canvas.style.transformOrigin = '0 0';
 
@@ -156,7 +155,7 @@ export default {
     }
     // In front of the body's background, behind the canvas (which comes later
     // in the page and is positioned too).
-    if (video instanceof Node && document.body.firstChild !== video) document.body.prepend(video);
+    if (video instanceof Node) insertLayer(video);
     Object.assign(video.style, mask ? MASK_STYLE : SMALL_STYLE);
     video.style.transform = this.mirror ? 'scaleX(-1)' : '';
   },
@@ -223,8 +222,8 @@ export default {
     canvas.style.transform = `translate(${f.tx.toFixed(1)}px, ${f.ty.toFixed(1)}px) scale(${f.s.toFixed(4)})`;
   },
 
-  // Face mode: the background, then the real face cut out along its outline
-  // with a soft edge.
+  // Face mode: the real face cut out along its outline with a soft edge, over
+  // dark, or over nothing so the backdrop shows.
   drawStage() {
     const stage = this.stage;
     if (!stage) return;
@@ -233,15 +232,11 @@ export default {
     const H = Math.max(1, Math.round(stage.clientHeight * dpr));
     if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
     const g = stage.getContext('2d');
-    g.save();
-    g.globalCompositeOperation = 'source-over';
-    g.fillStyle = this.background.color;
-    g.fillRect(0, 0, W, H);
-    const image = this.background.image;
-    if (image && (image.naturalWidth || image.videoWidth || image.getContext)) {
-      cover(g, image, W, H, false);
+    g.clearRect(0, 0, W, H);
+    if (!this.ctx.config.render?.backdrop) {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, W, H);
     }
-    g.restore();
 
     const video = this.video;
     const marks = this.landmarks;
@@ -275,9 +270,13 @@ export default {
   dispose() {
     this.stage?.remove();
     this.mode = 'off';
-    if (this.ctx.config.render) this.ctx.config.render.backgroundAlpha = 1;
+    const render = this.ctx.config.render;
+    if (render) {
+      render.cameraLayer = false;
+      render.backgroundAlpha = render.backdrop ? 0 : 1;
+    }
     this.canvas.style.transform = '';
-    this.canvas.style.position = '';
+    if (!render?.backdrop) this.canvas.style.position = '';
     if (this.video) this.video.style.display = 'none';
   },
 };

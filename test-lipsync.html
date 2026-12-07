@@ -41,6 +41,9 @@ import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
 import { createVoiceTrack } from './voice-track.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
+import backdrop from './src/plugins/backdrop.js';
+import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 
 // ---------- checks, with made-up spectra instead of audio ----------
 {
@@ -212,7 +215,7 @@ const config = createConfig({ seed: 3, dots: dotOptions() });
 addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
-const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
 const dots = createField({ config, rig, rng: core.rng.fork('dots') });
@@ -222,6 +225,9 @@ core.use(expression);
 core.use(lipsync);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(backdrop, { canvas });
+addBackdropButton({ core });
+addFullscreenButton();
 
 const audio = document.getElementById('audio');
 const status = document.getElementById('status');

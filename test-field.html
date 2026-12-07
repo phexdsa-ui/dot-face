@@ -27,13 +27,16 @@ import { PARAMS, PARAM_NAMES, GROUPS } from './src/face/params.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
+import backdrop from './src/plugins/backdrop.js';
+import { addBackdropButton } from './backdrop-button.js';
+import { addFullscreenButton } from './fullscreen-button.js';
 
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3, dots: dotOptions() });
 addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
-const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 
 const rig = createRig();
@@ -75,6 +78,9 @@ document.getElementById('wipe').addEventListener('click', () => dots.wipe());
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(dots.system);
 core.use(renderer.system);
+core.use(backdrop, { canvas });
+addBackdropButton({ core });
+addFullscreenButton();
 
 const status = document.getElementById('out');
 core.use({
