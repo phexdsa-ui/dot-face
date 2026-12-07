@@ -170,7 +170,9 @@ core.use(person);
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
-core.use(camview, { canvas, mode: 'mask' });
+// View small: the preview goes below the hot row (8 px gap), not under it.
+const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
+core.use(camview, { canvas, mode: 'mask', small: smallPreview });
 
 // Swaps in a field of another size while the page runs. The person and the
 // scheme move over; the camera, the song and the colours stay. Returns false
@@ -699,6 +701,20 @@ if (liveChecks) {
   for (let i = 0; i < 5; i++) { hotOf('View')?.click(); views.push(hotOf('View')?.title.slice(6)); }
   stopView();
   check('the view hot switch goes face, follow, small, off, mask', views.join() === 'face,follow,small,off,mask');
+
+  // View small with a stand-in video element: the preview sits below the hot row. On a core of its own
+  // with the page's option, so the live view and its camera are not touched.
+  {
+    const own = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    own.provide('camera', createCamera({})).provide('rig', createRig());
+    own.use(camview, { canvas: document.createElement('canvas'), mode: 'small', small: smallPreview });
+    const stand = document.createElement('video');
+    own.events.emit('facetrack:status', { state: 'running', video: stand });
+    const top = stand.getBoundingClientRect().top, below = hotRow.getBoundingClientRect().bottom;
+    own.dispose();
+    stand.remove();
+    check(`View small: the preview's top (${top} px) is below the hot row (${below} px)`, top >= below);
+  }
 
   // Play with no song: the sample song; the song bar comes with its duration. Muted: nobody should hear the check.
   audio.muted = true;

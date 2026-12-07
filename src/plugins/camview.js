@@ -19,6 +19,7 @@
 // through it in mask mode.
 //
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
+//   core.use(camview, { canvas, mode: 'mask', small: { top: '68px' } })  // small: CSS over the preview's default place
 //
 // Commands:       camview:mode { mode }    'off', 'small', 'mask', 'face' or 'follow'
 //                 camview:background { ... }  same as backdrop:set (older name)
@@ -79,6 +80,7 @@ export default {
     if (!this.canvas) throw new Error('[dotface] camview needs { canvas }');
     this.mode = MODES.includes(ctx.options.mode) ? ctx.options.mode : 'small';
     this.smoothing = ctx.options.smoothing ?? 0.06; // seconds
+    this.smallStyle = { ...SMALL_STYLE, ...ctx.options.small }; // a page can move the preview, e.g. below its menu
     this.video = null;
     this.running = false; // facetrack's camera; the fit and the lock need it
     this.mirror = true;
@@ -169,7 +171,7 @@ export default {
     // In front of the body's background, behind the canvas (which comes later
     // in the page and is positioned too).
     if (video instanceof Node) insertLayer(video);
-    Object.assign(video.style, mask ? MASK_STYLE : SMALL_STYLE);
+    Object.assign(video.style, mask ? MASK_STYLE : this.smallStyle);
     video.style.filter = this.mode === 'mask' ? `brightness(${config.camview.dim})` : '';
     video.style.transform = this.mirror ? 'scaleX(-1)' : '';
   },
