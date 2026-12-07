@@ -26,6 +26,12 @@ html.dotface-clean .dotface-full:hover, html.dotface-clean .dotface-full:active 
 `;
 
 export function createFullscreen({ root = document.documentElement } = {}) {
+  if (!document.getElementById('dotface-fullscreen-style')) { // once, however often this is called
+    const style = document.createElement('style');
+    style.id = 'dotface-fullscreen-style';
+    style.textContent = STYLE;
+    document.head.append(style);
+  }
   const listeners = [];
   const clean = () => root.classList.contains('dotface-clean');
   const tell = () => listeners.forEach((fn) => fn(clean()));
@@ -55,10 +61,6 @@ export function createFullscreen({ root = document.documentElement } = {}) {
 }
 
 export function addFullscreenButton({ root = document.documentElement } = {}) {
-  const style = document.createElement('style');
-  style.textContent = STYLE;
-  document.head.append(style);
-
   const button = document.createElement('button');
   button.className = 'dotface-full dotface-keep';
   button.title = 'Fullscreen, without the controls';

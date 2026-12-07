@@ -9,7 +9,6 @@
   #out.done { opacity: 0.35; }
 </style>
 <pre id="out">running...</pre>
-<div id="bar"></div>
 <script type="module">
 import { createCore } from './src/core/core.js';
 import { createVoiceTrack } from './voice-track.js';
@@ -25,15 +24,26 @@ const check = (label, ok) => {
 
 // ---------- voice track ----------
 {
-  const bar = document.getElementById('bar');
-  const buttons = () => document.querySelectorAll('button').length;
+  const bar = document.createElement('div'); // not #bar: the default-bar check needs the page to have none
+  document.body.append(bar);
   const core = createCore();
   const audio = new Audio();
-  const before = buttons();
+  const before = new Set(document.body.querySelectorAll('*'));
   const voice = createVoiceTrack({ core, audio, bar: null });
   const seen = [];
   core.events.on('voice:status', (s) => seen.push(s));
-  check('voice: bar null builds no button', buttons() === before);
+  // Counted: every element in the body. Only the hidden full-screen cover (one div with its two
+  // children) may be new; no button, link or note.
+  const added = [...document.body.querySelectorAll('*')].filter((e) => !before.has(e));
+  const tops = added.filter((e) => !added.includes(e.parentElement));
+  check('voice: bar null adds no button, link or note anywhere', added.length > 0
+    ? tops.length === 1 && tops[0].parentElement === document.body && !added.some((e) => ['BUTTON', 'A', 'SPAN'].includes(e.tagName))
+    : true);
+  check('voice: no #bar on this page', !document.getElementById('bar'));
+  let threw = false;
+  try { createVoiceTrack({ core: createCore(), audio: new Audio() }); } catch { threw = true; }
+  check('voice: default bar with no #bar builds nothing and does not throw',
+    !threw && !document.querySelector('button, a'));
   check('voice: state is mixed', voice.state === 'mixed');
   check('voice: cannot split before a song', voice.canSplit === false);
   voice.setSong('media/drunkards-special-coley-jones-1929.mp3');
@@ -46,7 +56,8 @@ const check = (label, ok) => {
   check('voice: separated cannot split again', voice.canSplit === false);
 
   const withBar = createVoiceTrack({ core: createCore(), audio: new Audio(), bar });
-  check('voice: with a bar element, the bar gets its button', bar.querySelectorAll('button').length === 1);
+  check('voice: with a bar element, the bar holds its button', bar.querySelectorAll('button').length === 1
+    && bar.children[0] === withBar.button);
   check('voice: default bar still exposes the button', withBar.button instanceof HTMLButtonElement);
 }
 
@@ -64,6 +75,28 @@ const check = (label, ok) => {
   fs.toggle();
   check('fullscreen: toggle again turns it off', fs.on === false && !root.classList.contains('dotface-clean'));
   check('fullscreen: onChange called with false', calls.at(-1) === false && calls.length === 2);
+
+  // the collapse works with createFullscreen alone
+  const plain = document.createElement('p');
+  const keep = document.createElement('p');
+  keep.className = 'dotface-keep';
+  plain.textContent = keep.textContent = 'x';
+  document.body.append(plain, keep);
+  const shown = (e) => getComputedStyle(e).display !== 'none';
+  check('fullscreen: off shows both elements', shown(plain) && shown(keep));
+  fs.toggle();
+  check('fullscreen: on hides a plain element, keeps dotface-keep', !shown(plain) && shown(keep));
+  fs.toggle();
+  check('fullscreen: off shows both again', shown(plain) && shown(keep));
+  createFullscreen({ root });
+  check('fullscreen: style injected once', document.querySelectorAll('#dotface-fullscreen-style').length === 1);
+
+  // a fullscreen that ends from outside
+  fs.toggle();
+  document.dispatchEvent(new Event('fullscreenchange'));
+  check('fullscreen: ended from outside, on is false', fs.on === false && !root.classList.contains('dotface-clean'));
+  check('fullscreen: ended from outside, onChange called with false', calls.at(-1) === false);
+  plain.remove(); keep.remove();
 }
 
 // ---------- dot slider ----------
