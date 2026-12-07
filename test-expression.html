@@ -35,6 +35,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import { PRESETS, PRESET_NAMES } from './src/plugins/presets.js';
 import expression from './src/plugins/expression.js';
+import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // ---------- checks, on a core without rendering ----------
 {
@@ -133,7 +134,8 @@ import expression from './src/plugins/expression.js';
 
 // ---------- live face ----------
 const canvas = document.getElementById('c');
-const config = createConfig({ seed: 3 });
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });

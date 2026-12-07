@@ -20,6 +20,7 @@
 <pre id="live"></pre>
 <div id="bar">
   <label>Music file <input id="file" type="file" accept="audio/*"></label>
+  <button id="sample">Sample song</button>
   <button id="demo">Demo singer</button>
   <button id="stop">Stop</button>
   <span id="meter"><div></div></span> <span id="status">stopped</span><br>
@@ -36,6 +37,8 @@ import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import lipsync, { features, shape } from './src/plugins/lipsync.js';
 import { startSinger } from './test-singer.js';
+import { SAMPLES } from './media/samples.js';
+import { dotOptions, addDotSlider } from './dot-slider.js';
 
 // ---------- checks, with made-up spectra instead of audio ----------
 {
@@ -159,7 +162,8 @@ import { startSinger } from './test-singer.js';
 
 // ---------- live face, singing along ----------
 const canvas = document.getElementById('c');
-const config = createConfig({ seed: 3 });
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider();
 const core = createCore({ config, schema: PARAMS });
 const camera = createCamera({ fov: config.render.fov });
 const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
@@ -201,6 +205,16 @@ document.getElementById('stop').onclick = () => {
 };
 
 // A made-up singer (test-singer.js), to try the lip sync without music.
+// A real song from media/ (see media/LICENSE.md).
+const sample = SAMPLES[0];
+document.getElementById('sample').title = `${sample.title}, ${sample.artist} (${sample.year})`;
+document.getElementById('sample').onclick = () => {
+  stopDemo();
+  audio.src = sample.file;
+  core.events.emit('lipsync:play', { element: audio });
+  audio.play();
+};
+
 document.getElementById('demo').onclick = async () => {
   audio.pause();
   stopDemo();

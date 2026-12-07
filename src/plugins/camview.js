@@ -31,7 +31,7 @@ const SMALL_STYLE = {
 };
 const MASK_STYLE = {
   position: 'fixed', left: '0', top: '0', right: 'auto', bottom: 'auto',
-  width: '100vw', height: '100vh', objectFit: 'cover', border: '0',
+  width: '100%', height: '100%', objectFit: 'cover', border: '0',
   zIndex: '', display: 'block', pointerEvents: 'none',
 };
 
@@ -49,13 +49,14 @@ export default {
     this.target = null; // { x, y, size } of the real eyes, in CSS pixels
     this.fit = null;    // { tx, ty, s }, smoothed canvas transform
 
-    // The rig's eye centres at rest, in world units.
+    // The rig's two eye centres, bound like dots, so the rig can pose them
+    // (head turn and nod included) the same way it poses the drawn face.
     const rig = ctx.rig;
-    const record = new Float32Array(rig.recordSize);
-    this.eyes = [1, -1].map((side) => {
-      rig.bind(record, 0, SKIN, side * LAYOUT.eye.center[0], LAYOUT.eye.center[1]);
-      return [record[0], record[1], record[2]];
+    this.eyeRecords = new Float32Array(rig.recordSize * 2);
+    [1, -1].forEach((side, i) => {
+      rig.bind(this.eyeRecords, i * rig.recordSize, SKIN, side * LAYOUT.eye.center[0], LAYOUT.eye.center[1]);
     });
+    this.eyes = new Float32Array(6); // posed eye centres, world units
 
     ctx.events.on('camview:mode', (e = {}) => this.set(e.mode));
     ctx.events.on('facetrack:status', ({ video }) => {
@@ -107,27 +108,28 @@ export default {
   // Where the real eyes are on screen, from the latest landmarks.
   place({ landmarks, pose, mirror, video }) {
     if (this.mode !== 'mask' || !landmarks || !video?.videoWidth) return;
-    const W = innerWidth;
-    const H = innerHeight;
+    // The box the picture really fills. On phones 100vh and innerHeight can
+    // differ from it (address bar), so measure instead of assuming.
+    const box = video.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    const { left, top, width: W, height: H } = box;
     const k = Math.max(W / video.videoWidth, H / video.videoHeight); // object-fit: cover
     const ox = (W - video.videoWidth * k) / 2;
     const oy = (H - video.videoHeight * k) / 2;
     const screen = (p) => {
       const x = ox + p.x * video.videoWidth * k;
-      return [mirror ? W - x : x, oy + p.y * video.videoHeight * k];
+      return [left + (mirror ? W - x : x), top + oy + p.y * video.videoHeight * k];
     };
     const eyes = EYE_CORNERS.map(([a, b]) => {
       const [ax, ay] = screen(landmarks[a]);
       const [bx, by] = screen(landmarks[b]);
       return [(ax + bx) / 2, (ay + by) / 2];
     });
-    // A turned head shows its eyes closer together; undo that, so the
-    // size stays the same when you look to the side.
-    const turn = Math.max(0.5, Math.cos(pose?.yaw ?? 0));
+    // No correction for a turned head is needed here: the dot face turns too,
+    // and its eyes come closer together on screen in the same way.
     this.target = {
       x: (eyes[0][0] + eyes[1][0]) / 2,
       y: (eyes[0][1] + eyes[1][1]) / 2,
-      size: Math.hypot(eyes[0][0] - eyes[1][0], eyes[0][1] - eyes[1][1]) / turn,
+      size: Math.hypot(eyes[0][0] - eyes[1][0], eyes[0][1] - eyes[1][1]),
     };
   },
 
@@ -137,16 +139,23 @@ export default {
     const camera = this.ctx.camera;
     const canvas = this.canvas;
     const css = canvas.clientWidth / canvas.width; // device pixels -> CSS pixels
+    // Where the dot face's eyes are this frame, with the head pose applied.
+    // (Before, the resting eyes were used, which only matched a level head.)
+    const e = this.eyes;
+    this.ctx.rig.placeAll(e, this.eyeRecords, 2);
     const p = [0, 0, 0, 0];
     const q = [0, 0, 0, 0];
-    if (!camera.project(p, ...this.eyes[0]) || !camera.project(q, ...this.eyes[1])) return;
+    if (!camera.project(p, e[0], e[1], e[2]) || !camera.project(q, e[3], e[4], e[5])) return;
+    // The canvas's own place on the page, without the transform set below.
+    const ox = canvas.offsetLeft || 0;
+    const oy = canvas.offsetTop || 0;
     const mx = ((p[0] + q[0]) / 2) * css;
     const my = ((p[1] + q[1]) / 2) * css;
     const size = Math.hypot(p[0] - q[0], p[1] - q[1]) * css;
     if (size <= 0) return;
 
     const s = this.target.size / size;
-    const goal = { tx: this.target.x - s * mx, ty: this.target.y - s * my, s };
+    const goal = { tx: this.target.x - ox - s * mx, ty: this.target.y - oy - s * my, s };
     const k = this.smoothing > 0 && this.fit ? 1 - Math.exp(-dt / this.smoothing) : 1;
     this.fit ??= { ...goal };
     for (const key of ['tx', 'ty', 's']) this.fit[key] += (goal[key] - this.fit[key]) * k;
