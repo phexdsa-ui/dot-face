@@ -189,8 +189,11 @@ export function createRenderer(canvas, { config, camera, fitRadius, contextAttri
     syncSize();
     camera.update(dt);
 
+    // backgroundAlpha < 1 lets the page show through, e.g. a camera picture.
+    // It needs the canvas made with contextAttributes { alpha: true }.
     const bg = config.render.background;
-    gl.clearColor(bg[0], bg[1], bg[2], 1);
+    const a = config.render.backgroundAlpha ?? 1;
+    gl.clearColor(bg[0] * a, bg[1] * a, bg[2] * a, a);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     if (!source) return;
