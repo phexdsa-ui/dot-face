@@ -1,11 +1,16 @@
 // Camera view plugin: shows the webcam picture that facetrack.js reads, in
-// one of three ways:
+// one of these ways:
 //   off    no picture
 //   small  a small mirror-like preview in a corner
 //   mask   the picture fills the screen and the dot face is drawn on top of
 //          the real face, following where it is and how big it is
 //   face   like mask, but only the real face shows, cut out along its
 //          outline; the rest is dark, or the backdrop (backdrop.js) if set
+//   follow no picture at all, but the dot face is still moved and scaled onto
+//          the real face (the page behind it is as in off)
+// In mask and face the picture is dimmed to config.camview.dim, as the dots
+// only add light. In mask, face and follow the camera is locked to the front
+// view (camera.lock), as turning or zooming would break the fit.
 //
 // Needs facetrack.js, a rig and a camera in the context, and the renderer's
 // canvas, made with contextAttributes { alpha: true } so the picture can show
@@ -13,7 +18,7 @@
 //
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
 //
-// Commands:       camview:mode { mode }    'off', 'small', 'mask' or 'face'
+// Commands:       camview:mode { mode }    'off', 'small', 'mask', 'face' or 'follow'
 //                 camview:background { ... }  same as backdrop:set (older name)
 // Announcements:  camview:changed { mode } after every change
 //
@@ -35,7 +40,7 @@ function insertLayer(el) {
   }
 }
 
-export const MODES = ['off', 'small', 'mask', 'face'];
+export const MODES = ['off', 'small', 'mask', 'face', 'follow'];
 
 // MediaPipe Face Mesh landmarks at the corners of each eye.
 const EYE_CORNERS = [[33, 133], [362, 263]];
@@ -49,8 +54,8 @@ const STAGE_STYLE = {
   display: 'block', pointerEvents: 'none',
 };
 
-// Both full-screen modes line the dot face up with the real one.
-const fitted = (mode) => mode === 'mask' || mode === 'face';
+// All three fitted modes line the dot face up with the real one.
+const fitted = (mode) => mode === 'mask' || mode === 'face' || mode === 'follow';
 
 const SMALL_STYLE = {
   position: 'fixed', right: '8px', top: '8px', left: 'auto', bottom: 'auto',
@@ -127,6 +132,7 @@ export default {
   apply() {
     const mask = fitted(this.mode);
     const face = this.mode === 'face';
+    const follow = this.mode === 'follow';
     if (face && !this.stage && typeof document !== 'undefined') {
       this.stage = document.createElement('canvas');
       Object.assign(this.stage.style, STAGE_STYLE);
@@ -137,10 +143,12 @@ export default {
     }
     const config = this.ctx.config;
     const backdrop = !!config.render?.backdrop;
+    const picture = mask && !follow; // a picture fills the page behind the canvas
     if (config.render) {
-      config.render.cameraLayer = mask;
-      config.render.backgroundAlpha = mask || backdrop ? 0 : 1;
+      config.render.cameraLayer = picture;
+      config.render.backgroundAlpha = picture || backdrop ? 0 : 1;
     }
+    this.ctx.camera?.lock?.(mask);
     const canvas = this.canvas;
     canvas.style.position = mask || backdrop ? 'relative' : '';
     if (!mask) canvas.style.transform = '';
@@ -148,7 +156,7 @@ export default {
 
     const video = this.video;
     if (!video?.style) return;
-    if (this.mode === 'off' || face) {
+    if (this.mode === 'off' || face || follow) {
       // In face mode the picture is drawn, cut out, onto the stage instead.
       video.style.display = 'none';
       return;
@@ -157,6 +165,7 @@ export default {
     // in the page and is positioned too).
     if (video instanceof Node) insertLayer(video);
     Object.assign(video.style, mask ? MASK_STYLE : SMALL_STYLE);
+    video.style.filter = this.mode === 'mask' ? `brightness(${config.camview?.dim ?? 0.45})` : '';
     video.style.transform = this.mirror ? 'scaleX(-1)' : '';
   },
 
@@ -166,7 +175,8 @@ export default {
     this.landmarks = landmarks;
     // The box the picture really fills. On phones 100vh and innerHeight can
     // differ from it (address bar), so measure instead of assuming.
-    // (In face mode the picture is hidden and the stage covers the window.)
+    // (In face mode the picture is hidden and the stage covers the window; in
+    // follow there is no picture and the window is taken as its box.)
     const shown = this.mode === 'mask' ? video : this.stage;
     const box = shown?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     const { left, top, width: W, height: H } = box;
@@ -264,12 +274,15 @@ export default {
     c.closePath();
     c.fill();
     c.restore();
+    g.filter = `brightness(${this.ctx.config.camview?.dim ?? 0.45})`;
     g.drawImage(cut, 0, 0);
+    g.filter = 'none';
   },
 
   dispose() {
     this.stage?.remove();
     this.mode = 'off';
+    this.ctx.camera?.lock?.(false);
     const render = this.ctx.config.render;
     if (render) {
       render.cameraLayer = false;
