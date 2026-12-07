@@ -462,6 +462,22 @@ const check = (label, ok) => {
     !pic.isConnected && (!ok || pixel(0.02, 0.02)[3] === 255));
   check('each backdrop change is announced', kinds.join() === 'color,image,none');
 
+  // Face, then follow: the hidden stage must not be measured (a 0 x 0 box gave scale 0).
+  const scaleOf = () => Number(/scale\(([-\d.]+)\)/.exec(box.style.transform)?.[1]);
+  const faceScale = scaleOf();
+  core.events.emit('camview:mode', { mode: 'follow' });
+  tick(0.5);
+  const followScale = scaleOf();
+  check(`face then follow: the scale is finite and above 0, as in face view (${followScale} vs ${faceScale})`,
+    Number.isFinite(followScale) && followScale > 0 && Math.abs(followScale - faceScale) < 0.01 * faceScale);
+  core.events.emit('backdrop:set', { color: '#00f' });
+  tick(0.1);
+  const withBackdrop = config.render.backgroundAlpha;
+  core.events.emit('backdrop:clear');
+  tick(0.1);
+  check('follow with a backdrop: background alpha 0; 1 again after clearing',
+    withBackdrop === 0 && config.render.backgroundAlpha === 1);
+
   core.events.emit('facetrack:stop');
   core.events.emit('camview:mode', { mode: 'off' });
   tick(0.1);

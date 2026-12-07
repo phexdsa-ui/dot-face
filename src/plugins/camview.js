@@ -165,7 +165,7 @@ export default {
     // in the page and is positioned too).
     if (video instanceof Node) insertLayer(video);
     Object.assign(video.style, mask ? MASK_STYLE : SMALL_STYLE);
-    video.style.filter = this.mode === 'mask' ? `brightness(${config.camview?.dim ?? 0.45})` : '';
+    video.style.filter = this.mode === 'mask' ? `brightness(${config.camview.dim})` : '';
     video.style.transform = this.mirror ? 'scaleX(-1)' : '';
   },
 
@@ -177,7 +177,7 @@ export default {
     // differ from it (address bar), so measure instead of assuming.
     // (In face mode the picture is hidden and the stage covers the window; in
     // follow there is no picture and the window is taken as its box.)
-    const shown = this.mode === 'mask' ? video : this.stage;
+    const shown = this.mode === 'mask' ? video : this.mode === 'face' ? this.stage : null;
     const box = shown?.getBoundingClientRect?.() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     const { left, top, width: W, height: H } = box;
     const k = Math.max(W / video.videoWidth, H / video.videoHeight); // object-fit: cover
@@ -274,7 +274,7 @@ export default {
     c.closePath();
     c.fill();
     c.restore();
-    g.filter = `brightness(${this.ctx.config.camview?.dim ?? 0.45})`;
+    g.filter = `brightness(${this.ctx.config.camview.dim})`;
     g.drawImage(cut, 0, 0);
     g.filter = 'none';
   },
