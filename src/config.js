@@ -73,7 +73,8 @@ export const DEFAULTS = {
     shape: 1,          // how much of the person's proportions the dots take, 0 to 1
     depth: 0.5,        // how much of the person's depth relief the dots take, 0 to 1
     limit: 0.12,       // largest shift of a dot from the neutral face, in head units
-    reach: 0.35,       // width of one measuring point's influence, in map units
+    reach: 0.35,       // radius of one measuring point's influence, in map units (u times LAYOUT.aspect);
+                       // a place blends the points within it, and is 0 beyond it from all points
     mapSize: 96,       // side of the colour map, in cells
     maxTurn: 0.2,      // largest head turn accepted for the picture, in radians
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture

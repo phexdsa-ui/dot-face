@@ -36,7 +36,7 @@ export function createPerson({ landmarks, image, mirror = false, scores = null }
 
   const points = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
   const at = createInterp(points, fit.diff, 3, { reach: p.reach });
-  // A Gaussian blend can overshoot between close anchors: cut it like each anchor.
+  // Cut like each anchor, so no place moves farther than the limit.
   const diffAt = (out, u, v) => {
     at(out, u, v);
     const len = Math.hypot(out[0], out[1], out[2]);

@@ -30,7 +30,7 @@ import { SURFACE } from './src/face/rig/surface.js';
 import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
 import { createPerson } from './src/face/person/person.js';
-import { FEATURE_ID } from './src/face/regions.js';
+import { FEATURE_ID, LAYOUT } from './src/face/regions.js';
 import { createCore } from './src/core/core.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
@@ -93,6 +93,38 @@ at(o, 5, 5);
 check('interp: nothing far from all points', Math.hypot(o[0], o[1], o[2]) < 1e-3);
 at(o, 0.3, 0.1); const p = [...o]; at(o, 0.301, 0.1);
 check('interp: smooth, no jump between neighbours', Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < 0.01);
+
+// Honest data: a different value at every anchor, both signs (seeded).
+let seed = 7;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+const wild = new Float32Array(ANCHORS.length * 3).map(rand);
+const atW = createInterp(pts, wild, 3, { reach: cfg.reach });
+const lo = [0, 0, 0], hi = [0, 0, 0];
+wild.forEach((x, i) => { lo[i % 3] = Math.min(lo[i % 3], x); hi[i % 3] = Math.max(hi[i % 3], x); });
+check('interp: independent values pass through every point', ANCHORS.every((a, i) => {
+  atW(o, a.u, a.v);
+  return [0, 1, 2].every((k) => near(o[k], wild[i * 3 + k], 1e-3));
+}));
+let outside = 0;
+for (let u = -1.6; u <= 1.6; u += 0.01) for (let v = -1.4; v <= 1.2; v += 0.01) {
+  atW(o, u, v);
+  for (let k = 0; k < 3; k++) if (o[k] < lo[k] - 1e-6 || o[k] > hi[k] + 1e-6) outside++;
+}
+check('interp: no overshoot, every value stays within the anchor values and 0', outside === 0);
+// The outermost anchor on the right, then straight out past the radius.
+const far = ANCHORS.reduce((b, a) => (a.u > b.u ? a : b));
+const dist = (u, v) => Math.min(...ANCHORS.map((a) => Math.hypot((u - a.u) * LAYOUT.aspect, v - a.v)));
+let edgeU = far.u;
+while (dist(edgeU, far.v) < cfg.reach) edgeU += 1e-4;
+atW(o, edgeU + 1e-3, far.v);
+check('interp: 0 beyond the radius', o.every((x) => x === 0));
+let jump = 0, prev = atW([0, 0, 0], far.u, far.v).slice();
+for (let u = far.u; u <= edgeU + 0.01; u += 1e-4) {
+  atW(o, u, far.v);
+  jump = Math.max(jump, Math.hypot(o[0] - prev[0], o[1] - prev[1], o[2] - prev[2]));
+  prev = o.slice();
+}
+check('interp: continuous out to the edge of the radius, no jump to 0', jump < 0.01);
 
 let f = fitAnchors(fakeLandmarks(none), opt);
 check('fit: the built-in face has no differences', f.diff.every((d) => Math.abs(d) < 1e-3));
