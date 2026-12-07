@@ -41,7 +41,14 @@ export const DEFAULTS = {
     mouthExempt: 0.6,     // share of mouth dots kept anchored during speech
   },
 
-  voice: { attack: 0.02, release: 0.12, gain: 1, scatter: 0.05 },
+  // Lip sync (plugins/lipsync.js); scatter is not used yet.
+  voice: {
+    attack: 0.02, release: 0.12, gain: 1, scatter: 0.05,
+    focus: 1,   // favour the centre of the mix, where vocals usually sit (0 = off)
+    range: 30,  // dB below the running peak that counts as silence
+    fall: 4,    // dB per second the running peak sinks in quiet parts
+    floor: -75, // dB of the voice band below which it is silence
+  },
 
   camera: { distance: 3.6, fitRadius: 1, yawLimit: 1.2, pitchLimit: 0.6, smoothing: 0.12 },
 

@@ -1,0 +1,303 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="test-errors.js"></script>
+<title>dotface lip sync test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button, #bar label { margin: 2px; padding: 4px 10px; }
+  #bar audio { vertical-align: middle; height: 32px; max-width: 100%; }
+  #live { position: fixed; right: 12px; top: 12px; margin: 0; color: #cde; font: 11px monospace; }
+  #meter { display: inline-block; width: 80px; height: 8px; border: 1px solid #6af; vertical-align: middle; }
+  #meter div { height: 100%; background: #6af; width: 0; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<pre id="live"></pre>
+<div id="bar">
+  <label>Music file <input id="file" type="file" accept="audio/*"></label>
+  <button id="demo">Demo singer</button>
+  <button id="stop">Stop</button>
+  <span id="meter"><div></div></span> <span id="status">stopped</span><br>
+  <audio id="audio" controls></audio>
+</div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import lipsync, { features, shape } from './src/plugins/lipsync.js';
+
+// ---------- checks, with made-up spectra instead of audio ----------
+{
+  const lines = [];
+  let failed = 0;
+  const check = (label, ok) => {
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  };
+  const near = (x, y, eps = 1e-3) => Math.abs(x - y) <= eps;
+
+  const binHz = 44100 / 2048;
+  // A spectrum in dB: a floor, plus peaks [hz, dB] about 100 Hz wide.
+  function spectrum(peaks = [], floor = -110) {
+    const s = new Float32Array(1024).fill(floor);
+    for (const [hz, db] of peaks) {
+      for (let i = 0; i < s.length; i++) {
+        if (Math.abs(i * binHz - hz) < 50) s[i] = Math.max(s[i], db);
+      }
+    }
+    return s;
+  }
+  // A sung vowel: harmonics of f0, falling 6 dB per octave, shaped by three
+  // formant resonances (textbook values for an adult voice).
+  function vowel([F1, F2, F3], f0 = 200, db0 = -20) {
+    const s = spectrum();
+    const res = (f, F, B) => (F * F) / Math.hypot(F * F - f * f, f * B);
+    for (let h = 1; h * f0 < 10000; h++) {
+      const f = h * f0;
+      const bin = Math.round(f / binHz);
+      if (bin < s.length) s[bin] = db0 + 20 * Math.log10((1 / h) * res(f, F1, 90) * res(f, F2, 110) * res(f, F3, 170));
+    }
+    return s;
+  }
+  const FORMANTS = { ah: [730, 1090, 2440], oh: [570, 840, 2410], oo: [300, 870, 2240], ee: [270, 2290, 3010], eh: [530, 1840, 2480] };
+  const voiced = (v, f0 = 200, db = 0) =>
+    v === 'ss' ? spectrum([[6000, -18 + db], [7500, -18 + db], [2500, -45 + db]]) : vowel(FORMANTS[v], f0, -20 + db);
+
+  // pure helpers
+  const fLow = features(spectrum([[300, -20]]), null, binHz);
+  const fBright = features(spectrum([[2500, -20]]), null, binHz);
+  check('a 300 Hz tone counts as a closed first formant only', fLow.close > 0.05 && fLow.open < 1e-3 && fLow.bright < 1e-3);
+  check('a 2500 Hz tone counts as bright only', fBright.bright > 0.05 && fBright.close < 1e-3 && fBright.open < 1e-3);
+  check('both are in the voice band', fLow.voice > 0.05 && fBright.voice > 0.05);
+
+  const centre = spectrum([[700, -20]]);
+  const panned = spectrum([[700, -20]]);
+  check('focus removes what is as loud in the side as in the mid',
+    features(centre, panned, binHz, 1).voice < 1e-3 && features(centre, panned, binHz, 0).voice > 0.05);
+  check('focus keeps a centred voice',
+    near(features(centre, spectrum(), binHz, 1).voice, features(centre, null, binHz).voice, 1e-4));
+
+  for (const f0 of [110, 220, 330]) {
+    const sh = (v) => shape(features(voiced(v, f0), null, binHz), 1);
+    const at = ` (pitch ${f0} Hz)`;
+    check('"ah" opens the jaw wide, neither wide nor round' + at,
+      sh('ah').jawOpen > 0.9 && sh('ah').mouthWide < 0.2 && sh('ah').mouthRound < 0.2);
+    check('"oh" is round with the jaw open' + at, sh('oh').mouthRound > 0.6 && sh('oh').jawOpen > 0.7 && sh('oh').mouthWide < 0.1);
+    check('"oo" is round with the jaw nearly shut' + at, sh('oo').mouthRound > 0.8 && sh('oo').jawOpen < 0.6 && sh('oo').mouthWide < 0.1);
+    check('"ee" is wide, not round, jaw nearly shut' + at, sh('ee').mouthWide > 0.4 && sh('ee').mouthRound < 0.1 && sh('ee').jawOpen < 0.6);
+    check('"eh" is wide, not round' + at, sh('eh').mouthWide > 0.8 && sh('eh').mouthRound < 0.1);
+  }
+  const ss = shape(features(voiced('ss'), null, binHz), 1);
+  check('"ss" keeps the jaw nearly shut', ss.jawOpen < 0.25 && ss.mouthWide > 0.3);
+  check('silence (level 0) is a closed mouth', Object.values(shape(features(spectrum(), null, binHz), 0)).every((v) => v === 0));
+
+  // plugin, fed spectra frame by frame
+  let current = spectrum();
+  const config = createConfig({ seed: 1 });
+  const core = createCore({ config, schema: PARAMS });
+  core.use(expression);
+  core.use(lipsync, { readSpectra: () => ({ mid: current, side: null, binHz }) });
+  const P = core.ctx.params;
+  const tick = (seconds) => {
+    const frames = Math.round(seconds * 120);
+    for (let i = 0; i < frames; i++) core.tick(1 / 120);
+  };
+  const sing = (v, db = 0) => { current = voiced(v, 200, db); };
+
+  tick(0.5);
+  check('silence: the mouth stays shut', P.jawOpen === 0 && P.mouthWide === 0 && P.mouthRound === 0);
+  sing('ah');
+  tick(0.06);
+  check('the jaw opens within 60 ms of a note', P.jawOpen > 0.8);
+  tick(0.3);
+  check('"ah" holds the jaw open', P.jawOpen > 0.9);
+  sing('ee');
+  tick(0.3);
+  check('"ee" turns wide', P.mouthWide > 0.4 && P.mouthRound < 0.1);
+  sing('oo');
+  tick(0.3);
+  check('"oo" turns round', P.mouthRound > 0.8 && P.mouthWide < 0.1);
+  current = spectrum();
+  tick(0.4);
+  check('a pause closes the mouth again within 0.4 s', P.jawOpen < 0.05);
+
+  sing('ah', -30);
+  tick(0.3);
+  check('right after a loud part, a much quieter note barely moves the mouth', P.jawOpen < 0.15);
+  tick(10);
+  check('...but after a while the quieter level is used in full', P.jawOpen > 0.85);
+
+  core.events.emit('expression:set', { name: 'joy', duration: 0 });
+  sing('ee');
+  tick(0.5);
+  check('singing adds to the expression: the smile stays', near(P.smile, 0.9) && P.mouthWide > 0.3);
+
+  const states = [];
+  core.events.on('lipsync:status', (e) => states.push(e.state));
+  core.events.emit('lipsync:stop');
+  tick(0.5);
+  check('stop announces it and closes the mouth', states.join() === 'stopped' && P.jawOpen < 0.15 && P.mouthWide < 0.05);
+
+  core.events.emit('lipsync:play', {}); // prints one error in the console, as intended
+  check('play without an element reports an error', states.at(-1) === 'error');
+
+  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+  document.getElementById('out').textContent = lines.join('\n');
+  window.__checks = { failed, total: lines.length - 2 };
+}
+
+// ---------- live face, singing along ----------
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3 });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(lipsync);
+core.use(dots.system);
+core.use(renderer.system);
+
+const audio = document.getElementById('audio');
+const status = document.getElementById('status');
+const meter = document.querySelector('#meter div');
+const live = document.getElementById('live');
+const sync = core.ctx; // for the readout
+let demo = null;
+
+core.events.on('lipsync:status', ({ state, error }) => {
+  status.textContent = error ? `${state}: ${error.message ?? error}` : state;
+});
+
+document.getElementById('file').addEventListener('change', (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  stopDemo();
+  audio.src = URL.createObjectURL(file);
+  core.events.emit('lipsync:play', { element: audio });
+  audio.play();
+});
+audio.addEventListener('play', () => core.events.emit('lipsync:play', { element: audio }));
+
+document.getElementById('stop').onclick = () => {
+  audio.pause();
+  stopDemo();
+  core.events.emit('lipsync:stop');
+};
+
+// A made-up singer in the centre, with a synth chord panned hard left and
+// right, to show the focus on the centre: "la lee loo sss", over and over.
+document.getElementById('demo').onclick = async () => {
+  audio.pause();
+  stopDemo();
+  const context = new AudioContext();
+  await context.resume();
+  const out = context.createGain();
+  out.gain.value = 0.5;
+  out.connect(context.destination);
+
+  const voice = context.createOscillator();
+  voice.type = 'sawtooth';
+  voice.frequency.value = 196;
+  const vibrato = context.createOscillator();
+  vibrato.frequency.value = 5.5;
+  const depth = context.createGain();
+  depth.gain.value = 3;
+  vibrato.connect(depth).connect(voice.frequency);
+  const noise = context.createBufferSource();
+  const buffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+  buffer.getChannelData(0).forEach((_, i, d) => { d[i] = Math.random() * 2 - 1; });
+  noise.buffer = buffer;
+  noise.loop = true;
+  const hissFilter = context.createBiquadFilter();
+  hissFilter.type = 'highpass';
+  hissFilter.frequency.value = 5000;
+  const hissGain = context.createGain();
+  hissGain.gain.value = 0;
+  noise.connect(hissFilter).connect(hissGain).connect(out);
+
+  // One vocal tract per vowel: three formant resonators in series (as in a
+  // Klatt synthesiser), each with its own gate.
+  const resonator = (F, B) => {
+    const T = 1 / context.sampleRate;
+    const C = -Math.exp(-2 * Math.PI * B * T);
+    const Bc = 2 * Math.exp(-Math.PI * B * T) * Math.cos(2 * Math.PI * F * T);
+    return context.createIIRFilter([1 - Bc - C], [1, -Bc, -C]);
+  };
+  const VOWELS = { la: [730, 1090, 2440], lee: [270, 2290, 3010], loo: [300, 870, 2240] };
+  const gates = {};
+  for (const [name, [F1, F2, F3]] of Object.entries(VOWELS)) {
+    const gate = context.createGain();
+    gate.gain.value = 0;
+    voice.connect(resonator(F1, 90)).connect(resonator(F2, 110)).connect(resonator(F3, 170)).connect(gate).connect(out);
+    gates[name] = gate;
+  }
+
+  const chord = [130.8, 164.8, 196].map((hz, i) => {
+    const o = context.createOscillator();
+    o.type = 'square';
+    o.frequency.value = hz;
+    const pan = context.createStereoPanner();
+    pan.pan.value = i % 2 ? 1 : -1;
+    const g = context.createGain();
+    g.gain.value = 0.04;
+    o.connect(g).connect(pan).connect(out);
+    return o;
+  });
+
+  const syllables = ['la', 'lee', 'loo', 'sss'];
+  let k = 0;
+  const next = () => {
+    const name = syllables[k++ % syllables.length];
+    const t = context.currentTime;
+    window.__demoSyllable = name;
+    if (name === 'sss') {
+      hissGain.gain.setTargetAtTime(0.6, t, 0.02);
+      hissGain.gain.setTargetAtTime(0, t + 0.35, 0.03);
+    } else {
+      gates[name].gain.setTargetAtTime(0.6, t, 0.02);
+      gates[name].gain.setTargetAtTime(0, t + 0.45, 0.04);
+    }
+  };
+  [voice, vibrato, noise, ...chord].forEach((n) => n.start());
+  next();
+  const timer = setInterval(next, 650);
+  demo = { context, timer, out };
+  window.__demo = demo;
+  core.events.emit('lipsync:attach', { node: out });
+};
+
+function stopDemo() {
+  if (!demo) return;
+  clearInterval(demo.timer);
+  demo.context.close();
+  demo = null;
+}
+
+core.use({
+  name: 'lipsync-readout',
+  afterRender() {
+    const P = sync.params;
+    meter.style.width = `${Math.round(P.jawOpen * 100)}%`;
+    live.textContent = ['jawOpen', 'mouthWide', 'mouthRound']
+      .map((k) => `${k.padEnd(11)} ${P[k].toFixed(2)}`).join('\n');
+  },
+});
+
+window.__params = core.ctx.params;
+core.start();
+</script>
