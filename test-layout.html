@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface layout test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; color: #9bd; font: 12px monospace; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<script type="module">
+import {
+  REGIONS, REGION_ID, REGION_COLOR as C, FEATURES, FEATURE_ID, SKIN,
+} from './src/face/regions/names.js';
+import { LAYOUT as L } from './src/face/regions/layout.js';
+import { PARAMS } from './src/face/params.js';
+
+// ---------- checks ----------
+const problems = [];
+if (new Set(REGIONS).size !== REGIONS.length) problems.push('duplicate region name');
+if (new Set(FEATURES).size !== FEATURES.length) problems.push('duplicate feature name');
+if (FEATURE_ID.skin !== SKIN) problems.push('skin must be feature 0');
+for (const r of REGIONS) if (!C[r]) problems.push(`no colour for region "${r}"`);
+for (const [name, p] of Object.entries(PARAMS)) {
+  for (const r of p.regions) {
+    if (!(r in REGION_ID)) problems.push(`params.js: ${name} uses unknown region "${r}"`);
+  }
+}
+
+// Collect every [u, v] pair in the layout.
+const points = [];
+(function walk(node, path) {
+  if (Array.isArray(node)) {
+    if (node.length === 2 && node.every(Number.isFinite)) points.push({ path, u: node[0], v: node[1] });
+    return;
+  }
+  if (node && typeof node === 'object') {
+    for (const [key, value] of Object.entries(node)) walk(value, path ? `${path}.${key}` : key);
+  }
+})(L, '');
+for (const p of points) {
+  if (p.u < 0) problems.push(`${p.path}: u must not be negative`);
+  if (p.u > 1.3 || Math.abs(p.v) > 1) problems.push(`${p.path}: outside the map`);
+}
+
+// Features must be stacked in anatomical order, top to bottom.
+const order = [
+  ['skull.hairline', L.skull.hairline],
+  ['brow.peak', L.brow.peak[1]],
+  ['brow.inner', L.brow.inner[1]],
+  ['top of eye', L.eye.center[1] + L.eye.upper],
+  ['bottom of eye', L.eye.center[1] - L.eye.lower],
+  ['nose.tip', L.nose.tip[1]],
+  ['nose.base', L.nose.base[1]],
+  ['mouth.upperPeak', L.mouth.upperPeak[1]],
+  ['mouth.center', L.mouth.center[1]],
+  ['mouth.lowerEdge', L.mouth.lowerEdge[1]],
+  ['chin.point', L.chin.point[1]],
+  ['chin.bottom', L.chin.bottom[1]],
+];
+for (let i = 1; i < order.length; i++) {
+  if (!(order[i][1] < order[i - 1][1])) {
+    problems.push(`${order[i][0]} should be below ${order[i - 1][0]}`);
+  }
+}
+
+document.getElementById('out').textContent =
+  `${REGIONS.length} regions, ${FEATURES.length} features, ${points.length} landmarks\n` +
+  (problems.length ? problems.join('\n') : 'no problems');
+
+// ---------- drawing ----------
+const canvas = document.getElementById('c');
+const g = canvas.getContext('2d');
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = (canvas.width = Math.round(canvas.clientWidth * dpr));
+  const H = (canvas.height = Math.round(canvas.clientHeight * dpr));
+  const S = Math.min(W / (2.7 * L.aspect), H / 2.3);
+  const X = (u) => W / 2 + u * S * L.aspect;
+  const Y = (v) => H / 2 - v * S;
+
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.lineWidth = dpr;
+  g.font = `${10 * dpr}px monospace`;
+
+  const line = (pts, color, side = 1) => {
+    g.strokeStyle = color;
+    g.beginPath();
+    pts.forEach(([u, v], i) => {
+      if (i) g.lineTo(X(u * side), Y(v));
+      else g.moveTo(X(u * side), Y(v));
+    });
+    g.stroke();
+  };
+  const oval = (u, v, ru, rv, color, side = 1) => {
+    g.strokeStyle = color;
+    g.beginPath();
+    g.ellipse(X(u * side), Y(v), ru * S * L.aspect, rv * S, 0, 0, Math.PI * 2);
+    g.stroke();
+  };
+
+  // Grid at -1, -0.5, 0, 0.5, 1 in both directions.
+  for (const t of [-1, -0.5, 0, 0.5, 1]) {
+    line([[t, -1], [t, 1]], '#16222e');
+    line([[-1, t], [1, t]], '#16222e');
+  }
+
+  line([[-L.skull.temple[0], L.skull.hairline], [L.skull.temple[0], L.skull.hairline]], C.skull);
+  line([L.nose.top, L.nose.tip, L.nose.base], C.nose);
+
+  for (const side of [1, -1]) {
+    // Scan limits
+    line([[L.scan.uFull, -1], [L.scan.uFull, 1]], '#3a3a14', side);
+    line([[L.scan.uEnd, -1], [L.scan.uEnd, 1]], '#3a3a14', side);
+
+    // Eye box and iris
+    const e = L.eye;
+    const top = e.center[1] + e.upper;
+    const bottom = e.center[1] - e.lower;
+    line([[e.inner[0], bottom], [e.outer[0], bottom], [e.outer[0], top], [e.inner[0], top], [e.inner[0], bottom]], C.eye, side);
+    oval(e.center[0], e.center[1], e.iris.ru, e.iris.rv, C.eye, side);
+
+    line([L.brow.inner, L.brow.peak, L.brow.outer], C.brow, side);
+
+    line([L.nose.top, L.nose.wing, L.nose.base], C.nose, side);
+    oval(L.nose.nostril[0], L.nose.nostril[1], L.nose.nostrilSize.ru, L.nose.nostrilSize.rv, C.nose, side);
+
+    line([L.mouth.center, L.mouth.corner], C.mouth, side);
+    line([L.mouth.upperDip, L.mouth.upperPeak, L.mouth.corner, L.mouth.lowerEdge], C.mouth, side);
+
+    line([L.chin.bottom, [L.chin.halfWidth, L.chin.bottom[1]], L.jaw.mid, L.jaw.corner, L.jaw.ear], C.jaw, side);
+  }
+
+  // Landmarks: labelled on the right, mirrored on the left.
+  for (const p of points) {
+    g.fillStyle = '#fff';
+    g.fillRect(X(p.u) - dpr, Y(p.v) - dpr, 2 * dpr, 2 * dpr);
+    if (p.u !== 0) g.fillRect(X(-p.u) - dpr, Y(p.v) - dpr, 2 * dpr, 2 * dpr);
+    g.fillStyle = '#789';
+    g.fillText(p.path, X(p.u) + 4 * dpr, Y(p.v) - 3 * dpr);
+  }
+}
+
+window.addEventListener('resize', draw);
+draw();
+</script>
