@@ -18,6 +18,12 @@ import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
 import { createPerson } from './src/face/person/person.js';
 import { FEATURE_ID } from './src/face/regions.js';
+import { createCore } from './src/core/core.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import { createRenderer } from './src/render/renderer.js';
+import { createCamera } from './src/render/camera.js';
+import { PARAMS } from './src/face/params.js';
 
 const lines = [];
 let failed = 0;
@@ -241,6 +247,49 @@ if (strong.ok) {
   }
 }
 check('person: no place on the face moves farther than the limit', strong.ok && worst <= cfg.limit + 1e-4);
+
+// Task 5: a colour per dot.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const rig5 = createRig();
+const cfg5 = createConfig({ seed: 5, dots: { count: 2000, intro: 'instant' } });
+const core5 = createCore({ config: cfg5, schema: PARAMS });
+const field = createField({ config: cfg5, rig: rig5, rng: core5.rng.fork('dots') });
+const rgbOf = (i) => [field.color[i * 3], field.color[i * 3 + 1], field.color[i * 3 + 2]];
+const baseBytes = cfg5.render.color.map((x) => Math.round(x * 255));
+check('dots: without a person every dot has the built-in colour',
+  rgbOf(0).every((x, k) => x === baseBytes[k]) && rgbOf(1999).every((x, k) => x === baseBytes[k]));
+
+const red = { anchors: [], offset: (o) => { o[0] = o[1] = o[2] = 0; },
+  colorAt: (o, u, v, feature) => { o[0] = 1; o[1] = feature ? 0.5 : 0; o[2] = 0; } };
+field.setPerson(red);
+check('dots: the person reads back', field.person === red);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params); // long enough for every dot to respawn
+const skin = [...Array(2000).keys()].find((i) => field.feature[i] === 0 && field.state[i] === 3);
+const curve = [...Array(2000).keys()].find((i) => field.feature[i] !== 0 && field.state[i] === 3);
+check('dots: with a person a skin dot has its colour', rgbOf(skin).join() === '255,0,0');
+check('dots: ...and a feature dot is asked with its feature', rgbOf(curve).join() === '255,128,0');
+check('dots: a change marks the colours for upload', field.colorDirty === true);
+
+field.setPerson(null);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+check('dots: reset gives the built-in colour back',
+  [...Array(2000).keys()].filter((i) => field.state[i] === 3).every((i) => rgbOf(i).every((x, k) => x === baseBytes[k])));
+
+const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+const ren = createRenderer(cv, { config: cfg5, camera: createCamera({ fov: cfg5.render.fov }), fitRadius: 1 });
+ren.setSource(field);
+const gl5 = cv.getContext('webgl2');
+const ext = gl5.getExtension('WEBGL_lose_context');
+if (!ext) {
+  lines.push('ok   (skipped: no WEBGL_lose_context)');
+} else {
+  ren.render(0.016, 0);
+  field.colorDirty = false;
+  const before = ren.colorUploads;
+  ext.loseContext(); await wait(50); ext.restoreContext(); await wait(50);
+  ren.render(0.016, 0);
+  check('renderer: after a context restore the colours are uploaded again', ren.colorUploads > before);
+}
 
 lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
 const out = document.getElementById('out');
