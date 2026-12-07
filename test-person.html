@@ -421,12 +421,19 @@ check('plugin: reset clears the person', fake.person === null && seen.at(-1) ===
 
 core6.events.emit('person:capture');
 for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
-check('plugin: no face within the time is reported, and waiting ends', seen.at(-1) === 'refused: no face found');
+check('plugin: when the time is up, the state it returns to is announced with the reason',
+  seen.at(-1) === 'none: no picture taken: no face found');
 frame(avg(wide));
 check('plugin: a frame after the time is up is not taken', fake.person === null);
 
 core6.events.emit('person:set', { landmarks: avg(wide), image: pic, mirror: false });
 check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
+
+core6.events.emit('person:capture');
+frame(avg(none, { yaw: 0.4 }));
+for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
+check('plugin: time up after a refusal, with a person set: back to set, with the last reason',
+  seen.at(-1) === 'set: no picture taken: look straight at the camera');
 
 core6.events.emit('person:reset');
 core6.events.emit('person:capture');

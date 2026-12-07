@@ -80,7 +80,7 @@ export const DEFAULTS = {
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
     maxSmile: 0.4,     // largest smile accepted for the picture
     countdown: 3,      // seconds from the button to the picture
-    retry: 5,          // seconds before a refused picture is tried again
+    retry: 5,          // seconds a capture keeps trying the camera frames, in all
   },
 
   expression: { blend: 0.25 }, // seconds for a plain change of expression

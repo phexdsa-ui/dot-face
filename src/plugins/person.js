@@ -7,12 +7,16 @@
 //
 // Commands:       person:capture      for up to config.person.retry seconds, try
 //                                     each new camera frame; the first usable one
-//                                     is set and becomes the resting face
+//                                     is set and becomes the resting face. When
+//                                     the time is up, the state from before is
+//                                     announced again with the reason
+//                                     'no picture taken: <last refusal>'
 //                 person:set { landmarks, image, mirror, scores }
 //                                     one try, from any source; no calibration
 //                 person:reset        back to the built-in face
 // Announcements:  person:status { state, reason }
 //                   state: waiting, refused (with the reason), set, none
+//                   (set and none carry a reason when a capture ran out of time)
 //                 person:changed { person }   after the dots have it; null after a reset
 //
 // Options:  grab(video)  returns an ImageData of the current frame, or null
@@ -105,6 +109,6 @@ export default {
     if (c.left > 0) return;
     this.capture = null;
     this.state = c.before;
-    if (!c.reason) this.say('refused', 'no face found');
+    this.say(this.state, `no picture taken: ${c.reason ?? 'no face found'}`);
   },
 };
