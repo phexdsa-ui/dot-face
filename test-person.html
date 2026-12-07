@@ -501,6 +501,15 @@ core6.events.emit('person:capture');
 core6.events.emit('facetrack:frame', { landmarks: avg(wide), mirror: true, video: {}, scores: {} });
 check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
 check('plugin: without debug no picture is announced', pictures.length === 0);
+core6.events.emit('person:reset');
+core6.events.emit('person:capture');
+const waitingSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'stopped' });
+const stoppedSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'running' });
+frame(avg(wide));
+check('plugin: a camera stop drops a waiting capture and says so; a frame after a restart is not taken',
+  waitingSaid === 'waiting' && stoppedSaid === 'none: no picture taken: the camera stopped' && fake.person === null);
 {
   const coreD = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
   coreD.provide('dots', { setPerson() {} });
@@ -774,9 +783,17 @@ me.onclick = () => {
   timer = setInterval(() => {
     if (--left > 0) return (status.textContent = `hold still, look straight: ${left}`);
     clearInterval(timer);
+    timer = 0;
     core.events.emit('person:capture');
   }, 1000);
 };
+// A camera stop cuts a countdown short; the person plugin drops a waiting capture itself.
+core.events.on('facetrack:status', ({ state }) => {
+  if (state === 'running' || !timer) return;
+  clearInterval(timer);
+  timer = 0;
+  status.textContent = 'no picture taken: the camera stopped';
+});
 core.events.on('person:status', ({ state, reason }) => {
   status.textContent = reason ?? state;
   if (state === 'set') me.textContent = 'Generic face';

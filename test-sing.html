@@ -245,12 +245,21 @@ me.onclick = () => {
   timer = setInterval(() => {
     if (--left > 0) return show();
     clearInterval(timer);
+    timer = 0;
     state.note = '';
     core.events.emit('person:capture');
   }, 1000);
 };
+// A camera stop cuts a countdown short; the person plugin drops a waiting capture itself.
+core.events.on('facetrack:status', ({ state: s }) => {
+  if (s === 'running' || !timer) return;
+  clearInterval(timer);
+  timer = 0;
+  state.note = ' · no picture taken: the camera stopped';
+  applyMouth();
+});
 core.events.on('person:status', ({ state: s, reason }) => {
-  if (s !== 'waiting') clearInterval(timer);
+  if (s !== 'waiting') { clearInterval(timer); timer = 0; }
   state.note = reason ? ` · ${reason}` : '';
   if (s === 'set') me.textContent = 'Generic face';
   if (s === 'none') me.textContent = 'Make me the singer';
@@ -340,6 +349,16 @@ core.start();
   for (let i = 0; i < 4; i++) colourButton.click();
   results.push(['the colour button shows the next scheme, and wraps back to blue',
     next === 'Colour: amber' && colourButton.textContent === 'Colour: blue' && dots.scheme === 'blue']);
+  // A camera stop during the countdown cuts it short and says why. (Fake statuses.)
+  core.events.emit('facetrack:status', { state: 'running' });
+  me.click();
+  const counting = status.textContent.includes('hold still');
+  core.events.emit('facetrack:status', { state: 'stopped' });
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  results.push(['a camera stop cuts the countdown short and says so',
+    counting && status.textContent.includes('no picture taken: the camera stopped') && !status.textContent.includes('hold still')]);
+  state.note = '';
+  applyMouth();
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
   for (const [label, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
