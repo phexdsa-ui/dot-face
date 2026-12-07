@@ -30,6 +30,7 @@ import { SURFACE } from './src/face/rig/surface.js';
 import { fitAnchors } from './src/face/person/fit.js';
 import { bakeColors } from './src/face/person/bake.js';
 import { createPerson } from './src/face/person/person.js';
+import { CANONICAL } from './src/face/person/canonical.js';
 import { FEATURE_ID, LAYOUT } from './src/face/regions.js';
 import { createCore } from './src/core/core.js';
 import { createRig } from './src/face/rig.js';
@@ -262,6 +263,26 @@ let sum = 0, cnt = 0;
 for (let u = -0.4; u <= 0.4; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) { colorAt(c, u, v); sum += lum(c); cnt++; }
 check('colour: the mean skin brightness over the face equals the built-in level (two tones)', near(sum / cnt, lum(base), 0.05));
 
+// ---- the average human face (MediaPipe's canonical model)
+// Camera landmarks of the canonical table, 14 pixels per model unit, in the
+// middle of a 640 x 480 picture. move(landmark) adds model units.
+function canonLandmarks(move = () => [0, 0, 0]) {
+  const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  for (const [i, [x, y, z]] of Object.entries(CANONICAL)) {
+    const m = move(Number(i));
+    lm[i] = { x: (320 + 14 * (x + m[0])) / 640, y: (240 - 14 * (y + m[1])) / 480, z: (-14 * (z + m[2])) / 640 };
+  }
+  return lm;
+}
+// How the average face differs from the built-in one, per anchor, in head units.
+const B = fitAnchors(canonLandmarks(), opt).uncut;
+// Landmarks of a made up person built on the average face: like fakeLandmarks,
+// move(anchor, i) in world units on top of the average face.
+const avg = (move, o) => fakeLandmarks((a, i) => {
+  const m = move(a, i);
+  return [B[i * 3] * S + m[0], B[i * 3 + 1] * S + m[1], B[i * 3 + 2] * S + m[2]];
+}, o);
+
 // ---- createPerson
 const config = createConfig();
 const pic = patchPicture(() => [200, 160, 140]);
@@ -272,34 +293,49 @@ const make = (lm, extra = {}) => createPerson({ landmarks: lm, image: pic, ...ex
 const side = ANCHORS.find((a) => a.name === 'jawCornerR');
 const tip = ANCHORS.find((a) => a.name === 'noseTip');
 const only = (anchor, move) => (a) => (a === anchor ? move : [0, 0, 0]);
-let r = make(fakeLandmarks(only(side, [0.03, 0, 0])));
+let r = make(avg(only(side, [0.03, 0, 0])));
 check('person: a straight, neutral face is taken', r.ok === true);
 const d = [0, 0, 0];
 r.person.offset(d, side.u, side.v);
-check('person: the offset at an anchor is its difference', near(d[0], 0.03 / S, 4e-3));
+check('person: an anchor moved on the average face gives that move at the anchor', near(d[0], 0.03 / S, 4e-3));
 r.person.offset(d, 0, 3);
 check('person: no offset far from the face', Math.hypot(...d) < 1e-3);
 
-const deep = make(fakeLandmarks(only(tip, [0, 0, 0.05])));
+// The average face is the built-in face: no offset anywhere, with or without mirror.
+const flatness = (made) => {
+  let most = 0;
+  for (let u = -1.15; u <= 1.15; u += 0.05) for (let v = -1; v <= 1; v += 0.05) {
+    made.person.offset(d, u, v);
+    most = Math.max(most, Math.hypot(d[0], d[1], d[2]));
+  }
+  return most;
+};
+const canon = make(canonLandmarks());
+check('person: the canonical face is taken', canon.ok === true);
+check('person: ...and gives no offset anywhere', canon.ok && flatness(canon) < 0.01);
+const canonM = make(canonLandmarks(), { mirror: true });
+check('person: the canonical face with mirror gives no offset anywhere', canonM.ok && flatness(canonM) < 0.01);
+
+const deep = make(avg(only(tip, [0, 0, 0.05])));
 deep.person.offset(d, tip.u, tip.v);
 check('person: depth is taken at half strength', near(d[2], 0.5 * 0.05 / S, 4e-3));
 
-check('person: a turned face is refused', make(fakeLandmarks(none, { yaw: 0.4 })).reason === 'look straight at the camera');
-check('person: an open mouth is refused', make(fakeLandmarks(none), { scores: { jawOpen: 0.6 } }).reason === 'close your mouth');
+check('person: a turned face is refused', make(avg(none, { yaw: 0.4 })).reason === 'look straight at the camera');
+check('person: an open mouth is refused', make(avg(none), { scores: { jawOpen: 0.6 } }).reason === 'close your mouth');
 check('person: a smile is refused',
-  make(fakeLandmarks(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7 } }).reason === 'relax your face');
+  make(avg(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7 } }).reason === 'relax your face');
 check('person: a slight resting smile is let through',
-  make(fakeLandmarks(none), { scores: { jawOpen: 0.05, mouthSmileLeft: 0.2, mouthSmileRight: 0.2 } }).ok);
+  make(avg(none), { scores: { jawOpen: 0.05, mouthSmileLeft: 0.2, mouthSmileRight: 0.2 } }).ok);
 check('person: no landmarks is refused', make(null).reason === 'no face found');
 check('person: a picture of size zero is refused',
-  createPerson({ landmarks: fakeLandmarks(none), image: { width: 0, height: 0, data: new Uint8ClampedArray(0) } }, config)
+  createPerson({ landmarks: avg(none), image: { width: 0, height: 0, data: new Uint8ClampedArray(0) } }, config)
     .reason === 'no face found');
 check('person: a turned, open mouthed face is refused for the turn',
-  make(fakeLandmarks(none, { yaw: 0.4 }), { scores: { jawOpen: 0.6 } }).reason === 'look straight at the camera');
+  make(avg(none, { yaw: 0.4 }), { scores: { jawOpen: 0.6 } }).reason === 'look straight at the camera');
 
 // Several close anchors pushed to the limit in different directions: the blend must not pass the limit.
 const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-const strong = make(fakeLandmarks((a, i) => (a.v > -0.4 && a.v < 0.4 ? dirs[i % 6].map((x) => x * cfg.limit * S) : [0, 0, 0])));
+const strong = make(avg((a, i) => (a.v > -0.4 && a.v < 0.4 ? dirs[i % 6].map((x) => x * cfg.limit * S) : [0, 0, 0])));
 let worst = 0;
 if (strong.ok) {
   strong.person.offset(d, 0, 0);
@@ -372,12 +408,12 @@ check('plugin: capture with the camera stopped says so, and nothing changes',
 core6.events.emit('facetrack:status', { state: 'running' });
 core6.events.emit('person:capture');
 check('plugin: capture waits for a frame', seen.at(-1) === 'waiting');
-frame(fakeLandmarks(none, { yaw: 0.4 }));
+frame(avg(none, { yaw: 0.4 }));
 check('plugin: a turned face is refused with the reason', seen.at(-1) === 'refused: look straight at the camera');
-frame(fakeLandmarks(wide));
+frame(avg(wide));
 check('plugin: the next usable frame is taken', seen.at(-1) === 'set' && fake.person?.colorAt);
 check('plugin: ...and becomes the resting face', calibrated === 1);
-frame(fakeLandmarks(none));
+frame(avg(none));
 check('plugin: later frames change nothing', seen.at(-1) === 'set');
 
 core6.events.emit('person:reset');
@@ -386,15 +422,15 @@ check('plugin: reset clears the person', fake.person === null && seen.at(-1) ===
 core6.events.emit('person:capture');
 for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
 check('plugin: no face within the time is reported, and waiting ends', seen.at(-1) === 'refused: no face found');
-frame(fakeLandmarks(wide));
+frame(avg(wide));
 check('plugin: a frame after the time is up is not taken', fake.person === null);
 
-core6.events.emit('person:set', { landmarks: fakeLandmarks(wide), image: pic, mirror: false });
+core6.events.emit('person:set', { landmarks: avg(wide), image: pic, mirror: false });
 check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
 
 core6.events.emit('person:reset');
 core6.events.emit('person:capture');
-core6.events.emit('facetrack:frame', { landmarks: fakeLandmarks(wide), mirror: true, video: {}, scores: {} });
+core6.events.emit('facetrack:frame', { landmarks: avg(wide), mirror: true, video: {}, scores: {} });
 check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
 
 // Task 7: the shape.
@@ -406,7 +442,7 @@ const rec = new Float32Array(SIZE7 * 2), home = new Float32Array(6);
 const at7 = (feature, a, b, k = 0) => { rig7.bind(rec, k * SIZE7, feature, a, b); };
 const pose7 = (params) => { rig7.pose({ ...P0, ...params }); rig7.placeAll(home, rec, 2); };
 
-const person7 = createPerson({ landmarks: fakeLandmarks(only(side, [0.03, 0, 0])), image: pic }, config).person;
+const person7 = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic }, config).person;
 at7(SKIN, side.u, side.v); pose7({});
 const before7 = home[0];
 rig7.setOffset(person7.offset);
@@ -433,7 +469,7 @@ check('shape: ...and the jaw opens as far as before', near(open, open0, 0.02) &&
 at7(SKIN, side.u, side.v); pose7({});
 check('shape: reset gives the built-in point back exactly', home[0] === before7);
 
-const flat = createPerson({ landmarks: fakeLandmarks(only(side, [0.03, 0, 0])), image: pic },
+const flat = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic },
   createConfig({ person: { shape: 0, depth: 0 } })).person;
 flat.offset(d, side.u, side.v);
 check('shape: strengths 0 and 0 give no offset', d.every((x) => x === 0));
@@ -455,7 +491,7 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   coreC.provide('rig', rigC);
   const view = Object.create(camview); // the plugin object, to read its eye records
   coreC.use(() => view, { canvas: document.createElement('canvas'), mode: 'small' });
-  const eyeMove = createPerson({ landmarks: fakeLandmarks((a) => (Math.abs(a.u) > 0.1 && Math.abs(a.v) < 0.5 ? [0, 0.03, 0] : [0, 0, 0])), image: pic }, config).person;
+  const eyeMove = createPerson({ landmarks: avg((a) => (Math.abs(a.u) > 0.1 && Math.abs(a.v) < 0.5 ? [0, 0.03, 0] : [0, 0, 0])), image: pic }, config).person;
   const y0 = view.eyeRecords[1];
   rigC.setOffset(eyeMove.offset);
   coreC.events.emit('person:changed', { person: eyeMove });

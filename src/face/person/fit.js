@@ -6,10 +6,10 @@
 //   mirror:    the dot face becomes the person's mirror image, as in a mirrored
 //              preview: x is flipped and each anchor takes its partner's landmark.
 //   Returns null when the input is unusable (missing list, missing or
-//   non finite value, size not above 0). Else { diff, turn, toPicture }:
-//   diff:  Float32Array n * 3, person minus built-in per anchor, in head units,
-//          head axes (+x viewer's right, +y up, +z towards the viewer),
-//          each vector cut to length `limit`.
+//   non finite value, size not above 0). Else { diff, uncut, turn, toPicture }:
+//   uncut: Float32Array n * 3, person minus built-in per anchor, in head units,
+//          head axes (+x viewer's right, +y up, +z towards the viewer).
+//   diff:  uncut with each vector cut to length `limit` (the same without limit).
 //   turn:  { yaw, pitch, roll } in radians, the rotation the fit removed
 //          (same angle order and signs as poseFromMatrix in plugins/facetrack.js).
 //   toPicture(out, x, y, z): a world point of the built-in face to pixels
@@ -116,11 +116,12 @@ export function fitAnchors(landmarks, {
   const t = [0, 1, 2].map((k) => cp[k] - s * apply(R, ca)[k]);
 
   // Person back into the built-in face's frame, minus the built-in, in head units.
-  const diff = new Float32Array(n * 3);
+  const diff = new Float32Array(n * 3), uncut = new Float32Array(n * 3);
   const k = 1 / surface.scale;
   for (let i = 0; i < n; i++) {
     const b = applyT(R, [(P[i][0] - t[0]) / s, (P[i][1] - t[1]) / s, (P[i][2] - t[2]) / s]);
     let d = [(b[0] - A[i][0]) * k, (b[1] - A[i][1]) * k, (b[2] - A[i][2]) * k];
+    uncut.set(d, i * 3);
     const len = Math.hypot(d[0], d[1], d[2]);
     if (limit !== undefined && len > limit) d = d.map((c) => (c * limit) / len);
     diff.set(d, i * 3);
@@ -139,5 +140,5 @@ export function fitAnchors(landmarks, {
     out[1] = -Y;
     return out;
   }
-  return { diff, turn, toPicture };
+  return { diff, uncut, turn, toPicture };
 }

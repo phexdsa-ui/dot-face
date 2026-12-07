@@ -17,5 +17,12 @@ Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 Copyright for MediaPipe: Google LLC. Demucs: Meta Platforms, Inc.
 MIT License: https://opensource.org/license/mit
 
+## Data taken into the repository
+
+`src/face/person/canonical.js` holds a table of 39 vertex positions taken
+from MediaPipe's canonical face model (`canonical_face_model.obj`, MediaPipe
+Face Mesh, Copyright Google LLC, Apache-2.0). The person face uses it as the
+average human face.
+
 The sample recording in `media/` has its own notes in
 [media/LICENSE.md](media/LICENSE.md).
