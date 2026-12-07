@@ -8,6 +8,7 @@ import { LAYOUT as L, FEATURE_ID as F, SKIN } from './src/face/regions.js';
 import { PARAMS } from './src/face/params.js';
 import { HEAD_FORM } from './src/face/rig/head.js';
 import { createRig } from './src/face/rig.js';
+import { SLOT_ID } from './src/face/rig/slots.js';
 
 const rig = createRig();
 const SIZE = rig.recordSize;
@@ -105,7 +106,10 @@ expect(between(up(lookUp, 'irisR'), 1.5, 4) && between(up(lookUp, 'irisL'), 1.5,
 expect(up(lookUp, 'upperMid') > 0.3, 'gazeY: upper lid should follow the gaze a little');
 
 // Dots away from the eyes must not be touched by any eye slot.
-expect(record[index.noseTip * SIZE + rig.RECORD.MASK] === 0, 'nose tip should not be bound to any eye slot');
+// (Other slots, like noseWrinkle, may move it: only the eye slots are checked.)
+const EYE_SLOTS = ['eyeClose', 'eyeWide', 'eyeSquint', 'gazeX', 'gazeY'].map((name) => SLOT_ID[name]);
+const noseMask = record[index.noseTip * SIZE + rig.RECORD.MASK];
+expect(EYE_SLOTS.every((k) => (noseMask & (1 << k)) === 0), 'nose tip should not be bound to any eye slot');
 
 let text = 'movement in mm          up      right\n';
 const row = (label, set, name) => {
