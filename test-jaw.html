@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface jaw test</title>
+<pre id="out"></pre>
+<script type="module">
+import { LAYOUT as L, FEATURE_ID as F, SKIN } from './src/face/regions.js';
+import { PARAMS } from './src/face/params.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
+import { createRig } from './src/face/rig.js';
+
+const rig = createRig();
+const SIZE = rig.recordSize;
+const mm = 115 / HEAD_FORM.scale; // millimetres per world unit, for a 230 mm head
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+
+// label, feature, a, b
+const probes = [
+  ['upper lip, centre', F.upperLipSeam, 0.5, 0],
+  ['lower lip, centre', F.lowerLipSeam, 0.5, 0],
+  ['upper lip, halfway', F.upperLipSeam, 0.75, 0],
+  ['lower lip, halfway', F.lowerLipSeam, 0.75, 0],
+  ['upper lip, corner', F.upperLipSeam, 1, 0],
+  ['lower lip, corner', F.lowerLipSeam, 1, 0],
+  ['chin', SKIN, 0, L.chin.point[1]],
+  ['jaw at the ear', F.jawline, 1, 0],
+  ['nose tip', SKIN, 0, L.nose.tip[1]],
+  ['cheekbone', SKIN, L.cheek.bone[0], L.cheek.bone[1]],
+];
+const n = probes.length;
+const record = new Float32Array(n * SIZE);
+probes.forEach(([, feature, a, b], i) => rig.bind(record, i * SIZE, feature, a, b));
+
+const posed = (jawOpen) => {
+  const out = new Float32Array(n * 3);
+  rig.pose({ ...neutral, jawOpen });
+  rig.placeAll(out, record, n);
+  return out;
+};
+const rest = posed(0);
+const half = posed(0.5);
+const open = posed(1);
+
+const at = (set, i) => [set[i * 3], set[i * 3 + 1], set[i * 3 + 2]];
+const gap = (set, i, j) => Math.hypot(...at(set, i).map((x, k) => x - at(set, j)[k])) * mm;
+const moved = (i) => gap2(at(rest, i), at(open, i));
+function gap2(p, q) { return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) * mm; }
+const down = (set, i) => (rest[i * 3 + 1] - set[i * 3 + 1]) * mm;
+const back = (set, i) => (rest[i * 3 + 2] - set[i * 3 + 2]) * mm;
+
+let text = 'jaw fully open             down   back   (mm)\n';
+probes.forEach(([label], i) => {
+  text += `${label.padEnd(22)} ${down(open, i).toFixed(1).padStart(7)} ${back(open, i).toFixed(1).padStart(6)}\n`;
+});
+
+const problems = [];
+const [UC, LC, UH, LH, UK, LK, CHIN, EAR, NOSE, CHEEK] = probes.map((_, i) => i);
+
+if (!rig.hasJaw) problems.push('the rig has no jaw: check the change to rig.js');
+if (moved(UC) > 0.5) problems.push('upper lip centre should not move');
+if (!(down(open, LC) > 25)) problems.push('lower lip centre should drop by more than 25 mm');
+if (!(down(half, LC) > 5 && down(half, LC) < down(open, LC))) problems.push('half open should lie between closed and open');
+if (gap(rest, UC, LC) > 0.01) problems.push('lips should touch when the jaw is closed');
+if (gap(open, UK, LK) > 0.01) problems.push('lips should stay joined at the corner');
+const cornerShare = down(open, UK) / down(open, LC);
+if (!(cornerShare > 0.3 && cornerShare < 0.7)) problems.push(`corner should drop about half as far as the lower lip (is ${(cornerShare * 100).toFixed(0)}%)`);
+const lens = gap(open, UH, LH) / gap(open, UC, LC);
+if (!(lens > 0.5 && lens < 0.95)) problems.push(`opening halfway to the corner should be 50-95% of the centre (is ${(lens * 100).toFixed(0)}%)`);
+if (!(down(open, CHIN) > 20)) problems.push('chin should drop by more than 20 mm');
+if (moved(EAR) > 1) problems.push('jawline at the ear should not move');
+if (moved(NOSE) > 0.5) problems.push('nose tip should not move');
+if (moved(CHEEK) > 3) problems.push('cheekbone should barely move');
+
+// Weights must stay between 0 and 1 everywhere.
+const one = new Float32Array(SIZE);
+let lo = Infinity;
+let hi = -Infinity;
+for (let u = -1; u <= 1; u += 0.1) {
+  for (let v = -1; v <= 0.9; v += 0.1) {
+    rig.bind(one, 0, SKIN, u, v);
+    lo = Math.min(lo, one[rig.RECORD.JAW]);
+    hi = Math.max(hi, one[rig.RECORD.JAW]);
+  }
+}
+if (lo < 0 || hi > 1) problems.push(`jaw weight leaves 0..1 (${lo} to ${hi})`);
+
+text += `\nopening at the centre:  ${gap(open, UC, LC).toFixed(1)} mm\n`;
+text += `opening halfway:        ${gap(open, UH, LH).toFixed(1)} mm\n`;
+text += `corner drops ${(cornerShare * 100).toFixed(0)}% as far as the lower lip\n\n`;
+text += problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems';
+document.getElementById('out').textContent = text;
+</script>
