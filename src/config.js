@@ -1,0 +1,81 @@
+// All tunables in one place. Not frozen: the UI edits these live.
+
+export const DEFAULTS = {
+  seed: null, // null = different every load; set a number or string to replay
+
+  loop: { maxDt: 0.05, timeScale: 1 },
+
+  dots: {
+    count: 50000,
+    life: [1.0, 2.5],        // seconds a dot holds before it leaves
+    arrive: 0.25,            // seconds to fade in
+    leave: 0.3,              // seconds to drift off and fade out
+    mouthLifeScale: 0.5,     // mouth dots live shorter, to keep up with speech
+    spawnOffset: 0.08,       // how far off the surface a dot starts
+    curveShare: 0.45,        // share of dots on feature curves; the rest is skin
+    maxSpawnsPerFrame: 300,  // protects the frame rate, since binding is slow
+    intro: 'assemble',       // 'assemble' or 'instant'
+    introTime: 1.2,          // seconds over which the face assembles at start
+    heatDistance: 0.06,      // distance from home at which a dot looks fully "in flight"
+    renew: 1,                // share of respawns that pick a new place on the face
+  },
+
+  physics: {
+    stiffness: 60,      // spring strength towards home
+    damping: 9,         // below critical on purpose: dots overshoot a little
+    noise: 0.06,        // strength of the shimmer
+    follow: 0.35,       // share of home movement passed straight to a dot
+    followMouth: 0.85,  // the same for mouth and jaw dots, to keep up with speech
+    drag: 1.5,          // slowing of dots in free flight
+    boostDecay: 0.5,    // seconds for a boosted spring to relax
+    maxStep: 0.02,      // longest single integration step, in seconds
+  },
+
+  transition: {
+    release: [0.4, 0.7],  // share of dots released at once
+    speed: [1.5, 4],      // stiffness boost per dot
+    delay: [0, 0.15],     // seconds, per dot
+    haste: [0.6, 1.6],    // rolled once per transition
+    impulse: 0.35,
+    paramSnap: 0.1,       // seconds for the parameters to reach the target
+    mouthExempt: 0.6,     // share of mouth dots kept anchored during speech
+  },
+
+  voice: { attack: 0.02, release: 0.12, gain: 1, scatter: 0.05 },
+
+  camera: { distance: 3.6, fitRadius: 1, yawLimit: 1.2, pitchLimit: 0.6, smoothing: 0.12 },
+
+  render: {
+    background: [0, 0, 0],
+    color: [0.25, 0.55, 1.0],
+    flightColor: [0.8, 0.9, 1.0],
+    dotSize: 0.006,       // world units
+    minSize: 1,           // pixels
+    maxSize: 48,          // pixels
+    maxPixelRatio: 2,     // caps the cost on high-density screens
+    flightSize: 1.4,
+    depthDim: 0.25,
+    twinkle: 0.25,
+    intensity: 1,
+    fov: 35,
+  },
+
+  expression: { blend: 0.25 }, // seconds for a plain change of expression
+};
+
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function merge(target, source) {
+  for (const key of Object.keys(source ?? {})) {
+    const v = source[key];
+    if (isPlain(v)) target[key] = merge(isPlain(target[key]) ? target[key] : {}, v);
+    else if (Array.isArray(v)) target[key] = v.slice();
+    else if (v !== undefined) target[key] = v;
+  }
+  return target;
+}
+
+// createConfig({ dots: { count: 6000 } }) -> defaults with overrides applied
+export function createConfig(...overrides) {
+  return overrides.reduce((acc, o) => merge(acc, o), merge({}, DEFAULTS));
+}
