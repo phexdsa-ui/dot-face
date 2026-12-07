@@ -103,6 +103,7 @@ export const DEFAULTS = {
   // Camera view (plugins/camview.js).
   camview: {
     dim: 0.45,  // brightness of the camera picture in mask and face view, so the dots stay readable
+    surface: 'rgba(0, 0, 0, 0.88)', // the dark surface under the dot face in dark view
   },
 
   expression: { blend: 0.25 }, // seconds for a plain change of expression

@@ -12,7 +12,7 @@
 // A circle as path data: two arcs.
 const circle = (x, y, r) => `M${x + r} ${y}a${r} ${r} 0 1 1 ${-2 * r} 0a${r} ${r} 0 1 1 ${2 * r} 0Z`;
 
-// The phone screen the five view icons share.
+// The phone screen the six view icons share.
 const MENU_SCREEN = 'M5 4.5A1.5 1.5 0 0 1 6.5 3h11A1.5 1.5 0 0 1 19 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19.5Z';
 
 export const MENU_ICONS = {
@@ -50,6 +50,8 @@ export const MENU_ICONS = {
   viewMask: MENU_SCREEN + circle(12, 10, 3) + 'M6.5 20.5c.9-3.4 3-5.5 5.5-5.5s4.6 2.1 5.5 5.5', // the whole picture
   viewFace: MENU_SCREEN + 'M12 6.5c2.4 0 4 2 4 4.8S14.4 17 12 17s-4-2.9-4-5.7 1.6-4.8 4-4.8Z', // the face cut out
   viewFollow: MENU_SCREEN + 'M14 6c1.5 0 2.5 1.3 2.5 3s-1 3.5-2.5 3.5-2.5-1.8-2.5-3.5S12.5 6 14 6ZM8 18l3.5-3.5M8.5 14.5H11.5V17.5', // moves to the face
+  viewDark: MENU_SCREEN + 'M5 15.5l3.5-3.5 2.5 2.5M12 6.5c2.4 0 4 2 4 4.8S14.4 17 12 17s-4-2.9-4-5.7 1.6-4.8 4-4.8Z'
+    + circle(10.6, 10.5, 0.6) + circle(13.4, 10.5, 0.6) + circle(12, 14, 0.6), // a dotted face on a dark patch over a picture
   viewSmall: MENU_SCREEN + 'M12 13.5h4v4.5h-4Z', // a small picture in the corner
   viewOff: MENU_SCREEN + 'M3 3l18 18', // no picture
   backdrop: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5ZM3 16l5-5 4 4 2.5-2.5L21 19'
