@@ -1,0 +1,143 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface mouth test</title>
+<pre id="out"></pre>
+<script type="module">
+import { LAYOUT as L, FEATURE_ID as F, SKIN } from './src/face/regions.js';
+import { PARAMS } from './src/face/params.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
+import { createRig } from './src/face/rig.js';
+
+const rig = createRig();
+const SIZE = rig.recordSize;
+const mm = 115 / HEAD_FORM.scale; // millimetres per world unit, for a 230 mm head
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+const [cu, cv] = L.mouth.corner;
+
+// name: [feature, a, b]
+const probes = {
+  cornerR: [F.upperLipSeam, 1, 0],
+  cornerRLower: [F.lowerLipSeam, 1, 0],
+  cornerL: [F.upperLipSeam, 0, 0],
+  upperMid: [F.upperLipSeam, 0.5, 0],
+  lowerMid: [F.lowerLipSeam, 0.5, 0],
+  upperQuarter: [F.upperLipSeam, 0.75, 0],
+  lowerQuarter: [F.lowerLipSeam, 0.75, 0],
+  upperEdge: [F.upperLipEdge, 0.5, 0],
+  lowerEdge: [F.lowerLipEdge, 0.5, 0],
+  cheek: [SKIN, cu + 0.08, cv],
+  noseTip: [SKIN, 0, L.nose.tip[1]],
+  chin: [SKIN, 0, L.chin.point[1]],
+  eye: [F.upperLidR, 0.5, 0],
+};
+const names = Object.keys(probes);
+const index = Object.fromEntries(names.map((name, i) => [name, i]));
+const record = new Float32Array(names.length * SIZE);
+names.forEach((name, i) => rig.bind(record, i * SIZE, ...probes[name]));
+
+const posed = (change) => {
+  const out = new Float32Array(names.length * 3);
+  rig.pose({ ...neutral, ...change });
+  rig.placeAll(out, record, names.length);
+  return out;
+};
+const rest = posed({});
+const at = (set, name) => set.subarray(index[name] * 3, index[name] * 3 + 3);
+const gap = (set, p, q) => Math.hypot(...[0, 1, 2].map((k) => at(set, p)[k] - at(set, q)[k])) * mm;
+const moved = (set, name) => Math.hypot(...[0, 1, 2].map((k) => at(set, name)[k] - at(rest, name)[k])) * mm;
+const up = (set, name) => (at(set, name)[1] - at(rest, name)[1]) * mm;
+const right = (set, name) => (at(set, name)[0] - at(rest, name)[0]) * mm;
+const forward = (set, name) => (at(set, name)[2] - at(rest, name)[2]) * mm;
+
+const problems = [];
+const expect = (ok, message) => { if (!ok) problems.push(message); };
+const between = (x, lo, hi) => x >= lo && x <= hi;
+const still = (set, list, label) => {
+  for (const name of list) expect(moved(set, name) < 0.5, `${label}: ${name} should not move`);
+};
+const joined = (set, label) => {
+  expect(gap(set, 'cornerR', 'cornerRLower') < 0.01, `${label}: lips should stay joined at the corner`);
+};
+
+expect(rig.slotsInUse >= 14, `only ${rig.slotsInUse} slots have a deformer: check the change to rig.js`);
+
+// ---------- smile ----------
+const smile = posed({ smile: 1 });
+expect(between(up(smile, 'cornerR'), 4, 10), 'smile: corner should rise by 4 to 10 mm');
+expect(between(right(smile, 'cornerR'), 2, 7), 'smile: right corner should move 2 to 7 mm outwards');
+expect(right(smile, 'cornerL') < -2, 'smile: left corner should move outwards too');
+expect(moved(smile, 'upperMid') < 0.3, 'smile: middle of the lips should stay');
+expect(gap(smile, 'upperQuarter', 'lowerQuarter') < 0.01, 'smile: lips should stay closed');
+expect(up(smile, 'cheek') > 2, 'smile: cheek beside the corner should follow');
+joined(smile, 'smile');
+still(smile, ['noseTip', 'chin', 'eye'], 'smile');
+const halfSmile = posed({ smile: 0.5 });
+expect(between(up(halfSmile, 'cornerR') / up(smile, 'cornerR'), 0.45, 0.55), 'smile: half strength should lift halfway');
+const mirrorError = Math.hypot(
+  at(smile, 'cornerL')[0] + at(smile, 'cornerR')[0],
+  at(smile, 'cornerL')[1] - at(smile, 'cornerR')[1],
+  at(smile, 'cornerL')[2] - at(smile, 'cornerR')[2],
+) * mm;
+expect(mirrorError < 0.01, 'smile: left corner should mirror the right');
+
+// ---------- frown ----------
+const frown = posed({ smile: -1 });
+expect(between(up(frown, 'cornerR'), -8, -3), 'frown: corner should drop by 3 to 8 mm');
+joined(frown, 'frown');
+still(frown, ['noseTip', 'chin', 'eye'], 'frown');
+
+// ---------- wide ----------
+const wide = posed({ mouthWide: 1 });
+expect(between(right(wide, 'cornerR'), 3, 9), 'wide: corner should move 3 to 9 mm outwards');
+expect(Math.abs(up(wide, 'cornerR')) < 1, 'wide: corner should not move up or down');
+const wideLip = gap(wide, 'upperEdge', 'upperMid') / gap(rest, 'upperEdge', 'upperMid');
+expect(between(wideLip, 0.6, 0.9), `wide: upper lip should thin to 60-90% (is ${(wideLip * 100).toFixed(0)}%)`);
+joined(wide, 'wide');
+still(wide, ['noseTip', 'chin', 'eye'], 'wide');
+
+// ---------- round ----------
+const round = posed({ mouthRound: 1 });
+expect(between(right(round, 'cornerR'), -11, -4), 'round: corner should move 4 to 11 mm towards the midline');
+const width = gap(round, 'cornerL', 'cornerR') / gap(rest, 'cornerL', 'cornerR');
+expect(between(width, 0.5, 0.8), `round: mouth should narrow to 50-80% (is ${(width * 100).toFixed(0)}%)`);
+expect(forward(round, 'upperEdge') > 2 && forward(round, 'lowerEdge') > 2, 'round: lips should push forward by more than 2 mm');
+expect(gap(round, 'upperMid', 'lowerMid') > 1, 'round: lips should part slightly in the middle');
+joined(round, 'round');
+still(round, ['chin', 'eye'], 'round');
+
+// ---------- press ----------
+const press = posed({ lipPress: 1 });
+const pressLip = gap(press, 'upperEdge', 'upperMid') / gap(rest, 'upperEdge', 'upperMid');
+expect(between(pressLip, 0.4, 0.75), `press: upper lip should thin to 40-75% (is ${(pressLip * 100).toFixed(0)}%)`);
+expect(gap(press, 'upperMid', 'lowerMid') < 0.01, 'press: lips should stay closed');
+joined(press, 'press');
+still(press, ['noseTip', 'chin', 'eye'], 'press');
+
+// ---------- upper lip raise ----------
+const raise = posed({ upperLipRaise: 1 });
+expect(between(up(raise, 'upperMid'), 2.5, 7), 'lip raise: upper lip should rise by 2.5 to 7 mm in the middle');
+expect(up(raise, 'upperEdge') > 2, 'lip raise: upper edge should rise too');
+expect(moved(raise, 'lowerMid') < 0.05, 'lip raise: lower lip should stay');
+expect(moved(raise, 'cornerR') < 0.05, 'lip raise: corners should stay');
+still(raise, ['noseTip', 'chin', 'eye'], 'lip raise');
+
+// ---------- together with the jaw ----------
+const laugh = posed({ smile: 1, jawOpen: 1 });
+joined(laugh, 'smile with open jaw');
+expect(gap(laugh, 'upperMid', 'lowerMid') > 20, 'smile with open jaw: mouth should be open');
+
+let text = 'right corner, mm          up     right\n';
+const row = (label, set) => {
+  text += `${label.padEnd(22)} ${up(set, 'cornerR').toFixed(1).padStart(6)} ${right(set, 'cornerR').toFixed(1).padStart(8)}\n`;
+};
+row('smile', smile);
+row('frown', frown);
+row('wide', wide);
+row('round', round);
+text += `\nupper lip height: wide ${(wideLip * 100).toFixed(0)}%, press ${(pressLip * 100).toFixed(0)}%\n`;
+text += `mouth width when round: ${(width * 100).toFixed(0)}%\n`;
+text += `lips forward when round: ${forward(round, 'upperEdge').toFixed(1)} mm\n`;
+text += `upper lip raise: ${up(raise, 'upperMid').toFixed(1)} mm\n\n`;
+text += problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems';
+document.getElementById('out').textContent = text;
+</script>
