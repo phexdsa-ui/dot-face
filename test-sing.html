@@ -174,7 +174,7 @@ const camera = createCamera({ fov: config.render.fov });
 const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
 camera.attachPointer(canvas);
 const rig = createRig();
-const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+let dots = createField({ config, rig, rng: core.rng.fork('dots') }); // let: swapDots replaces it
 
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
@@ -186,6 +186,37 @@ core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
 core.use(camview, { canvas, mode: 'small' });
+
+// Swaps in a field of another size while the page runs. The person and the
+// scheme move over; the camera, the song and the colours stay. Returns false
+// (and leaves the old field running) when the new field cannot be made.
+// The core runs every phase over all plugins, so the dots, registered last
+// now, still simulate before the renderer draws.
+function swapDots(count, make = createField) {
+  if (count === config.dots.count) return true;
+  const old = dots;
+  const before = { ...config.dots };
+  Object.assign(config.dots, dotOptions(count));
+  core.remove('dots');
+  let field;
+  try {
+    field = make({ config, rig, rng: core.rng.fork('dots') });
+  } catch (err) {
+    console.error(err);
+    Object.assign(config.dots, before);
+    core.provide('dots', old).use(old.system);
+    return false;
+  }
+  core.provide('dots', field).use(field.system);
+  renderer.setSource(field);
+  field.setPerson(old.person);
+  field.setScheme(old.scheme);
+  dots = field;
+  const url = new URL(location.href);
+  url.searchParams.set('dots', count);
+  history.replaceState(null, '', url);
+  return true;
+}
 
 const audio = document.getElementById('audio');
 const live = document.getElementById('live');
@@ -359,6 +390,63 @@ core.start();
     counting && status.textContent.includes('no picture taken: the camera stopped') && !status.textContent.includes('hold still')]);
   state.note = '';
   applyMouth();
+  // The dot count changes without a reload; person and scheme come along.
+  const startCount = config.dots.count;
+  const startSearch = location.search;
+  const other = startCount === 20000 ? 25000 : 20000;
+  const person = { anchors: [], offset(out) { out[0] = out[1] = out[2] = 0; }, colorAt(out) { out[0] = 1; out[1] = 0; out[2] = 0; } };
+  const first = dots;
+  const fed = [];
+  const realSet = renderer.setSource;
+  renderer.setSource = (f) => { fed.push(f); return realSet(f); };
+  const swapped = swapDots(other);
+  renderer.setSource = realSet;
+  results.push(['a swap makes a field of the new size, in the core, in the address',
+    swapped && core.ctx.dots !== first && dots === core.ctx.dots && core.ctx.dots.capacity === other
+    && location.search.includes(`dots=${other}`) && config.dots.count === other]);
+  results.push(['...and the renderer draws the new field', fed.length === 1 && fed[0] === dots && (renderer.render(0, 0), true)]);
+  results.push(['the same count does nothing and says true', swapDots(other) && dots === core.ctx.dots && fed.length === 1]);
+  dots.setPerson(person);
+  dots.setScheme('amber');
+  swapDots(30000);
+  results.push(['a swap hands over the person and the scheme amber',
+    dots.capacity === 30000 && dots.person === person && dots.scheme === 'amber']);
+  dots.setScheme('person');
+  swapDots(other);
+  results.push(['the scheme person survives a swap', dots.person === person && dots.scheme === 'person']);
+  // A capture waiting for a frame survives a swap; its next write goes to the new field.
+  core.events.emit('facetrack:status', { state: 'running' });
+  const said = [];
+  const stopSay = core.events.on('person:status', (e) => said.push(e.state));
+  core.events.emit('person:capture');
+  swapDots(30000);
+  let writes = 0;
+  const realPerson = dots.setPerson;
+  dots.setPerson = (p) => { writes++; return realPerson(p); };
+  core.events.emit('person:reset');
+  dots.setPerson = realPerson;
+  stopSay();
+  results.push(['a capture waiting during a swap stays waiting, and person:reset reaches the new field',
+    said[0] === 'waiting' && writes === 1 && dots.person === null && dots.capacity === 30000]);
+  core.events.emit('facetrack:status', { state: 'stopped' });
+  // A swap that fails keeps the old field and the old numbers.
+  const keep = dots;
+  const boom = () => { throw new Error('no memory (made up by the check)'); };
+  const realError = console.error;
+  console.error = () => {};
+  const failedSwap = swapDots(40000, boom);
+  console.error = realError;
+  results.push(['a swap that throws returns false and leaves the old field and count',
+    failedSwap === false && core.ctx.dots === keep && dots === keep && config.dots.count === 30000
+    && location.search.includes('dots=30000')]);
+  // Put the page back.
+  swapDots(startCount);
+  dots.setPerson(null);
+  dots.setScheme('blue');
+  history.replaceState(null, '', location.pathname + startSearch + location.hash);
+  results.push(['the page is put back: count, no person, scheme blue, the address',
+    config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
+    && location.search === startSearch]);
   const out = document.getElementById('out');
   const lines = out.textContent.split('\n').slice(0, -2); // without the blank line and the summary
   for (const [label, ok] of results) lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
