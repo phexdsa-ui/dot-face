@@ -61,6 +61,17 @@ export const DEFAULTS = {
   },
 
   expression: { blend: 0.25 }, // seconds for a plain change of expression
+
+  // Webcam tracking (plugins/facetrack.js). map: { param: { lo, hi } } to retune.
+  facetrack: {
+    autoStart: false,
+    mirror: true,     // move like a mirror image of the person
+    fps: 30,          // detections per second at most
+    lostAfter: 0.25,  // seconds without a face before it counts as lost
+    fade: 0.4,        // seconds for tracking to take over or hand back
+    smoothing: { eyes: 0.03, mouth: 0.05, brows: 0.08, head: 0.1 },
+    headGain: { yaw: 1, pitch: 1, roll: 1 },
+  },
 };
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
