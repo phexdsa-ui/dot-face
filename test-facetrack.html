@@ -1,0 +1,273 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dotface face tracking test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button { margin: 0 2px; padding: 4px 10px; }
+  #side { position: fixed; right: 12px; top: 12px; width: 200px; color: #cde; font: 10px monospace; }
+  #side video { width: 200px; border: 1px solid #6af; display: block; margin-bottom: 6px; }
+  #side.mirror video { transform: scaleX(-1); }
+  #live { margin: 0; white-space: pre; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<div id="side" class="mirror"><pre id="live"></pre></div>
+<div id="bar">
+  <button id="start">Start camera</button>
+  <button id="stop">Stop</button>
+  <button id="calibrate">Calibrate (hold a neutral face)</button>
+  <button id="mirror">Mirror: on</button>
+  &nbsp; <span id="status">stopped</span>
+</div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS, GROUPS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import facetrack, { scores, remap, poseFromMatrix } from './src/plugins/facetrack.js';
+
+// Column-major 4 x 4 from rig angles: R = Ry(yaw) Rx(pitch) Rz(roll), times scale.
+function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
+  const [cy, sy, cp, sp, cr, sr] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch), Math.cos(roll), Math.sin(roll)];
+  const Ry = [[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]];
+  const Rx = [[1, 0, 0], [0, cp, -sp], [0, sp, cp]];
+  const Rz = [[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]];
+  const mul = (A, B) => A.map((row, i) => B[0].map((_, j) => row.reduce((s, _, k) => s + A[i][k] * B[k][j], 0)));
+  const R = mul(mul(Ry, Rx), Rz);
+  const data = new Array(16).fill(0);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) data[c * 4 + r] = R[r][c] * scale;
+  data[14] = -40; // translation, ignored
+  data[15] = 1;
+  return data;
+}
+
+// ---------- checks, on a core without rendering or camera ----------
+{
+  const lines = [];
+  let failed = 0;
+  const check = (label, ok) => {
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  };
+  const near = (x, y, eps = 1e-3) => Math.abs(x - y) <= eps;
+
+  // pure helpers
+  check('scores() turns categories into a lookup',
+    scores([{ categoryName: 'jawOpen', score: 0.4 }]).jawOpen === 0.4);
+  check('remap: below the dead zone gives 0', remap(0.03, 0, { lo: 0.05, hi: 0.5 }) === 0);
+  check('remap: hi gives 1, beyond is clamped', remap(0.5, 0, { lo: 0.05, hi: 0.5 }) === 1 && remap(0.9, 0, { lo: 0.05, hi: 0.5 }) === 1);
+  check('remap: rest is subtracted first', near(remap(0.4, 0.1, { lo: 0, hi: 0.6 }), 0.5));
+  check('remap: signed goes both ways, unsigned does not',
+    near(remap(-0.3, 0, { lo: 0, hi: 0.6, signed: true }), -0.5) && remap(-0.3, 0, { lo: 0, hi: 0.6 }) === 0);
+
+  const p0 = poseFromMatrix(matrix());
+  check('identity matrix is a straight head', near(p0.yaw, 0) && near(p0.pitch, 0) && near(p0.roll, 0));
+  check('yaw is read back', near(poseFromMatrix(matrix(0.3)).yaw, 0.3));
+  check('pitch is read back', near(poseFromMatrix(matrix(0, 0.2)).pitch, 0.2));
+  check('roll is read back', near(poseFromMatrix(matrix(0, 0, -0.15)).roll, -0.15));
+  const pa = poseFromMatrix(matrix(0.4, -0.2, 0.15));
+  check('combined yaw, pitch and roll are read back', near(pa.yaw, 0.4) && near(pa.pitch, -0.2) && near(pa.roll, 0.15));
+  const pc = poseFromMatrix(matrix(0.25, -0.1, 0.05, 3.7));
+  check('a scaled matrix gives the same angles', near(pc.yaw, 0.25) && near(pc.pitch, -0.1) && near(pc.roll, 0.05));
+
+  // plugin with a fake camera and a fake landmarker
+  let face = null; // what the fake landmarker sees: { blend, m } or null
+  let detections = 0;
+  let closedVideo = 0;
+  let closedModel = 0;
+  const video = { readyState: 4, currentTime: 0 };
+  const landmarker = {
+    detectForVideo() {
+      detections++;
+      if (!face) return { faceBlendshapes: [], facialTransformationMatrixes: [] };
+      return {
+        faceBlendshapes: [{ categories: Object.entries(face.blend).map(([categoryName, score]) => ({ categoryName, score })) }],
+        facialTransformationMatrixes: [{ rows: 4, columns: 4, data: face.m ?? matrix() }],
+      };
+    },
+    close() { closedModel++; },
+  };
+
+  const config = createConfig({ seed: 1 });
+  const core = createCore({ config, schema: PARAMS });
+  core.use(expression);
+  core.use(facetrack, {
+    createLandmarker: async () => landmarker,
+    openVideo: async () => video,
+    closeVideo: () => closedVideo++,
+  });
+  const P = core.ctx.params;
+  const layer = core.layers.get('facetrack');
+  const states = [];
+  const faces = [];
+  core.events.on('facetrack:status', (e) => states.push(e.state));
+  core.events.on('facetrack:face', (e) => faces.push(e.found));
+  const tick = (seconds) => {
+    const frames = Math.round(seconds * 120);
+    for (let i = 0; i < frames; i++) {
+      video.currentTime += 1 / 120;
+      core.tick(1 / 120);
+    }
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  core.events.emit('expression:set', { name: 'joy', duration: 0 });
+  tick(0.5);
+  check('before start: nothing is detected and the expression shows',
+    detections === 0 && layer.weight === 0 && near(P.smile, 0.9));
+
+  core.events.emit('facetrack:start');
+  await settle();
+  check('start: loading, then running', states.join() === 'loading,running');
+
+  face = { blend: { jawOpen: 0.6, mouthSmileLeft: 0, mouthSmileRight: 0 } };
+  tick(1);
+  check('a face is announced once', faces.join() === 'true');
+  check('detection is capped at the configured rate', detections > 25 && detections < 35);
+  check('the layer fades in fully', near(layer.weight, 1));
+  check('jawOpen follows the blendshape', near(P.jawOpen, 1, 0.01));
+  check('tracking overrides the expression (no smile tracked)', near(P.smile, 0, 0.01));
+
+  face = { blend: { mouthSmileLeft: 0.75, mouthSmileRight: 0.65 } };
+  tick(0.5);
+  check('a tracked smile shows', near(P.smile, 1, 0.01) && near(P.jawOpen, 0, 0.01));
+
+  face = { blend: { mouthFrownLeft: 0.3, mouthFrownRight: 0.3 } };
+  tick(0.5);
+  check('a tracked frown gives a negative smile', P.smile < -0.5);
+
+  face = { blend: { eyeBlinkLeft: 0.8, eyeBlinkRight: 0.8 } };
+  tick(0.15);
+  check('a blink closes the eyes within 0.15 s', P.eyeClose > 0.95);
+
+  face = { blend: { eyeLookOutLeft: 0.5, eyeLookInRight: 0.5 }, m: matrix(0.3, 0.1, 0.1) };
+  tick(1);
+  check('mirrored: turning to their left turns the face to the viewer\'s left',
+    near(P.headYaw, -0.3, 0.01) && near(P.headRoll, -0.1, 0.01) && P.gazeX < -0.9);
+  check('pitch is not mirrored', near(P.headPitch, 0.1, 0.01));
+  core.events.emit('facetrack:mirror', { on: false });
+  tick(1);
+  check('unmirrored: it turns the other way', near(P.headYaw, 0.3, 0.01) && P.gazeX > 0.9);
+  core.events.emit('facetrack:mirror', { on: true });
+
+  face = { blend: { browInnerUp: 0.4, eyeBlinkLeft: 0.25, eyeBlinkRight: 0.25 }, m: matrix(0, 0.15) };
+  tick(0.5);
+  check('without calibration, a resting offset shows', P.browInnerUp > 0.4 && P.headPitch > 0.1);
+  core.events.emit('facetrack:calibrate');
+  tick(0.5);
+  check('calibrate makes the current face rest', near(P.browInnerUp, 0, 0.01) && near(P.headPitch, 0, 0.01) && near(P.eyeClose, 0, 0.01));
+  face = { blend: { browInnerUp: 0.75, eyeBlinkLeft: 0.25, eyeBlinkRight: 0.25 }, m: matrix(0, 0.25) };
+  tick(0.5);
+  check('...and movement is measured from there', near(P.browInnerUp, 0.3 / 0.65, 0.02) && near(P.headPitch, 0.1, 0.01));
+
+  face = null;
+  tick(0.2);
+  check('a short dropout keeps the face', faces.length === 1 && layer.weight === 1);
+  tick(1);
+  check('a lost face is announced and the layer fades out', faces.join() === 'true,false' && layer.weight === 0);
+  check('...so the expression shows again', near(P.smile, 0.9));
+
+  face = { blend: {} };
+  tick(1);
+  check('the face is picked up again', faces.join() === 'true,false,true' && near(layer.weight, 1));
+
+  core.events.emit('facetrack:stop');
+  const count = detections;
+  tick(1);
+  check('stop releases the camera and stops detection',
+    closedVideo === 1 && detections === count && states.at(-1) === 'stopped' && layer.weight === 0);
+
+  core.events.emit('facetrack:start');
+  await settle();
+  check('start again reuses the loaded model', states.slice(-2).join() === 'loading,running');
+  core.events.emit('facetrack:stop');
+  core.events.emit('facetrack:start');
+  core.events.emit('facetrack:stop');
+  await settle();
+  check('stopping while loading does not end up running', states.at(-1) === 'stopped');
+
+  core.remove('facetrack');
+  check('removing the plugin closes the model', closedModel === 1);
+
+  // a model that fails to load
+  const core2 = createCore({ config, schema: PARAMS });
+  let errors = 0;
+  core2.events.on('facetrack:status', (e) => { if (e.state === 'error') errors++; });
+  core2.use(facetrack, {
+    createLandmarker: async () => { throw new Error('no network (expected in this check)'); },
+    openVideo: async () => video,
+    closeVideo: () => closedVideo++,
+  });
+  core2.events.emit('facetrack:start'); // prints one error in the console, as intended
+  await settle(); await settle();
+  check('a failed start is reported and the camera released', errors === 1 && closedVideo === 3);
+
+  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+  document.getElementById('out').textContent = lines.join('\n');
+  window.__checks = { failed, total: lines.length - 2 };
+}
+
+// ---------- live face, driven by the webcam ----------
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3 });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(facetrack);
+core.use(dots.system);
+core.use(renderer.system);
+
+const side = document.getElementById('side');
+const live = document.getElementById('live');
+const status = document.getElementById('status');
+const tracker = core.layers.get('facetrack');
+let mirror = true;
+
+document.getElementById('start').onclick = () => core.events.emit('facetrack:start');
+document.getElementById('stop').onclick = () => core.events.emit('facetrack:stop');
+document.getElementById('calibrate').onclick = () => core.events.emit('facetrack:calibrate');
+document.getElementById('mirror').onclick = (ev) => {
+  mirror = !mirror;
+  core.events.emit('facetrack:mirror', { on: mirror });
+  side.classList.toggle('mirror', mirror);
+  ev.target.textContent = `Mirror: ${mirror ? 'on' : 'off'}`;
+};
+
+core.events.on('facetrack:status', ({ state, error, video }) => {
+  status.textContent = error ? `${state}: ${error.message ?? error}` : state;
+  // The camera video, shown as a preview.
+  if (video && !video.isConnected) side.prepend(video);
+});
+core.events.on('facetrack:face', ({ found }) => { status.textContent = found ? 'running, face found' : 'running, no face'; });
+
+// The tracked parameters, as resolved this frame.
+core.use({
+  name: 'facetrack-readout',
+  afterRender() {
+    const lines = [`tracking weight ${tracker.weight.toFixed(2)}`];
+    for (const group of GROUPS) {
+      for (const [name, def] of Object.entries(PARAMS)) {
+        if (def.group === group.id) lines.push(`${name.padEnd(14)} ${core.ctx.params[name].toFixed(2).padStart(5)}`);
+      }
+    }
+    live.textContent = lines.join('\n');
+  },
+});
+
+core.start();
+</script>
