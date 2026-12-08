@@ -13,7 +13,7 @@
 //         mood(name, intensity, seconds)
 // events: { exit() }
 
-import { createKit } from './kit.js';
+import { createKit, DISPLAY } from './kit.js';
 
 // The faces to copy: face parameters (src/face/params.js).
 export const FACES = [
@@ -59,11 +59,16 @@ const ROUNDS = 5, SHOW = 1.6, COPY = 4;
 
 export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.random }) {
   const kit = createKit({ host, face, name: 'copy-me' });
-  const text = kit.label();
-  kit.bar(['↺', () => newRun()], ['✕', () => events.exit?.()]);
+  const hud = kit.hud({
+    icon: '🪞', title: 'Copy me',
+    stats: [['round', 'Round'], ['last', 'Last'], ['total', 'Total']],
+    buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
+  });
+  const text = kit.label({ top: '64px', left: '110px', right: '10px' });
+  const INTRO = 'The face pulls a face. Copy it with yours on the front camera within 4 seconds. Your closest moment scores up to 100. Five rounds.';
 
   // Big words under the face, and a meter of how close you are.
-  const big = kit.label({ top: 'auto', bottom: '90px', left: '0', right: '0', textAlign: 'center', font: 'bold 26px system-ui' });
+  const big = kit.label({ top: 'auto', bottom: '84px', font: `28px ${DISPLAY}` });
   const meter = document.createElement('div');
   Object.assign(meter.style, {
     position: 'fixed', left: '15%', right: '15%', bottom: '60px', height: '12px', borderRadius: '6px',
@@ -78,14 +83,14 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
   const mirror = document.createElement('canvas');
   mirror.width = 120; mirror.height = 160;
   Object.assign(mirror.style, {
-    position: 'fixed', left: '12px', top: '46px', width: '90px', height: '120px', borderRadius: '10px',
+    position: 'fixed', left: '12px', top: '62px', width: '90px', height: '120px', borderRadius: '10px',
     border: '1px solid #6af8', background: 'rgba(0, 0, 0, 0.5)', transform: 'scaleX(-1)', zIndex: '4', pointerEvents: 'none',
   });
   kit.add(mirror);
   const mg = mirror.getContext('2d');
 
   let round = 0, total = 0, scores = [];
-  let phase = 'wait';   // 'wait' (camera) | 'show' | 'copy' | 'result' | 'over'
+  let phase = 'idle';   // 'idle' (card) | 'wait' (camera) | 'show' | 'copy' | 'result' | 'over'
   let target = null, bestNow = 0, phaseT = 0, live = 0;
   let order = [];
   let raf = 0, last = performance.now();
@@ -99,7 +104,9 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
   addEventListener('resize', layout);
 
   function newRun() {
+    kit.closeScreen();
     round = 0; total = 0; scores = [];
+    hud.set('round', `0/${ROUNDS}`); hud.set('last', '–'); hud.set('total', 0);
     order = [...FACES].sort(() => rng() - 0.5).slice(0, ROUNDS);
     act.pose?.(null);
     act.mood?.('neutral', 1, 1e9);
@@ -121,11 +128,13 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
     phase = 'show'; phaseT = 0; bestNow = 0;
     act.pose?.(Object.fromEntries(KEYS.map((k) => [k, target.params[k] ?? 0])));
     big.textContent = `${target.icon} ${target.name}`;
-    text.textContent = `Round ${round}/${ROUNDS} · watch`;
+    text.textContent = 'Watch…';
+    hud.set('round', `${round}/${ROUNDS}`);
     kit.tone(660, 0.12);
   }
 
   function step(dt) {
+    if (phase === 'idle') return;
     phaseT += dt;
     const seen = act.tracked?.() ?? { found: false, values: {} };
     drawMirror(seen.video);
@@ -145,7 +154,7 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
     if (phase === 'copy') {
       bestNow = Math.max(bestNow, live);
       const left = Math.ceil(COPY - phaseT);
-      text.textContent = `Round ${round}/${ROUNDS} · copy it! ${left}`;
+      text.textContent = `Copy it! ${left}`;
       fill.style.width = `${live}%`;
       fill.style.background = live > 75 ? '#4caf50' : live > 45 ? '#f5c400' : '#6af';
       if (!seen.found) big.textContent = 'Where are you?';
@@ -167,16 +176,25 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
     act.mood?.(good ? 'joy' : bestNow >= 40 ? 'surprise' : 'sadness', 1, 1.5);
     kit.tone(good ? 1046 : 330, 0.25, good ? 'sine' : 'triangle');
     big.textContent = `${bestNow} ${good ? '🎉' : bestNow >= 40 ? '👍' : '🙈'}`;
-    text.textContent = `Round ${round}/${ROUNDS} · total ${total}`;
+    text.textContent = '';
+    hud.set('last', bestNow);
+    hud.set('total', total);
   }
 
   function finish() {
     phase = 'over';
-    const best = kit.best(total);
+    const result = kit.record(total, scores.join(' · '));
     act.mood?.(total >= 350 ? 'joy' : 'neutral', 1, 1e9);
-    big.textContent = `${total} / ${ROUNDS * 100}`;
-    text.textContent = `${scores.join(' · ')} · best ${best} · ↺ to play again`;
+    act.track?.(false);
+    big.textContent = '';
+    text.textContent = '';
     fill.style.width = '0%';
+    setTimeout(() => {
+      if (phase !== 'over') return;
+      kit.screen({ icon: '🪞', title: 'Copy me', score: total, scoreLabel: `Out of ${ROUNDS * 100}`, result,
+        sub: `Rounds: ${scores.join(' · ')}`, onPlay: newRun, onExit: () => events.exit?.() });
+      if (result.isBest) kit.tone(1046, 0.4);
+    }, 900);
   }
 
   function drawMirror(video) {
@@ -197,7 +215,7 @@ export function createCopyMe({ host, face, events = {}, act = {}, rng = Math.ran
   }
 
   layout();
-  newRun();
+  kit.screen({ icon: '🪞', title: 'Copy me', sub: INTRO, onPlay: newRun, onExit: () => events.exit?.() });
   raf = requestAnimationFrame(frame);
 
   return {

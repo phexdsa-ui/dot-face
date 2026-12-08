@@ -15,11 +15,44 @@
 // act:    { mood(name, intensity, seconds), tint(regions | null, rgb, mix) } from overlay.html
 // events: { exit() }
 
-import { createKit } from './kit.js';
+import { createKit, DISPLAY } from './kit.js';
 import { REGIONS } from '../src/face/regions.js';
 
 const heads = []; // a picture of the face per mood (data URL), kept for the next game
 let plainHead = ''; // the face without a mood, in white
+
+// The streak's coins: one head of a colour stands for this many taps.
+export const TIERS = [
+  { n: 100, color: '#ffd700' },
+  { n: 50, color: '#ff4fa3' },
+  { n: 20, color: '#b388eb' },
+  { n: 10, color: '#4fd1ff' },
+  { n: 5, color: '#5ef0a0' },
+];
+const tintCache = new Map(); // tier -> data URL (the plain head in its colour)
+function tinted(tier) {
+  if (!plainHead) return '';
+  const key = `${tier.n}:${plainHead.length}`;
+  if (tintCache.has(key)) return tintCache.get(key);
+  // Drawn once the plain picture has loaded; until then the plain one shows.
+  tintCache.set(key, plainHead);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    // The dots (bright) take the colour; the dark patch stays dark.
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = tier.color;
+    g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(img, 0, 0);
+    tintCache.set(key, c.toDataURL('image/png'));
+  };
+  img.src = plainHead;
+  return plainHead;
+}
 
 export const MOODS = [
   { name: 'joy', icon: '😊', color: '#f5c400', freq: 523 },
@@ -45,61 +78,101 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     background: 'radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.55) 0, rgba(0, 0, 0, 0.35) 45%, rgba(0, 0, 0, 0.15) 75%)' });
   host.prepend(shade);
   kit.adopt(shade);
-  const text = kit.label();
-  // The streak: a number, then a row of heads (the latest ones).
-  const counter = kit.label({ top: '42px', font: 'bold 18px system-ui', display: 'flex', alignItems: 'center', gap: '2px', flexWrap: 'wrap' });
-  const MAX_HEADS = 14;
-  let streak = 0, bestStreak = 0;
+  const hud = kit.hud({
+    icon: '🧠', title: 'Memory',
+    stats: [['round', 'Round'], ['streak', 'Streak'], ['best', 'Best streak']],
+    buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
+  });
+  // The streak as heads, under the bar: like coins, a coloured head stands
+  // for 100, 50, 20, 10 or 5 taps, a plain white one for each tap left over.
+  // A tap on a white head peeks at its mood; on a coloured one, shows its worth.
+  const row = document.createElement('div');
+  Object.assign(row.style, {
+    position: 'fixed', left: '0', right: '0', top: '58px', display: 'flex', justifyContent: 'center', alignItems: 'center',
+    gap: '3px', flexWrap: 'wrap', padding: '0 10px', zIndex: '4', pointerEvents: 'none', minHeight: '40px',
+  });
+  kit.add(row);
+  const text = kit.label({ top: '104px' });
+  let streak = 0, bestStreak = 0, taps = []; // taps: the moods of the streak's last taps
   try { bestStreak = Number(localStorage.getItem('dotface:best:mood-memory-streak')) || 0; } catch { /* no storage */ }
-  const showStreak = () => {
+  const HEAD = 34;
+  const showStreak = (added = false) => {
     if (streak > bestStreak) {
       bestStreak = streak;
       try { localStorage.setItem('dotface:best:mood-memory-streak', String(bestStreak)); } catch { /* no storage */ }
     }
-    number.textContent = String(streak);
-    number.style.color = streak >= 10 ? '#ffb347' : streak >= 5 ? '#ffd166' : '#fff';
-    bestEl.textContent = `best ${bestStreak}`;
-    if (!streak) row.textContent = '';
+    hud.set('streak', streak);
+    hud.set('best', bestStreak);
+    drawRow(added);
   };
-  const number = document.createElement('b');
-  number.style.minWidth = '28px';
-  const row = document.createElement('span');
-  Object.assign(row.style, { display: 'flex', gap: '1px', alignItems: 'center' });
-  const bestEl = document.createElement('span');
-  Object.assign(bestEl.style, { font: '12px system-ui', opacity: '0.7', marginLeft: '6px' });
-  counter.append(number, row, bestEl);
-  // One more head on the row, for a correct tap of mood i: plain and white;
-  // a tap on it peeks at the mood for a moment.
-  const HEAD = '34px';
-  const plain = (el) => {
-    if (plainHead) { el.src = plainHead; el.style.filter = ''; } else el.style.filter = 'grayscale(1) brightness(2.2)';
-  };
-  const addHead = (i) => {
+  const headEl = (src, size = HEAD) => {
     const el = document.createElement('img');
-    Object.assign(el.style, {
-      width: HEAD, height: HEAD, borderRadius: '50%', pointerEvents: 'auto', background: 'rgba(6, 10, 20, 0.85)',
-      transition: 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)', transform: 'scale(0.2)',
-    });
     el.alt = '';
-    el.src = plainHead || heads[i] || '';
-    plain(el);
-    let back = 0;
-    el.addEventListener('pointerdown', (e) => e.stopPropagation());
-    el.addEventListener('pointerup', (e) => {
-      e.stopPropagation();
-      clearTimeout(back);
-      if (heads[i]) { el.src = heads[i]; el.style.filter = ''; }
-      el.title = MOODS[i].icon;
-      el.style.transform = 'scale(1.35)';
-      el.style.boxShadow = `0 0 12px ${MOODS[i].color}`;
-      back = setTimeout(() => { plain(el); el.style.transform = 'scale(1)'; el.style.boxShadow = ''; }, 1100);
-    });
-    row.append(el);
-    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transform = 'scale(1)'; }));
-    while (row.children.length > MAX_HEADS) row.firstChild.remove();
+    Object.assign(el.style, { width: `${size}px`, height: `${size}px`, borderRadius: '50%', display: 'block' });
+    if (src) el.src = src; else el.style.filter = 'grayscale(1) brightness(2.2)';
+    return el;
   };
-  kit.bar(['↺', () => newRun()], ['✕', () => events.exit?.()]);
-
+  function drawRow(added = false) {
+    const old = row.children.length;
+    row.textContent = '';
+    let left = streak;
+    const coins = [];
+    for (const tier of TIERS) while (left >= tier.n && tier.n > 1) { coins.push(tier); left -= tier.n; }
+    for (const tier of coins) {
+      const wrap = document.createElement('span');
+      Object.assign(wrap.style, { position: 'relative', pointerEvents: 'auto', transition: 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)' });
+      const img = headEl(tinted(tier));
+      img.style.boxShadow = `0 0 10px ${tier.color}, inset 0 0 0 2px ${tier.color}`;
+      const badge = document.createElement('b');
+      badge.textContent = String(tier.n);
+      Object.assign(badge.style, {
+        position: 'absolute', right: '-4px', bottom: '-4px', font: `11px ${DISPLAY}`, color: '#120d2c',
+        background: tier.color, borderRadius: '8px', padding: '1px 4px', lineHeight: '1.2',
+      });
+      wrap.append(img, badge);
+      row.append(wrap);
+    }
+    // The singles: the streak's last taps, each a plain head that can be peeked at.
+    const singles = taps.slice(taps.length - left);
+    singles.forEach((i) => {
+      const el = headEl(plainHead);
+      el.style.pointerEvents = 'auto';
+      el.style.background = 'rgba(6, 10, 20, 0.85)';
+      el.style.transition = 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)';
+      let back = 0;
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        clearTimeout(back);
+        if (heads[i]) { el.src = heads[i]; el.style.filter = ''; }
+        el.style.transform = 'scale(1.35)';
+        el.style.boxShadow = `0 0 12px ${MOODS[i].color}`;
+        back = setTimeout(() => {
+          if (plainHead) el.src = plainHead; else el.style.filter = 'grayscale(1) brightness(2.2)';
+          el.style.transform = ''; el.style.boxShadow = '';
+        }, 1100);
+      });
+      row.append(el);
+    });
+    // The newest head pops in; a new coin pops bigger.
+    const last = row.lastElementChild;
+    if (added && last) {
+      const grew = row.children.length < old || left === 0;
+      const target = left === 0 ? row.children[coins.length - 1] : last;
+      if (target) {
+        target.style.transform = grew && left === 0 ? 'scale(1.8)' : 'scale(0.2)';
+        requestAnimationFrame(() => requestAnimationFrame(() => { target.style.transform = ''; }));
+      }
+    }
+  }
+  const addHead = (i) => {
+    taps.push(i);
+    if (taps.length > 200) taps.shift();
+    showStreak(true);
+    if (streak % 5 === 0) { // a new coin
+      kit.tone(880, 0.1); setTimeout(() => kit.tone(1320, 0.18), 90);
+    }
+  };
   const buttons = MOODS.map((m, i) => {
     const b = kit.roundButton(m.icon, () => tap(i), 64);
     Object.assign(b.style, {
@@ -165,10 +238,13 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     resolve(out.toDataURL('image/png'));
   }), 0));
   function newRun() {
+    kit.closeScreen();
     clear();
     buttons.forEach((_, i) => light(i, false));
     seq = [];
     streak = 0;
+    taps = [];
+    hud.set('round', 0);
     showStreak();
     mood('neutral');
     text.textContent = 'Watch the face, then copy its moods';
@@ -181,7 +257,8 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     seq.push(Math.floor(rng() * MOODS.length));
     pos = 0;
     phase = 'show';
-    text.textContent = `Round ${seq.length} · watch…`;
+    hud.set('round', seq.length);
+    text.textContent = 'Watch…';
     // Faster as it grows, but never too fast for the face to change.
     const on = Math.max(380, 800 - seq.length * 35), off = Math.max(160, 300 - seq.length * 12);
     let t = 500;
@@ -194,7 +271,7 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     });
     later(() => {
       phase = 'input';
-      text.textContent = `Round ${seq.length} · your turn (0/${seq.length})`;
+      text.textContent = `Your turn 0/${seq.length}`;
     }, t);
   }
 
@@ -208,11 +285,10 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     pos++;
     streak++;
     addHead(i);
-    showStreak();
-    text.textContent = `Round ${seq.length} · your turn (${pos}/${seq.length})`;
+    text.textContent = `Your turn ${pos}/${seq.length}`;
     if (pos === seq.length) {
       phase = 'show';
-      later(() => { act.mood?.('joy', 1, 1e9); act.tint?.(null); text.textContent = `Round ${seq.length} done!`; }, 300);
+      later(() => { act.mood?.('joy', 1, 1e9); act.tint?.(null); text.textContent = `Round ${seq.length} done!`; kit.tone(1046, 0.15); }, 300);
       later(nextRound, 1300);
     }
   }
@@ -222,19 +298,25 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     kit.tone(140, 0.5, 'sawtooth', 0.08);
     mood('sadness', 1);
     const lost = streak;
-    streak = 0;
-    showStreak();
     const score = seq.length - 1;
-    const best = kit.best(score);
-    // Show what it should have been.
+    const result = kit.record(score, `${lost} taps in a row`);
+    // Show what it should have been, then the card.
     const right = seq[pos];
     later(() => light(right, true), 250);
     later(() => light(right, false), 1100);
-    text.textContent = `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}. ${score} round${score === 1 ? '' : 's'} · best ${best} · streak was ${lost} · ↺ to play again`;
+    text.textContent = `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}`;
+    later(() => {
+      kit.screen({ icon: '🧠', title: 'Mood memory', score, scoreLabel: 'Rounds', result,
+        sub: `It was ${MOODS[right].icon}, not ${MOODS[wrong].icon} · ${lost} taps in a row`, onPlay: newRun, onExit: () => events.exit?.() });
+      if (result.isBest) kit.tone(1046, 0.4);
+    }, 1700);
   }
 
   layout();
-  newRun();
+  showStreak();
+  mood('neutral');
+  kit.screen({ icon: '🧠', title: 'Mood memory', onPlay: newRun, onExit: () => events.exit?.(),
+    sub: 'The face shows a row of moods. Tap them back in order. One more every round. Your streak builds up in heads: coloured ones are worth 5, 10, 20, 50 and 100.' });
 
   return {
     stop() {
