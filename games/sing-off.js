@@ -13,7 +13,7 @@
 // events: { exit() }
 // openMic: async () => MediaStream (tests pass a fake; default getUserMedia)
 
-import { createKit } from './kit.js';
+import { createKit, DISPLAY } from './kit.js';
 
 const NOTES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 export const noteName = (hz) => {
@@ -59,11 +59,16 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
   const kit = createKit({ host, face, name: 'sing-off' });
   const canvas = kit.canvas();
   const g = canvas.getContext('2d');
-  const text = kit.label();
+  const text = kit.label({ top: 'auto', bottom: '18px' });
   let rangeIx = 1;
   try { rangeIx = Math.min(2, Math.max(0, Number(localStorage.getItem('dotface:singoff:range') ?? 1))); } catch { /* no storage */ }
-  const bar = kit.bar(['⇅', () => nextRange()], ['↺', () => newRun()], ['✕', () => events.exit?.()]);
-  const rangeButton = bar.firstChild;
+  const hud = kit.hud({
+    icon: '🎶', title: 'Sing-off',
+    stats: [['walls', 'Walls'], ['hearts', 'Lives'], ['voice', 'Voice'], ['note', 'Note']],
+    buttons: [['⇅', () => nextRange()], ['↺', () => newRun()], ['✕', () => events.exit?.()]],
+  });
+  const INTRO = 'Sing to fly the face: higher goes up, lower goes down, quiet sinks. Hold the note of each gap to fly through the walls. ⇅ picks a low, mid or high voice.';
+  let shownHearts = -1;
 
   let W = 0, H = 0, fw = 60;
   let y = 0, vy = 0;            // the face's height (centre, CSS px)
@@ -92,7 +97,7 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
     try { localStorage.setItem('dotface:singoff:range', String(rangeIx)); } catch { /* no storage */ }
     showRange();
   }
-  const showRange = () => { rangeButton.textContent = range().name[0]; rangeButton.title = `${range().name} voice`; };
+  const showRange = () => hud.set('voice', range().name);
 
   async function startMic() {
     if (stream) return true;
@@ -116,6 +121,7 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
   }
 
   async function newRun() {
+    kit.closeScreen();
     fit();
     walls = []; score = 0; hearts = 3; t = 0; nextWall = 2.5; hurtUntil = 0;
     y = H * 0.6; vy = 0;
@@ -124,6 +130,7 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
     text.textContent = 'Opening the microphone…';
     if (!(await startMic())) return;
     over = false;
+    text.textContent = '';
   }
 
   function listen() {
@@ -191,7 +198,17 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
     act.bump?.(side, 1);
     kit.tone(140, 0.3, 'square', 0.07);
     act.mood?.(hearts > 0 ? 'fear' : 'sadness', 1, 1e9);
-    if (hearts <= 0) { over = true; best = kit.best(score); }
+    if (hearts <= 0) {
+      over = true;
+      const result = kit.record(score, `${range().name} voice`);
+      best = result.best;
+      setTimeout(() => {
+        if (!over || hearts > 0) return;
+        kit.screen({ icon: '🎶', title: 'Sing-off', score, scoreLabel: 'Walls', result, sub: `${range().name} voice`,
+          onPlay: newRun, onExit: () => events.exit?.() });
+        if (result.isBest) kit.tone(1046, 0.4);
+      }, 1100);
+    }
   }
 
   function draw() {
@@ -227,12 +244,16 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
     }
     // The note you sing, by the face.
     if (hz) {
-      g.fillStyle = '#fff'; g.font = 'bold 14px system-ui';
+      g.fillStyle = '#fff'; g.font = `16px ${DISPLAY}`;
       g.fillText(noteName(hz), W * 0.28 + fw * 0.55, y);
     }
-    text.textContent = over
-      ? (hearts <= 0 ? `${score} walls · best ${best} · ↺ to sing again` : text.textContent)
-      : `${'❤️'.repeat(hearts)}${'🖤'.repeat(3 - hearts)}  ${score} walls · ${range().name} voice · sing high or low`;
+    hud.set('walls', score);
+    hud.set('note', hz ? noteName(hz) : '–');
+    if (hearts !== shownHearts) {
+      shownHearts = hearts;
+      const h = Math.max(0, hearts);
+      hud.html('hearts', `<span style="color:#ff4f6d">${'♥'.repeat(h)}</span><span style="color:#ffffff40">${'♥'.repeat(3 - h)}</span>`);
+    }
   }
 
   function frame(now) {
@@ -246,7 +267,9 @@ export function createSingOff({ host, face, events = {}, act = {}, openMic, rng 
   }
 
   showRange();
-  newRun();
+  fit();
+  y = H * 0.6;
+  kit.screen({ icon: '🎶', title: 'Sing-off', sub: INTRO, onPlay: newRun, onExit: () => events.exit?.() });
   raf = requestAnimationFrame(frame);
 
   return {

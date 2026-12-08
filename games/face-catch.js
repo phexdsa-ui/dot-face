@@ -17,7 +17,7 @@
 // act:    { mood(name, intensity, seconds), kick(u, v, strength) } from overlay.html
 // events: { exit() }
 
-import { createKit } from './kit.js';
+import { createKit, DISPLAY } from './kit.js';
 
 export const SHIELD = 5;  // seconds of immunity after landing
 export const multiplierFor = (streak) => (streak >= 35 ? 5 : streak >= 20 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1);
@@ -26,8 +26,14 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   const kit = createKit({ host, face, name: 'face-catch' });
   const canvas = kit.canvas();
   const g = canvas.getContext('2d');
-  const text = kit.label();
-  kit.bar(['↺', () => newRun()], ['✕', () => events.exit?.()]);
+  const hint = kit.label();
+  const hud = kit.hud({
+    icon: '🌠', title: 'Catch',
+    stats: [['score', 'Score'], ['streak', 'Streak'], ['mult', 'Bonus'], ['hearts', 'Lives'], ['kick', 'Kick']],
+    buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
+  });
+  const INTRO = 'Tilt or drag to catch the bright dots. Dodge the red stars. Flick up to kick: the face flies, and red stars bounce off it for 5 s after it lands.';
+  const startScreen = () => kit.screen({ icon: '🌠', title: 'Face catch', sub: INTRO, onPlay: newRun, onExit: () => events.exit?.() });
 
   let W = 0, H = 0, base = 60;
   let x = 0, vx = 0, size = 1;   // face centre x, its speed, its growth (1 = start)
@@ -35,8 +41,9 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   let tilt = 0;                 // -1..1 from the phone's tilt
   let drops = [];               // { x, y, vx, vy, r, bad, hue, spin }
   let score = 0, caught = 0, streak = 0, missed = 0, bestStreak = 0, hearts = 3, best = kit.best(0);
-  let t = 0, nextDrop = 0, over = false, overAt = 0;
+  let t = 0, nextDrop = 0, over = true;
   let raf = 0, last = performance.now();
+  let shownHearts = -1;
   let surprised = false;        // the face opened wide for a coming dot
   let pops = [];                // bursts and floating scores { x, y, t, bad, hue, label }
   // The kick: flying (h is the face's height above its ground place), then a shield.
@@ -59,6 +66,8 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   const multiplier = () => multiplierFor(streak);
 
   function newRun() {
+    kit.closeScreen();
+    hint.textContent = '';
     fit();
     x = W / 2; vx = 0; size = 1;
     drops = []; pops = [];
@@ -69,7 +78,6 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
 
   // ---------- steering, and the flick that kicks ----------
   canvas.addEventListener('pointerdown', (e) => {
-    if (over && performance.now() - overAt > 800) { newRun(); return; }
     press = { x: e.clientX, y: e.clientY, t: performance.now() };
     target = e.clientX;
     canvas.setPointerCapture?.(e.pointerId);
@@ -223,8 +231,14 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     act.mood?.(hearts > 0 ? 'anger' : 'sadness', 1, hearts > 0 ? 1.5 : 1e9);
     if (hearts <= 0) {
       over = true;
-      overAt = performance.now();
-      best = kit.best(score);
+      const result = kit.record(score, `${caught} caught · streak ${bestStreak}`);
+      best = result.best;
+      setTimeout(() => {
+        if (!over) return;
+        kit.screen({ icon: '🌠', title: 'Face catch', score, result, sub: `${caught} caught · best streak ${bestStreak}`,
+          onPlay: newRun, onExit: () => events.exit?.() });
+        if (result.isBest) kit.tone(1046, 0.4);
+      }, 1100);
     }
   }
 
@@ -277,7 +291,9 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
         const k = p.t / 0.9;
         g.globalAlpha = Math.max(0, 1 - k);
         g.fillStyle = `hsl(${p.hue}, 100%, 70%)`;
-        g.font = `bold ${p.big ? 28 : 16}px system-ui`;
+        g.font = `${p.big ? 30 : 18}px ${DISPLAY}`;
+        g.lineWidth = 4; g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        g.strokeText(p.label, p.x, p.y - k * 40);
         g.textAlign = 'center';
         g.fillText(p.label, p.x, p.y - k * 40);
         g.globalAlpha = 1;
@@ -288,25 +304,17 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
       g.lineWidth = 2;
       g.beginPath(); g.arc(p.x, p.y, 6 + k * 30, 0, Math.PI * 2); g.stroke();
     }
-    // Score, streak and multiplier, top left; the kick's state under them.
-    g.textAlign = 'left';
-    g.shadowColor = 'rgba(0, 0, 0, 0.8)'; g.shadowBlur = 4; // readable over any app
-    if (!over) {
-      g.fillStyle = '#fff';
-      g.font = 'bold 26px system-ui';
-      g.fillText(String(score), 14, 72);
-      const m = multiplier();
-      g.font = '15px system-ui';
-      g.fillStyle = m > 1 ? `hsl(${40 - m * 8}, 100%, 65%)` : 'rgba(205, 221, 238, 0.9)';
-      g.fillText(`streak ${streak}  ×${m}`, 14, 96);
-      g.fillStyle = 'rgba(205, 221, 238, 0.8)';
-      g.font = '13px system-ui';
-      g.fillText(fly ? '🛡 flying' : shielded() ? `🛡 ${Math.ceil(shieldUntil - t)} s` : '⤴ flick up to kick', 14, 118);
+    // The stats live in the top bar.
+    const m = multiplier();
+    hud.set('score', score);
+    hud.set('streak', streak);
+    hud.set('mult', `×${m}`);
+    if (hearts !== shownHearts) {
+      shownHearts = hearts;
+      const h = Math.max(0, hearts);
+      hud.html('hearts', `<span style="color:#ff4f6d">${'♥'.repeat(h)}</span><span style="color:#ffffff40">${'♥'.repeat(3 - h)}</span>`);
     }
-    g.shadowBlur = 0;
-    text.textContent = over
-      ? `Score ${score} · ${caught} caught · best streak ${bestStreak} · best ${best} · tap to play again`
-      : `${'❤️'.repeat(hearts)}${'🖤'.repeat(3 - hearts)}`;
+    hud.set('kick', fly ? '🛡' : shielded() ? `🛡${Math.ceil(shieldUntil - t)}` : '⤴');
   }
 
   function frame(now) {
@@ -321,7 +329,9 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     draw();
   }
 
-  newRun();
+  fit();
+  x = W / 2;
+  startScreen();
   raf = requestAnimationFrame(frame);
 
   return {

@@ -352,6 +352,7 @@ public class OverlayService extends Service {
         if (p.endsWith(".json")) return "application/json";
         if (p.endsWith(".css")) return "text/css";
         if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".ttf")) return "font/ttf";
         if (p.endsWith(".jpg")) return "image/jpeg";
         return "application/octet-stream";
     }

@@ -59,11 +59,15 @@ const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min,
 
 export function createDotSculpt({ host, face, events = {}, act = {}, app = null, rng = Math.random }) {
   const kit = createKit({ host, face, name: 'dot-sculpt' });
-  const text = kit.label({ top: 'auto', bottom: '22px', right: '12px', textAlign: 'center' });
+  const text = kit.label({ top: 'auto', bottom: '22px' });
   const say = (s) => { text.textContent = s; };
   const HINT = 'Drag a part of the face to mould it';
   say(HINT);
-  kit.bar(['🎲', () => silly()], ['↺', () => reset()], ['📸', () => save()], ['✕', () => events.exit?.()]);
+  const hud = kit.hud({
+    icon: '🗿', title: 'Sculpt', stats: [['part', 'Moulding']],
+    buttons: [['🎲', () => silly()], ['↺', () => reset()], ['📸', () => save()], ['✕', () => events.exit?.()]],
+  });
+  hud.set('part', '–');
 
   // Touches land on this see-through cover (the face itself takes none in a game).
   const pad = document.createElement('div');
@@ -100,7 +104,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     mark.style.borderColor = PART_COLOR[part];
     mark.style.color = PART_COLOR[part];
     act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
-    say(`Moulding: ${part}`);
+    hud.set('part', part);
+    say('');
   });
   pad.addEventListener('pointermove', (e) => {
     if (!grab) return;
