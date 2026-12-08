@@ -1,16 +1,25 @@
 // Mood memory: the face shows a row of moods, one after the other, and you
 // tap them back in the same order on the ring of mood buttons around it.
 // Every round the row grows by one and plays a little faster. One wrong tap
-// ends the run; the best run is kept.
+// ends the run; the best run is kept. The face's dots take the colour of the
+// mood it shows. The streak counts correct taps in a row, over rounds: a
+// number and a row of little plain white heads, one per tap. Tap a head to
+// peek: for a moment it shows the mood that tap was, in its colour (pictures
+// of the big face, taken the first time it shows each mood). The best
+// streak is kept too.
 //
 //   const game = createMoodMemory({ host, face, events, act });
 //   game.stop();
 //
 // face:   the element holding the dot face (the game centres and sizes it)
-// act:    { mood(name, intensity, seconds) } from overlay.html, sets the face's expression
+// act:    { mood(name, intensity, seconds), tint(regions | null, rgb, mix) } from overlay.html
 // events: { exit() }
 
 import { createKit } from './kit.js';
+import { REGIONS } from '../src/face/regions.js';
+
+const heads = []; // a picture of the face per mood (data URL), kept for the next game
+let plainHead = ''; // the face without a mood, in white
 
 export const MOODS = [
   { name: 'joy', icon: '😊', color: '#f5c400', freq: 523 },
@@ -23,7 +32,13 @@ export const MOODS = [
 
 export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math.random }) {
   const kit = createKit({ host, face, name: 'mood-memory' });
-  const mood = (name, intensity = 1) => act.mood?.(name, intensity, 1e9);
+  const rgbOf = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+  // The face pulls a mood, its dots in that mood's colour (neutral: its own).
+  const mood = (name, intensity = 1) => {
+    act.mood?.(name, intensity, 1e9);
+    const m = MOODS.find((x) => x.name === name);
+    act.tint?.(m ? REGIONS : null, m ? rgbOf(m.color) : undefined, 0.85);
+  };
   // A soft dark patch behind the ring, so it reads over any app.
   const shade = document.createElement('div');
   Object.assign(shade.style, { position: 'fixed', inset: '0', pointerEvents: 'none',
@@ -31,6 +46,58 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   host.prepend(shade);
   kit.adopt(shade);
   const text = kit.label();
+  // The streak: a number, then a row of heads (the latest ones).
+  const counter = kit.label({ top: '42px', font: 'bold 18px system-ui', display: 'flex', alignItems: 'center', gap: '2px', flexWrap: 'wrap' });
+  const MAX_HEADS = 14;
+  let streak = 0, bestStreak = 0;
+  try { bestStreak = Number(localStorage.getItem('dotface:best:mood-memory-streak')) || 0; } catch { /* no storage */ }
+  const showStreak = () => {
+    if (streak > bestStreak) {
+      bestStreak = streak;
+      try { localStorage.setItem('dotface:best:mood-memory-streak', String(bestStreak)); } catch { /* no storage */ }
+    }
+    number.textContent = String(streak);
+    number.style.color = streak >= 10 ? '#ffb347' : streak >= 5 ? '#ffd166' : '#fff';
+    bestEl.textContent = `best ${bestStreak}`;
+    if (!streak) row.textContent = '';
+  };
+  const number = document.createElement('b');
+  number.style.minWidth = '28px';
+  const row = document.createElement('span');
+  Object.assign(row.style, { display: 'flex', gap: '1px', alignItems: 'center' });
+  const bestEl = document.createElement('span');
+  Object.assign(bestEl.style, { font: '12px system-ui', opacity: '0.7', marginLeft: '6px' });
+  counter.append(number, row, bestEl);
+  // One more head on the row, for a correct tap of mood i: plain and white;
+  // a tap on it peeks at the mood for a moment.
+  const HEAD = '34px';
+  const plain = (el) => {
+    if (plainHead) { el.src = plainHead; el.style.filter = ''; } else el.style.filter = 'grayscale(1) brightness(2.2)';
+  };
+  const addHead = (i) => {
+    const el = document.createElement('img');
+    Object.assign(el.style, {
+      width: HEAD, height: HEAD, borderRadius: '50%', pointerEvents: 'auto', background: 'rgba(6, 10, 20, 0.85)',
+      transition: 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)', transform: 'scale(0.2)',
+    });
+    el.alt = '';
+    el.src = plainHead || heads[i] || '';
+    plain(el);
+    let back = 0;
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
+      clearTimeout(back);
+      if (heads[i]) { el.src = heads[i]; el.style.filter = ''; }
+      el.title = MOODS[i].icon;
+      el.style.transform = 'scale(1.35)';
+      el.style.boxShadow = `0 0 12px ${MOODS[i].color}`;
+      back = setTimeout(() => { plain(el); el.style.transform = 'scale(1)'; el.style.boxShadow = ''; }, 1100);
+    });
+    row.append(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transform = 'scale(1)'; }));
+    while (row.children.length > MAX_HEADS) row.firstChild.remove();
+  };
   kit.bar(['↺', () => newRun()], ['✕', () => events.exit?.()]);
 
   const buttons = MOODS.map((m, i) => {
@@ -57,8 +124,8 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
 
   const light = (i, on) => {
     const b = buttons[i], m = MOODS[i];
-    b.style.background = on ? m.color : 'rgba(8, 14, 28, 0.8)';
-    b.style.boxShadow = on ? `0 0 22px ${m.color}` : '';
+    b.style.background = on ? `${m.color}66` : 'rgba(8, 14, 28, 0.8)';
+    b.style.boxShadow = on ? `0 0 26px ${m.color}, 0 0 0 3px ${m.color}` : '';
     b.style.transform = on ? 'scale(1.18)' : '';
   };
 
@@ -69,12 +136,44 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   const later = (fn, ms) => timers.push(setTimeout(fn, ms));
   const clear = () => { timers.forEach(clearTimeout); timers = []; };
 
+  // ---------- the heads ----------
+  // A picture of the face as it is now, the head cut out round, in one colour.
+  // The face's canvas only holds a picture while a frame is drawn, so it is
+  // read in an animation frame queued after the renderer's.
+  const snap = (color) => new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => {
+    const src = face.querySelector('canvas');
+    const dots = document.createElement('canvas');
+    dots.width = dots.height = 128;
+    const d = dots.getContext('2d');
+    if (src?.width) {
+      // The head fills about the middle 48% x 64% of the face's box.
+      const sw = src.width * 0.6, sh = src.height * 0.7, sx = src.width * 0.2, sy = src.height * 0.16;
+      const k = 120 / Math.max(sw, sh);
+      d.drawImage(src, sx, sy, sw, sh, (128 - sw * k) / 2, (128 - sh * k) / 2 + 2, sw * k, sh * k);
+      d.globalCompositeOperation = 'source-atop'; // every dot in the mood's colour
+      d.fillStyle = color;
+      d.fillRect(0, 0, 128, 128);
+    }
+    // On a dark round patch, the dots thickened, so the tiny head reads on any app.
+    const out = document.createElement('canvas');
+    out.width = out.height = 128;
+    const g = out.getContext('2d');
+    g.fillStyle = 'rgba(6, 10, 20, 0.85)';
+    g.beginPath(); g.arc(64, 64, 62, 0, Math.PI * 2); g.fill();
+    g.globalCompositeOperation = 'lighter';
+    for (const [ox, oy] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [0, 0]]) g.drawImage(dots, ox, oy); // thicker dots
+    resolve(out.toDataURL('image/png'));
+  }), 0));
   function newRun() {
     clear();
     buttons.forEach((_, i) => light(i, false));
     seq = [];
+    streak = 0;
+    showStreak();
     mood('neutral');
     text.textContent = 'Watch the face, then copy its moods';
+    // The plain white head, once, while the face rests before the first round.
+    if (!plainHead) later(() => snap('#ffffff').then((url) => { plainHead ||= url; }), 900);
     later(nextRound, 1200);
   }
 
@@ -88,6 +187,8 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     let t = 500;
     seq.forEach((i) => {
       later(() => { light(i, true); mood(MOODS[i].name); kit.tone(MOODS[i].freq, on / 1000 * 0.8); }, t);
+      // The first time the face holds this mood, a picture of it for the streak.
+      if (!heads[i]) later(() => { if (!heads[i]) snap(MOODS[i].color).then((url) => { heads[i] ??= url; }); }, t + on - 40);
       later(() => { light(i, false); mood('neutral', 0.6); }, t + on);
       t += on + off;
     });
@@ -105,10 +206,13 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     kit.tone(MOODS[i].freq, 0.18);
     mood(MOODS[i].name);
     pos++;
+    streak++;
+    addHead(i);
+    showStreak();
     text.textContent = `Round ${seq.length} · your turn (${pos}/${seq.length})`;
     if (pos === seq.length) {
       phase = 'show';
-      later(() => { mood('joy', 1); text.textContent = `Round ${seq.length} done!`; }, 300);
+      later(() => { act.mood?.('joy', 1, 1e9); act.tint?.(null); text.textContent = `Round ${seq.length} done!`; }, 300);
       later(nextRound, 1300);
     }
   }
@@ -117,13 +221,16 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     phase = 'over';
     kit.tone(140, 0.5, 'sawtooth', 0.08);
     mood('sadness', 1);
+    const lost = streak;
+    streak = 0;
+    showStreak();
     const score = seq.length - 1;
     const best = kit.best(score);
     // Show what it should have been.
     const right = seq[pos];
     later(() => light(right, true), 250);
     later(() => light(right, false), 1100);
-    text.textContent = `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}. ${score} round${score === 1 ? '' : 's'} · best ${best} · ↺ to play again`;
+    text.textContent = `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}. ${score} round${score === 1 ? '' : 's'} · best ${best} · streak was ${lost} · ↺ to play again`;
   }
 
   layout();
@@ -132,11 +239,13 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   return {
     stop() {
       clear();
+      phase = 'stopped';
+      act.tint?.(null);
       removeEventListener('resize', layout);
       kit.stop();
     },
     // For tests.
-    get state() { return { phase, seq: [...seq], pos }; },
+    get state() { return { phase, seq: [...seq], pos, streak, heads: heads.filter(Boolean).length, row: row.children.length }; },
     tap,
   };
 }
