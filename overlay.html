@@ -1,0 +1,634 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<script src="test-errors.js"></script>
+<title>dotface overlay</title>
+<!--
+  Only the dot face, for the Android overlay app (android/): no buttons, no
+  text, a dark see-through surface in the shape of the face (camview 'dark'
+  mode) and nothing else. Everything around the face is fully transparent,
+  so the app below shows through.
+
+  Tap the face: it is hit there (dent, sparks, wobble, from impact.js) and
+  reacts (surprise, then pain, then anger if you keep tapping). In the app a
+  flick throws the whole floater across the screen: it bounces off the edges
+  and the face takes each bump. Long press: surprise, and a ring menu opens around the face
+  (in the app, the face first jumps to the middle of the screen). Tap
+  outside the ring to close it. Left alone, the face looks around and drifts
+  between moods.
+
+  The menu (main ring): You (Me: the front camera, the face copies yours;
+  My face: the dots take your shape and colours, with the capture guide;
+  Plain goes back), Mood (every expression), Action (Sing the sample song lip
+  synced; Sleep, a tap wakes it; Wander, app only), Hook (the singer, coming later), Look (a button per dot colour, Darkness),
+  Games (Pool: the table fills the screen and the face is the cue ball),
+  Settings and Close (app only; Close must be held). A group opens its own
+  ring around the main one, which moves a layer in; Back is always at the
+  bottom of the outer ring.
+
+  Settings in the address (all optional):
+    ?dots=N       number of dots (default 20000, lighter on a phone)
+    ?surface=0.5  darkness of the face surface, 0 (none) to 1
+    ?scheme=blue  dot colours: blue, amber, green, rose, white (else the last one picked in the menu)
+    ?idle=0       no looking around and no mood drift
+
+  Talking to the app (android/.../OverlayService.java):
+    app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
+                  dotface.closing()              the ring goes, the window shrinks back
+                  dotface.menu(false)            back to a face filling the window
+                  dotface.walk(vx)               while wandering: -1 (going left) .. 1 (right)
+                  dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
+                  dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
+                  dotface.gameStart(name)        the window fills the screen: start that game (games/)
+    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
+                  Android.game(name), Android.gameOver(),
+                  Android.wander(on), Android.setDarkness(percent)
+  In a plain browser the page does all of it itself.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+               touch-action: none; user-select: none; -webkit-user-select: none;
+               -webkit-tap-highlight-color: transparent; }
+  #face { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  html.menu #face { left: 50%; top: 50%; width: var(--fw); height: calc(var(--fw) * 1.25);
+                    transform: translate(-50%, -50%); }
+  canvas#c { width: 100%; height: 100%; display: block; }
+  #menu { position: fixed; inset: 0; pointer-events: none; }
+  #menu button {
+    position: absolute; width: var(--s, 58px); height: var(--s, 58px);
+    margin: calc(var(--s, 58px) / -2) 0 0 calc(var(--s, 58px) / -2); padding: 0;
+    border-radius: 50%; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.82);
+    color: #cde; font: 10px/1.15 system-ui, sans-serif; pointer-events: none;
+    opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2);
+    transition: transform 0.28s cubic-bezier(.3, 1.5, .6, 1), opacity 0.2s;
+  }
+  #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
+  #menu button.small b { font-size: 15px; line-height: 18px; }
+  #menu button .sw { display: block; width: 24px; height: 24px; margin: 1px auto 2px; border-radius: 50%;
+                     box-shadow: 0 0 8px rgba(255, 255, 255, 0.35); }
+  #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
+  #menu button:not(.small) b:only-child { font-size: 30px; }
+  html.game #menu { display: none; }
+  html.game #face { pointer-events: none; }
+  html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
+  #menu button:active { background: #6af; color: #000; }
+</style>
+<div id="face"><canvas id="c"></canvas></div>
+<div id="menu"></div>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import react from './src/plugins/react.js';
+import impact from './src/plugins/impact.js';
+import colors from './src/plugins/colors.js';
+import camview from './src/plugins/camview.js';
+import lipsync from './src/plugins/lipsync.js';
+import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
+import person from './src/plugins/person.js';
+import { createCaptureGuide } from './capture-guide.js';
+import { createPool } from './games/pool.js';
+import { SAMPLES } from './media/samples.js';
+
+const q = new URLSearchParams(location.search);
+const num = (key, fallback, min, max) => {
+  const v = Number(q.get(key));
+  return q.has(key) && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+};
+const count = Math.round(num('dots', 20000, 1000, 200000));
+const surface = num('surface', 0.5, 0, 1);
+const idle = q.get('idle') !== '0';
+const app = globalThis.Android; // the overlay app's bridge, if this runs in it
+const root = document.documentElement;
+
+// The throw code (impact.js) as on Throw the face, but the head itself
+// stays near the middle of its small window: the window is what flies (the
+// app throws it on a flick). Hits still dent, spark, wobble and spin it.
+const config = createConfig({
+  dots: { count },
+  impact: { body: { maxOffset: 0.35, push: 3, tapPush: 2, wallMargin: 0.2 }, camera: { follow: 0.2, shake: 0.02 } },
+});
+config.render.backgroundAlpha = 0;
+config.camview.surface = `rgba(0, 0, 0, ${surface})`;
+
+const canvas = document.getElementById('c');
+const rig = createRig();
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(impact);
+core.use(react);
+core.use(colors);
+core.use(dots.system);
+core.use(renderer.system);
+core.use(camview, { canvas, mode: 'dark', fit: false });
+core.use(lipsync);
+core.use(facetrack);
+core.use(person);
+
+// The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
+// the camera face works offline there. A plain browser loads them from the web.
+if (app) {
+  const local = (path) => new URL(`mediapipe/${path}`, location.href).href;
+  Object.defineProperty(MEDIAPIPE, 'bundle', { get: () => local('vision_bundle.js') });
+  Object.defineProperty(MEDIAPIPE, 'wasm', { get: () => local('wasm') });
+  MEDIAPIPE.model = local('face_landmarker.task');
+}
+
+// Colours: from the address, else the last one picked.
+const SCHEME_KEY = 'dotface-overlay-scheme';
+let saved = null;
+try { saved = localStorage.getItem(SCHEME_KEY); } catch { /* no storage */ }
+core.events.emit('colors:scheme', { name: q.get('scheme') ?? saved ?? 'blue' });
+core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHEME_KEY, name); } catch { /* no storage */ } });
+
+// ---------- moods ----------
+// The idle drift pauses while the menu is open, while asleep, and for a
+// while after an expression was picked in the menu.
+let menuOpen = false;
+let holdMood = 0; // seconds left before the drift may change the mood again
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false };
+const setFace = (name, intensity = 1, hold = 25) => {
+  holdMood = hold;
+  core.events.emit('expression:set', { name, intensity, duration: 0.3 });
+};
+
+// ---------- sleep ----------
+// Eyes shut, the head sinks, slow breathing, the dots dim. Fades in and out.
+const sleepLayer = core.layers.add('sleep', { priority: 30, mode: 'override', weight: 0 });
+const BRIGHT = config.render.intensity;
+let breath = 0;
+core.use({
+  name: 'sleep',
+  update(dt) {
+    const goal = state.sleeping ? 1 : 0;
+    const k = 1 - Math.exp(-dt / (state.sleeping ? 0.8 : 0.25));
+    sleepLayer.weight += (goal - sleepLayer.weight) * k;
+    if (sleepLayer.weight < 0.001) sleepLayer.weight = 0;
+    breath += dt;
+    const b = Math.sin(breath * 1.3);
+    sleepLayer.assign({
+      eyeClose: 1, eyeWide: 0, browRaise: 0, jawOpen: 0.04 + 0.03 * b,
+      headPitch: 0.24 + 0.03 * b, headRoll: 0.12, smile: 0.1,
+    });
+    config.render.intensity = BRIGHT * (1 - 0.55 * sleepLayer.weight);
+  },
+});
+function sleep(on) {
+  if (on === state.sleeping) return;
+  state.sleeping = on;
+  if (on) {
+    stopSinging();
+    if (state.me) me(false);
+    if (state.wandering) wander(false);
+    setFace('neutral', 1, 0);
+  } else {
+    setFace('surprise', 0.6, 3);
+  }
+}
+
+// ---------- sing ----------
+const sample = SAMPLES[0];
+let song = null;
+function sing(on) {
+  if (!on) return stopSinging();
+  if (state.sleeping) sleep(false);
+  if (state.me) me(false);
+  if (!song) {
+    song = new Audio(sample.file);
+    song.voice = new Audio(sample.vocals);
+    song.addEventListener('ended', () => stopSinging());
+  }
+  core.events.emit('lipsync:play', { element: song, vocals: song.voice });
+  song.currentTime = 0;
+  song.play().catch((err) => console.error('[dotface] the song would not play', err));
+  state.singing = true;
+  setFace('joy', 0.5, 1e9); // held while singing
+}
+function stopSinging() {
+  if (!state.singing) return;
+  state.singing = false;
+  song?.pause();
+  core.events.emit('lipsync:stop');
+  holdMood = 2;
+}
+
+// ---------- me: the front camera, the face copies yours ----------
+// The app has to own the camera permission first (Android.camera() opens
+// the app to ask, once). facetrack's layer then overrides the moods.
+function me(on) {
+  if (!on) {
+    state.me = false;
+    core.events.emit('facetrack:stop');
+    holdMood = 2;
+    return;
+  }
+  if (app && !app.camera()) return; // the app is asking for the camera; tap Me again after
+  sleep(false);
+  stopSinging();
+  state.me = true;
+  core.events.emit('facetrack:start');
+}
+core.events.on('facetrack:status', ({ state: s, error }) => {
+  if (s === 'error') {
+    console.error('[dotface] camera:', error);
+    state.me = false;
+    app?.toast?.(`The camera face did not start: ${error?.message ?? error}`);
+  }
+  if (s === 'stopped') state.me = false;
+});
+
+// ---------- my face: the dots take your shape and colours ----------
+// The capture guide shows the camera with the face mesh and hints, and takes
+// the picture once all is right. The menu's window stays big meanwhile.
+const guide = createCaptureGuide({ core });
+core.events.on('person:status', ({ state: s }) => { if (s === 'set' || s === 'none') state.person = s === 'set'; });
+async function myFace() {
+  if (app && !app.camera()) return; // the app is asking for the camera; try again after
+  sleep(false);
+  stopSinging();
+  root.classList.remove('open'); // the ring goes; the guide covers the window
+  const result = await guide.open();
+  if (!state.me) core.events.emit('facetrack:stop'); // the camera was only for the picture
+  if (result === 'set') setFace('joy', 0.8, 4);
+  if (result === 'timeout') app?.toast?.('No picture taken: try again closer, with more light');
+  closeMenu();
+}
+
+// ---------- hook: the singer, fully inside the floater (to come) ----------
+function hook() {
+  const say = 'Hook: the singer comes here soon';
+  if (app?.toast) app.toast(say); else console.info(`[dotface] ${say}`);
+  setFace('surprise', 0.6, 3);
+}
+
+// ---------- games ----------
+// The app first makes its window fill the screen (Android.game), then calls
+// dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
+const GAMES = { pool: createPool };
+let game = null;
+const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
+const bump = (side, strength) => {
+  const [u, v] = sideAt[side] ?? [0.5, 0.5];
+  core.events.emit('touch:kick', { u, v, tap: true, strength: Math.max(0.25, strength) });
+};
+function startGame(name) {
+  sleep(false);
+  stopSinging();
+  if (state.wandering) wander(false);
+  root.classList.remove('open');
+  if (app) app.game(name); else dotface.gameStart(name);
+}
+function gameStart(name) {
+  const make = GAMES[name];
+  if (!make || game) return;
+  root.classList.remove('menu', 'open');
+  root.classList.add('game');
+  game = make({
+    host: document.body,
+    face: document.getElementById('face'),
+    events: {
+      hit: bump,
+      wall: bump,
+      pocket: (isCue) => (isCue ? core.events.emit('touch:kick', { u: 0.5, v: 0.4, tap: true, strength: 1 }) : setFace('joy', 0.9, 2.5)),
+      won: () => setFace('joy', 1, 8),
+      rolled: (vx) => { state.walkX = vx; },
+      exit: endGame,
+    },
+  });
+}
+function endGame() {
+  if (!game) return;
+  game.stop();
+  game = null;
+  state.walkX = 0;
+  root.classList.remove('game');
+  if (app) {
+    root.classList.add('menu'); // the face back in the middle while the window shrinks
+    closingMenu = false;
+    closeMenu();
+  } else {
+    dotface.menu(false);
+  }
+}
+
+// ---------- wander (the app moves the window) ----------
+function wander(on) {
+  state.wandering = on && !!app?.wander;
+  app?.wander?.(state.wandering);
+  if (state.wandering && state.sleeping) sleep(false);
+  if (!state.wandering) state.walkX = 0;
+}
+
+// ---------- darkness of the patch ----------
+const DARK_STEPS = [0, 0.25, 0.5, 0.75, 0.9];
+let darkness = surface;
+function nextDarkness() {
+  const i = DARK_STEPS.findIndex((d) => d > darkness + 0.01);
+  darkness = i < 0 ? DARK_STEPS[0] : DARK_STEPS[i];
+  config.camview.surface = `rgba(0, 0, 0, ${darkness})`;
+  app?.setDarkness?.(Math.round(darkness * 100));
+}
+
+if (idle) {
+  const look = core.layers.add('idle', { priority: 20, mode: 'add' });
+  const rng = core.rng.fork('idle');
+  let t = 0;
+  let nextMood = 4;
+  let walk = 0;
+  core.use({
+    name: 'idle',
+    update(dt) {
+      t += dt;
+      holdMood = Math.max(0, holdMood - dt);
+      // Walking: the head turns where it goes and bobs with the steps.
+      walk += (state.walkX - walk) * (1 - Math.exp(-dt / 0.4));
+      look.weight = state.me ? 0 : 1; // your own head turns instead
+      const step = state.wandering ? 1 : 0;
+      look.set('headYaw', 0.18 * Math.sin(t * 0.37) * (1 - step * 0.7) + 0.06 * Math.sin(t * 1.1) + 0.4 * walk);
+      look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1) + step * 0.04 * Math.abs(Math.sin(t * 5)));
+      look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2) + step * 0.05 * Math.sin(t * 5));
+      if (t > nextMood && !holdMood && !menuOpen && !state.sleeping && !state.singing && !state.me) {
+        nextMood = t + 6 + rng.next() * 8;
+        const calm = rng.next() < 0.4;
+        core.events.emit('expression:mood', {
+          x: calm ? 0 : rng.next() * 1.4 - 0.5, // leans happy
+          y: calm ? 0 : rng.next() * 1.2 - 0.6,
+          intensity: 0.5 + rng.next() * 0.3,
+          duration: 1.5,
+        });
+      }
+    },
+  });
+}
+
+// ---------- the ring menu ----------
+// Add an entry to a ring to grow the menu; the ring spaces them out by itself.
+// icon and label may be functions (for switches). stay: the menu stays open
+// after it. ring: opens that ring instead. app: only in the overlay app.
+const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); stopSinging(); setFace(name); } });
+const back = { icon: '↩', label: 'Back', ring: 'main', back: true };
+const RINGS = {
+  // Groups; each opens its own circle around the main one, which moves a
+  // layer in (layersOf below).
+  main: [
+    { icon: '🙋', label: 'You', ring: 'you' },
+    { icon: '🎭', label: 'Mood', ring: 'moods' },
+    { icon: '🎬', label: 'Action', ring: 'action' },
+    { icon: '🎨', label: 'Look', ring: 'look' },
+    { icon: '🎮', label: 'Games', ring: 'games' },
+    // Hook: the singer (Sing along) fully inside the floater. A place holder
+    // for now; the singer comes in a later piece of work.
+    { icon: '🪝', label: 'Hook', act: hook, keepOpen: true },
+    { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
+  ],
+  you: [
+    { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
+    { icon: () => (state.person ? '😶' : '🙂'), label: () => (state.person ? 'Plain' : 'My face'),
+      act: () => (state.person ? (core.events.emit('person:reset'), closeMenu()) : myFace()), stay: true },
+    back,
+  ],
+  moods: [
+    mood('😊', 'Happy', 'joy'),
+    mood('😮', 'Wow', 'surprise'),
+    mood('😢', 'Sad', 'sadness'),
+    mood('😠', 'Angry', 'anger'),
+    mood('😨', 'Scared', 'fear'),
+    mood('🤢', 'Yuck', 'disgust'),
+    mood('😐', 'Calm', 'neutral'),
+    back,
+  ],
+  action: [
+    { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
+    { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
+    { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
+    back,
+  ],
+  // One button per dot colour (the person's own while My face is set), then the darkness.
+  look: () => [
+    ...dots.schemes().map((name) => ({
+      icon: swatch(name), label: name === 'person' ? 'Mine' : name[0].toUpperCase() + name.slice(1),
+      on: () => dots.scheme === name, act: () => core.events.emit('colors:scheme', { name }), stay: true,
+    })),
+    { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
+    back,
+  ],
+  // Games: each starts with act; keepOpen, as the game takes over the window.
+  games: [
+    { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
+    back,
+  ],
+};
+const value = (v) => (typeof v === 'function' ? v() : v);
+
+// A round sample of a dot colour, for the Look ring.
+function swatch(name) {
+  const c = config.render.schemes[name]?.color;
+  const css = c ? `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`
+    : 'conic-gradient(#e9b48c, #c98f6a, #8a5a44, #e9b48c)'; // the person's own: skin tones
+  return `<i class="sw" style="background:${css}"></i>`;
+}
+
+// A button that only acts when held for item.hold seconds: it fills red
+// around as you hold, and lifting early undoes it and says how.
+function holdToAct(b, item, small) {
+  let t0 = 0, raf = 0;
+  const show = (k) => {
+    b.style.background = k > 0
+      ? `conic-gradient(rgba(230, 60, 60, 0.95) ${(k * 360).toFixed(0)}deg, rgba(8, 14, 28, 0.82) 0)`
+      : '';
+    b.style.borderColor = k > 0 ? '#f66' : '';
+  };
+  const stop = (early) => {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    show(0);
+    if (early && !small) {
+      b.innerHTML = `<b>${value(item.icon)}</b>Hold`;
+      setTimeout(() => { b.innerHTML = `<b>${value(item.icon)}</b>${value(item.label)}`; }, 1200);
+    }
+  };
+  b.addEventListener('pointerdown', () => {
+    t0 = performance.now();
+    const tick = (now) => {
+      const k = (now - t0) / (item.hold * 1000);
+      if (k >= 1) { stop(false); item.act(); closeMenu(); return; }
+      show(k);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  });
+  b.addEventListener('pointerup', () => { if (raf) stop(true); });
+  b.addEventListener('pointercancel', () => { if (raf) stop(false); });
+  b.addEventListener('pointerleave', () => { if (raf) stop(true); });
+}
+
+const menuEl = document.getElementById('menu');
+
+let ringFace = 0;
+// One ring, or two: with Games the main ring moves one layer in, much
+// smaller and icons only, and the games pop out around it as big circles.
+// Every ring but main: main moves a layer in (small, icons only, the open
+// group lit) and the group pops out around it. Games get bigger circles.
+const layersOf = (name) => (name === 'main'
+  ? [{ ring: 'main', scale: 1, size: 58 }]
+  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name },
+     { ring: name, scale: 1.08, size: name === 'games' ? 68 : 58 }]);
+let painters = [];
+function layoutRing(faceWidth, name = 'main') {
+  ringFace = faceWidth;
+  menuEl.textContent = '';
+  painters = [];
+  const W = innerWidth, H = innerHeight;
+  // Just outside the face. The app makes its window big enough for this
+  // (OverlayService.ringSide); in a browser it stays inside the window.
+  let r = faceWidth * 0.62 + 34;
+  if (!app) r = Math.min(r, Math.min(W, H) / 2 - 36);
+  const layers = layersOf(name);
+  let n = 0;
+  for (const layer of layers) {
+    const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
+    const rr = r * layer.scale;
+    // Back always sits at the bottom of its ring; the rest spread over the
+    // remaining places, starting at the top.
+    const back = items.find((item) => item.back);
+    const others = items.filter((item) => !item.back);
+    const angle = (item) => {
+      if (item.back) return Math.PI / 2;
+      const k = others.indexOf(item);
+      if (!back) return -Math.PI / 2 + (k / others.length) * Math.PI * 2 + (layer.small ? Math.PI / others.length : 0);
+      const span = Math.PI * 2 / (others.length + 1); // one gap for Back
+      return Math.PI / 2 + span * (k + 1);
+    };
+    items.forEach((item, i) => {
+      const a = angle(item);
+      const x = rr * Math.cos(a), y = rr * Math.sin(a); // from the middle, which stays put while the app's window grows
+      const b = document.createElement('button');
+      if (layer.small) b.classList.add('small');
+      if (layer.lit && item.ring === layer.lit) b.classList.add('lit');
+      b.style.setProperty('--s', `${layer.size}px`);
+      const paint = () => {
+        b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`;
+        if (item.on) b.classList.toggle('lit', !!item.on());
+      };
+      paint();
+      painters.push(paint);
+      b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
+      b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
+      b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
+      b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
+      b.style.transitionDelay = `${(app ? 180 : 0) + n++ * 25}ms`; // in the app, once the window has grown
+      if (item.hold) holdToAct(b, item, layer.small);
+      b.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        if (downOn !== b) return; // the finger that opened the menu lifting over a button
+        if (item.hold) return; // acts once held long enough (holdToAct)
+        if (item.ring) { // swap rings: the buttons fold in and pop out again
+          root.classList.remove('open');
+          setTimeout(() => {
+            layoutRing(ringFace, item.ring === name ? 'main' : item.ring); // Games again: back
+            requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+          }, 120);
+          return;
+        }
+        item.act();
+        if (item.stay) painters.forEach((p) => p()); // a choice can change its neighbours (colours)
+        else if (!item.keepOpen) closeMenu();
+      });
+      menuEl.append(b);
+    });
+  }
+}
+
+const dotface = {
+  menu(open, faceWidth) {
+    menuOpen = !!open;
+    closingMenu = false;
+    if (open) {
+      const fw = faceWidth ?? Math.min(innerWidth, innerHeight / 1.25) * 0.45;
+      root.style.setProperty('--fw', `${fw}px`);
+      root.classList.add('menu');
+      if (state.sleeping) sleep(false); // a long press wakes it
+      else if (!state.singing) setFace('surprise', 1, 4);
+      layoutRing(fw);
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+    } else {
+      root.classList.remove('menu', 'open');
+    }
+  },
+  closing() { root.classList.remove('open'); },
+  gameStart,
+  // The app threw the window: vx, vy in screen short sides a second (y down).
+  kick(vx, vy) {
+    if (state.sleeping) sleep(false);
+    const speed = Math.hypot(vx, vy);
+    core.events.emit('touch:kick', { u: 0.5, v: 0.5, vx, vy, strength: Math.min(1, speed / config.impact.touch.fullSpeed) });
+  },
+  // The thrown window hit a screen edge: the face is hit on that side.
+  wall(edge, speed) {
+    const at = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] }[edge] ?? [0.5, 0.5];
+    core.events.emit('touch:kick', { u: at[0], v: at[1], tap: true, strength: Math.min(1, 0.3 + speed / 4) });
+  },
+  walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
+  wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
+};
+globalThis.dotface = dotface;
+
+let closingMenu = false;
+function closeMenu() {
+  if (!menuOpen || closingMenu) return;
+  closingMenu = true;
+  if (guide.active) guide.close(); // a tap outside the window
+  if (app) { dotface.closing(); (game ? app.gameOver() : app.closeMenu()); } // the app calls menu(false) once the window is back
+  else dotface.menu(false);
+}
+
+// ---------- touches ----------
+// A tap on the face hits it (react.js answers). A tap on nothing closes the
+// menu. In the app, a drag moves the window and never arrives here, and the
+// app finds long presses itself; in a browser this page does.
+const LONG = 0.5; // seconds
+let press = null;
+let downOn = null; // where the latest touch started; a lift only counts where it started
+addEventListener('pointerdown', (e) => { downOn = e.target.closest?.('button') ?? e.target; }, true);
+canvas.addEventListener('pointerdown', (e) => {
+  press = { x: e.clientX, y: e.clientY, long: false, timer: 0 };
+  if (!app && !menuOpen) {
+    press.timer = setTimeout(() => { if (press) { press.long = true; dotface.menu(true); } }, LONG * 1000);
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+});
+canvas.addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; });
+canvas.addEventListener('pointerup', (e) => {
+  e.stopPropagation();
+  if (!press) return;
+  clearTimeout(press.timer);
+  if (press.long) { /* the menu */ } else if (state.sleeping) sleep(false); // a tap wakes it
+  else {
+    // A tap hits the face where it touched (impact.js: dent, sparks, wobble,
+    // and react.js answers). Off the face it does nothing.
+    const box = canvas.getBoundingClientRect();
+    core.events.emit('touch:kick', {
+      u: (press.x - box.left) / box.width, v: (press.y - box.top) / box.height,
+      tap: true, strength: config.impact.touch.tapStrength,
+    });
+  }
+  press = null;
+});
+// Anywhere else (off the face and off the buttons) closes the menu.
+addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas && !guide.active && !game) closeMenu(); });
+
+core.start();
+</script>

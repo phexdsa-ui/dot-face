@@ -45,6 +45,7 @@ import { SAMPLES } from '../media/samples.js';
 import { createVoiceTrack } from '../voice-track.js';
 import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../dot-slider.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
+import { createCaptureGuide } from '../capture-guide.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -462,14 +463,28 @@ let timer = 0;
 let armed = 0;          // the reset protection's timer while a first tap waits for the second
 const showMe = () => menu.set('me', { on: personSet, busy: !!meStep || capturing });
 function stopMe(note = '') {
+  if (guide.active) { meStep = ''; guide.close(); }
   clearInterval(timer);
   timer = 0;
   meStep = '';
   say(note);
   showMe();
 }
+// The capture guide (capture-guide.js): the camera picture with the face mesh,
+// an oval and hints; it takes the picture itself once all is right.
+// config.person.guide false: the plain countdown below (the live checks use it).
+const guide = createCaptureGuide({ core });
 function countDown() {
   meStep = 'counting';
+  if (config.person.guide) {
+    say('');
+    showMe();
+    guide.open().then((result) => {
+      if (meStep !== 'counting') return; // cancelled from the menu
+      stopMe(result === 'timeout' ? 'no picture taken: try again with more light, closer' : '');
+    });
+    return;
+  }
   // Whole seconds; a countdown below one second (the checks use one) is a single step of that length.
   // A length that is not a number above 0 counts the default instead of firing at once.
   const length = Number.isFinite(config.person.countdown) && config.person.countdown > 0
@@ -602,6 +617,7 @@ core.start();
 if (liveChecks) {
   const realEmit = core.events.emit;
   const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
+  config.person.guide = false; // the checks time the plain countdown
   const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted, makeSinger,
     setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume,
     resetConfirm: config.person.resetConfirm };
@@ -1084,6 +1100,7 @@ if (liveChecks) {
     core.events.emit = saved.emit;
     config.person.countdown = saved.countdown;
     config.person.resetConfirm = saved.resetConfirm;
+    config.person.guide = true;
     disarmMe();
     makeSinger = saved.makeSinger;
     renderer.setSource = saved.setSource;
