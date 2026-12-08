@@ -6,9 +6,13 @@ Hold the face, tap 🧰 Tools.
 | Button | What it does |
 | --- | --- |
 | 🎮 (the game) | The game it works on: the app under the floater, or tap to pick one. |
-| 🔄 Restart (hold 1 s) | Closes the game and starts it again. With Play Games set to *Ask each time*, it asks which account. |
-| 👤 Switch account (hold 1 s) | Closes the game and opens Play Games' *Sign in account* screen. Change the account for the game, go back, and the game starts again by itself. |
+| One per Google account (first letter, name) | One tap: closes the game, starts it again and taps that account in Play Games' list (scrolling to it). ⏭️ More pages through many accounts. |
+| 🔄 Restart | Closes the game and starts it again; you pick the account. |
 | 🔑 Shizuku | Shows whether Shizuku is ready, and takes the next setup step. |
+
+The account buttons need Play Games set to *Ask each time* (see below), so the
+list comes up on every start. The app reads the list with `uiautomator`, as
+ADB can, and taps the account; if it can't find it within 45 s it says so.
 
 Closing a game loses what it had not saved yet. No app can switch the account
 silently: you still pick it, the app only does the closing, opening and

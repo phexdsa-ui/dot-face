@@ -219,6 +219,8 @@ final class GameTools {
                 String pkg = topApp();
                 JSONObject o = new JSONObject().put("type", "top");
                 if (pkg != null && isUsable(pkg)) o.put("app", describe(pkg, 72));
+                try { readAccounts(); } catch (Exception e) { Log.w(TAG, "accounts", e); }
+                o.put("accounts", new JSONArray(accounts)).put("lastAccount", prefs.lastAccount());
                 page.send(o.toString());
             } catch (Exception e) {
                 Log.w(TAG, "peek", e);
@@ -256,24 +258,119 @@ final class GameTools {
         }
     }
 
-    /** Stop the game and start it again (with Ask each time, Play Games then asks for the account). */
-    void restart(String wanted) {
+    /**
+     * Stop the game and start it again (with Ask each time, Play Games then
+     * asks for the account). With an account (an e-mail), the face then taps
+     * it in Play Games' list itself; "" leaves the choice to you.
+     */
+    void restart(String wanted, String account) {
         int id = ++watchId;
         work.execute(() -> {
             try {
                 String pkg = target(wanted);
                 String name = label(pkg);
-                status("stopping", "Closing " + name + "…");
+                status("stopping", "");
                 run("am force-stop " + pkg);
-                Thread.sleep(700);
+                Thread.sleep(150);
                 if (id != watchId) return;
-                status("starting", "Starting " + name + " again");
                 launch(pkg);
-                status("done", name + " started again: pick the account if it asks");
+                if (account == null || account.isEmpty()) {
+                    status("done", "");
+                    return;
+                }
+                prefs.lastAccount(account);
+                status("starting", "Starting " + name + ", then picking the account");
+                watcher.execute(() -> pick(id, pkg, account));
             } catch (Exception e) {
                 fail(e);
             }
         });
+    }
+
+    // ---------- the account ----------
+
+    private static final Pattern ACCOUNT = Pattern.compile("Account \\{name=([^,}]+), type=com\\.google\\}");
+    private volatile List<String> accounts = new ArrayList<>();
+
+    /** The phone's Google accounts (from the last peek), as a JSON array of e-mails. */
+    String accounts() { return new JSONArray(accounts).toString(); }
+
+    private void readAccounts() throws Exception {
+        String out = run("dumpsys account | grep -oE 'Account \\{name=[^,}]+, type=com\\.google\\}'")[1];
+        List<String> list = new ArrayList<>();
+        Matcher m = ACCOUNT.matcher(out);
+        while (m.find()) if (!list.contains(m.group(1))) list.add(m.group(1));
+        accounts = list;
+    }
+
+    private static final Pattern NODE = Pattern.compile("<node [^>]*>");
+    private static final Pattern BOUNDS = Pattern.compile("bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"");
+
+    /**
+     * Waits for Play Games' account list (read with uiautomator, as ADB can),
+     * scrolls it until the account shows, and taps it. Gives up after 45 s.
+     */
+    private void pick(int id, String game, String account) {
+        String want = account.toLowerCase(Locale.ROOT);
+        long start = System.currentTimeMillis();
+        int swipes = 0;
+        String last = "";
+        try {
+            while (id == watchId && System.currentTimeMillis() - start < 45_000) {
+                String xml = run("uiautomator dump /data/local/tmp/pointella-ui.xml >/dev/null 2>&1; "
+                        + "cat /data/local/tmp/pointella-ui.xml; rm -f /data/local/tmp/pointella-ui.xml")[1];
+                if (!xml.contains("<hierarchy")) { Thread.sleep(250); continue; }
+                int[] hit = null, list = null;
+                boolean picker = false;
+                Matcher m = NODE.matcher(xml);
+                while (m.find()) {
+                    String node = m.group();
+                    String text = (attr(node, "text") + " " + attr(node, "content-desc")).toLowerCase(Locale.ROOT);
+                    picker |= text.contains("@"); // an account list shows e-mails
+                    if (list == null && node.contains("scrollable=\"true\"")
+                            && !node.contains("package=\"" + ctx.getPackageName() + "\"")) list = bounds(node);
+                    boolean ours = node.contains("package=\"" + ctx.getPackageName() + "\"") || node.contains("package=\"" + game + "\"");
+                    if (hit == null && !ours && text.contains(want)) hit = bounds(node);
+                }
+                if (hit != null) {
+                    run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
+                    status("done", "");
+                    return;
+                }
+                if (picker && list != null) {
+                    // The account is further down: scroll down; once the list stops
+                    // moving (its end), scroll back up. Give up after both ways.
+                    if (swipes < 12 && xml.equals(last)) swipes = 12;
+                    if (swipes >= 24) break;
+                    int x = (list[0] + list[2]) / 2, h = list[3] - list[1];
+                    int top = list[1] + h / 5, bottom = list[3] - h / 5;
+                    run(swipes < 12 ? "input swipe " + x + " " + bottom + " " + x + " " + top + " 250"
+                            : "input swipe " + x + " " + top + " " + x + " " + bottom + " 250");
+                    swipes++;
+                    last = xml;
+                    Thread.sleep(250);
+                    continue;
+                }
+                Thread.sleep(250);
+            }
+            if (id == watchId) status("error", "Did not find the account in the list: tap it yourself");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    private static String attr(String node, String name) {
+        Matcher m = Pattern.compile(" " + name + "=\"([^\"]*)\"").matcher(node);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static int[] bounds(String node) {
+        Matcher m = BOUNDS.matcher(node);
+        if (!m.find()) return null;
+        return new int[] { Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)) };
     }
 
     /** Stop the game, open Play Games' account choice, start the game once that screen is left. */

@@ -32,8 +32,8 @@
   Copy me: copy the face's expression on camera, games/copy-me.js;
   Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js),
   Tools (app only, src/app/tools.js: switch a game's Google Play Games account
-  through Shizuku: Restart the game under the floater, or Switch account =
-  stop it, open Play Games' Sign in account screen, start it again after),
+  through Shizuku: a button per Google account restarts the game under the
+  floater and taps that account in Play Games' list; Restart leaves the pick to you),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -60,7 +60,7 @@
                   Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music),
-                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsSwitch(pkg) (Tools)
+                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools)
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -90,6 +90,8 @@
                      box-shadow: 0 0 8px rgba(255, 255, 255, 0.35); }
   #menu button img.ic { display: block; width: 28px; height: 28px; margin: 0 auto 1px; border-radius: 7px; }
   #menu button.small img.ic { width: 20px; height: 20px; }
+  #menu button .acc { display: block; width: 26px; height: 26px; margin: 1px auto 2px; border-radius: 50%;
+                      font: bold 15px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
   #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
@@ -302,6 +304,8 @@ const tools = createTools({
     else if (step === 'error') setFace('sadness', 0.8, 4);
   },
   repaint: () => painters.forEach((p) => p()),
+  // The ring got more or fewer buttons: lay it out again if it is the one open.
+  relayout: (name) => { if (menuOpen && ringName === name) layoutRing(ringFace, name); },
 });
 
 async function listen(on) {
@@ -751,6 +755,7 @@ function holdToAct(b, item, small) {
 const menuEl = document.getElementById('menu');
 
 let ringFace = 0;
+let ringName = 'main'; // the outer ring now open
 // One ring, or two: with Games the main ring moves one layer in, much
 // smaller and icons only, and the games pop out around it as big circles.
 // Every ring but main: main moves a layer in (small, icons only, the open
@@ -762,6 +767,7 @@ const layersOf = (name) => (name === 'main'
 let painters = [];
 function layoutRing(faceWidth, name = 'main') {
   ringFace = faceWidth;
+  ringName = name;
   menuEl.textContent = '';
   painters = [];
   const W = innerWidth, H = innerHeight;

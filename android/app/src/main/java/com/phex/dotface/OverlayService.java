@@ -887,7 +887,9 @@ public class OverlayService extends Service {
         @JavascriptInterface public void toolsSetup() { tools.setup(); }
         @JavascriptInterface public void toolsPeek() { tools.peek(); }
         @JavascriptInterface public String toolsGames() { return tools.games(); }
-        @JavascriptInterface public void toolsRestart(String pkg) { tools.restart(pkg); }
+        @JavascriptInterface public void toolsRestart(String pkg) { tools.restart(pkg, ""); }
+        /** Restart the game and tap that Google account (an e-mail) in Play Games' list. */
+        @JavascriptInterface public void toolsRestartAs(String pkg, String account) { tools.restart(pkg, account); }
         @JavascriptInterface public void toolsSwitch(String pkg) { tools.switchAccount(pkg); }
         @JavascriptInterface public void openSettings() {
             main.post(() -> {
