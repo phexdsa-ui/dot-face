@@ -196,11 +196,13 @@ const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
 core.use(camview, { canvas, mode: 'mask', small: smallPreview });
 // ?overlay: the app shows this page see-through over every app (SingerOverlay.java):
 // no black page and no black canvas, only the face and the controls.
-if (new URLSearchParams(location.search).has('overlay')) {
+const overApps = new URLSearchParams(location.search).has('overlay');
+if (overApps) {
   document.documentElement.style.background = document.body.style.background = 'transparent';
   core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
-  // A long press folds it into a floater: only the face (and what is behind
-  // it) stays; the app calls singerFloat(true / false).
+  // Float (in the hot row) folds it into a floater: only the face (and what is
+  // behind it) stays; a long press on the floater opens it again. The app
+  // calls singerFloat(true / false) as its window changes.
   const style = document.createElement('style');
   style.textContent = 'html.dotface-floater body > *:not(canvas):not([data-dotface-layer]) { display: none !important; }';
   document.head.append(style);
@@ -327,6 +329,7 @@ const menu = createLiveMenu({
     }),
     fullscreen: toggle('fullscreen', 'Fullscreen', fs.toggle),
     floater: action('face', 'Back to the floater', () => appBridge?.close()),
+    float: action('viewSmall', 'Float: only the face, over your apps', () => appBridge?.fold?.()),
     checks: toggle('checks', 'Show the checks', () => showChecks(document.getElementById('out').hidden)),
     // Shown with the list when the live checks did not run: the same page again, with ?checks (the dot count stays).
     rerun: action('checks', 'Run the live checks', () => {
@@ -335,12 +338,12 @@ const menu = createLiveMenu({
       location.href = url;
     }),
   },
-  hot: ['camera', 'me', 'play', 'colour', 'view', appBridge ? 'floater' : 'fullscreen'],
+  hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
     { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
-    { id: 'screen', icon: 'screen', label: 'Screen', items: [appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
+    { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
   bars: [
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,

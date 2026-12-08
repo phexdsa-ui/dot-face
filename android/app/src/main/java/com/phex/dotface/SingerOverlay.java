@@ -28,11 +28,11 @@ import android.widget.Toast;
  * with ?app&overlay, see-through) over every app, with its size, zoom,
  * gestures and menu, as on its own screen.
  *
- * A long press (finger still for HOLD_MS) folds it into a floater: the
- * buttons and menus go, only the face stays, in a small window you can drag
- * anywhere while you use your apps. A long press on that floater opens the
- * singer again, full screen with all its controls. Back to the floater in
- * the page's menu closes it.
+ * Float (in the page's hot row) folds it into a floater: the buttons and
+ * menus go, only the face stays, in a small window you can drag anywhere
+ * while you use your apps. A long press (HOLD_MS) on that floater opens the
+ * singer again, full screen with all its menus. Back to the floater in the
+ * page's menu closes it.
  *
  * What a service window cannot do: open the phone's file picker or save to
  * Downloads. Songs and pictures from the phone are picked in the full screen
@@ -100,7 +100,7 @@ final class SingerOverlay {
         });
         web.addJavascriptInterface(new Bridge(), "AndroidSing");
 
-        frame = new HoldFrame(context, () -> setFolded(!folded), this::moveBy);
+        frame = new HoldFrame(context, () -> setFolded(false), this::moveBy);
         frame.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         lp = new WindowManager.LayoutParams(
@@ -113,7 +113,7 @@ final class SingerOverlay {
         lp.gravity = Gravity.TOP | Gravity.START;
         wm.addView(frame, lp);
         web.loadUrl(PAGE);
-        toast("Long press: only the face stays, as a floater over your apps");
+        toast("Float (top row): only the face stays, over your apps · long press it to open the menu again");
     }
 
     /** Folds the singer into a face-only floater, or opens it full screen again. */
@@ -165,10 +165,9 @@ final class SingerOverlay {
     interface Mover { void moveBy(float dx, float dy); }
 
     /**
-     * Full screen: passes every touch to the page and calls onHold when one
-     * finger stays down and still for HOLD_MS (the page then gets a cancel
-     * and nothing more of that touch). Folded: keeps every touch itself, a
-     * drag moves the window, a hold calls onHold.
+     * Full screen: passes every touch to the page untouched. Folded: keeps
+     * every touch itself, a drag moves the window, a finger held still for
+     * HOLD_MS calls onHold.
      */
     private static final class HoldFrame extends FrameLayout {
         boolean folded;
@@ -188,19 +187,16 @@ final class SingerOverlay {
 
         private void fire() {
             waiting = false;
-            held = true;
-            if (!folded) { // the page lets go of this touch
-                MotionEvent c = MotionEvent.obtain(0, android.os.SystemClock.uptimeMillis(),
-                        MotionEvent.ACTION_CANCEL, 0, 0, 0);
-                super.dispatchTouchEvent(c);
-                c.recycle();
-            }
+            if (!folded) return;
+            held = true; // the rest of this touch is used up
             onHold.run();
         }
 
         private void cancel() { if (waiting) { removeCallbacks(fire); waiting = false; } }
 
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) held = false;
+            if (!folded && !held) return super.dispatchTouchEvent(e); // full screen: all the page's
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = e.getRawX(); downY = lastY = e.getRawY();
@@ -231,6 +227,8 @@ final class SingerOverlay {
     /** What the page may ask (window.AndroidSing, as in SingActivity; no saving here). */
     private class Bridge {
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
+        /** Float in the page: fold into the face-only floater. */
+        @JavascriptInterface public void fold() { main.post(() -> setFolded(true)); }
         @JavascriptInterface public void toast(String text) { main.post(() -> SingerOverlay.this.toast(text)); }
     }
 }
