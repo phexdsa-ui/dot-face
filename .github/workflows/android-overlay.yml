@@ -30,7 +30,16 @@ jobs:
     runs-on: ubuntu-latest
     # The runner image comes with the Android SDK (ANDROID_HOME).
     steps:
-      - uses: actions/checkout@v5
+      # The repo uses SHA-256 object ids, which actions/checkout can't fetch
+      # yet, so check out by hand.
+      - name: Check out (SHA-256 repo)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
 
       - uses: actions/setup-java@v5
         with:
