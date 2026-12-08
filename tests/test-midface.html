@@ -32,6 +32,9 @@ const probes = {
   upperLip: [F.upperLipEdge, 0.5, 0],
   mouthCorner: [F.upperLipSeam, 1, 0],
   chin: [SKIN, 0, L.chin.point[1]],
+  boneR: [SKIN, MIDFACE.boneAt[0], MIDFACE.boneAt[1]],
+  boneL: [SKIN, -MIDFACE.boneAt[0], MIDFACE.boneAt[1]],
+  hollowR: [SKIN, MIDFACE.hollowAt[0], MIDFACE.hollowAt[1]],
 };
 const names = Object.keys(probes);
 const index = Object.fromEntries(names.map((name, i) => [name, i]));
@@ -63,7 +66,7 @@ const mirrored = (set, l, r, label) => {
   expect(error < 0.01, `${label}: left should mirror right`);
 };
 
-expect(rig.slotsInUse === 16, `${rig.slotsInUse} of 16 slots have a deformer: check the change to rig.js`);
+expect(rig.slotsInUse === 18, `${rig.slotsInUse} of 18 slots have a deformer: check the change to rig.js`);
 
 // ---------- noseWrinkle ----------
 const wrinkle = posed({ noseWrinkle: 1 });
@@ -87,6 +90,21 @@ expect(between(up(cheeks, 'underEye'), 0.5, 3), 'cheek raise: skin under the eye
 mirrored(cheeks, 'cheekL', 'cheekR', 'cheek raise');
 still(cheeks, ['upperLid', 'browPeak', 'upperLip', 'mouthCorner', 'chin', 'noseRoot'], 'cheek raise');
 
+// ---------- cheekbones, cheekboneHeight ----------
+const bones = posed({ cheekbones: 1 });
+expect(between(moved(bones, 'boneR'), 2, 7), 'cheekbones: the bone should stand out 2 to 7 mm');
+expect(right(bones, 'boneR') > 0.5 && right(bones, 'boneL') < -0.5, 'cheekbones: both bones should move outwards');
+expect(moved(bones, 'hollowR') > 1, 'cheekbones: the hollow under the bone should sink');
+mirrored(bones, 'boneL', 'boneR', 'cheekbones');
+still(bones, ['lowerLid', 'upperLid', 'browPeak', 'upperLip', 'mouthCorner', 'chin', 'noseTip', 'noseRoot'], 'cheekbones');
+const soft = posed({ cheekbones: -1 });
+expect(Math.abs(right(soft, 'boneR') + right(bones, 'boneR')) < 0.05, 'cheekbones -1: the opposite of 1');
+const high = posed({ cheekboneHeight: 1 });
+expect(between(up(high, 'boneR'), 3, 9), 'cheekbone height: the bone should rise 3 to 9 mm');
+expect(up(posed({ cheekboneHeight: -1 }), 'boneR') < -3, 'cheekbone height -1: the bone should go down');
+mirrored(high, 'boneL', 'boneR', 'cheekbone height');
+still(high, ['lowerLid', 'upperLid', 'browPeak', 'upperLip', 'mouthCorner', 'chin', 'noseTip'], 'cheekbone height');
+
 let text = 'movement in mm            up     right    total\n';
 const row = (label, set, name) => {
   text += `${label.padEnd(22)} ${up(set, name).toFixed(1).padStart(6)} ${right(set, name).toFixed(1).padStart(8)} ${moved(set, name).toFixed(1).padStart(8)}\n`;
@@ -97,6 +115,9 @@ row('wrinkle: bridge side', wrinkle, 'bridgeSide');
 row('cheeks: cheek', cheeks, 'cheekR');
 row('cheeks: lower lid', cheeks, 'lowerLid');
 row('cheeks: under eye', cheeks, 'underEye');
+row('cheekbones: bone', bones, 'boneR');
+row('cheekbones: hollow', bones, 'hollowR');
+row('cheekbone height: bone', high, 'boneR');
 text += '\n' + (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems');
 document.getElementById('out').textContent = text;
 </script>

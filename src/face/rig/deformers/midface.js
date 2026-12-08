@@ -1,4 +1,4 @@
-// Midface deformers: noseWrinkle, cheekRaise.
+// Midface deformers: noseWrinkle, cheekRaise, cheekbones, cheekboneHeight.
 // Each is (dot, shift) and describes the slot at full strength (see bind.js).
 
 import { LAYOUT, FEATURE_ID as F, FEATURE_COUNT, shapes } from '../../regions.js';
@@ -17,6 +17,16 @@ export const MIDFACE = {
   cheekLid: 0.008,     // lower eyelid is nudged up
   cheekAt: [0.33, -0.2],             // centre of the moving area, viewer's right side
   cheekSize: { ru: 0.2, rv: 0.17 },  // its extent
+
+  // Cheekbones (shape more than expression; Sculpt moulds them). At 1:
+  boneAt: [0.5, -0.12],              // centre of the bone, viewer's right side
+  boneSize: { ru: 0.17, rv: 0.09 },  // its extent: long and narrow
+  boneBulge: 0.045,    // the bone stands out (head units)
+  boneOut: 0.02,       // and moves outwards
+  hollowAt: [0.47, -0.4],            // the hollow under it
+  hollowSize: { ru: 0.15, rv: 0.11 },
+  hollowDepth: 0.02,   // sinks in (head units); at -1 it fills instead
+  boneLift: 0.06,      // cheekboneHeight 1: the bone rises this far
 };
 
 // Call again with a changed layout or changed amounts to rebuild.
@@ -77,5 +87,30 @@ export function buildMidface(L = LAYOUT, D = MIDFACE) {
     shift.dh = D.cheekBulge * g;
   }
 
-  return { noseWrinkle, cheekRaise };
+  // ---------- cheekbones, cheekboneHeight ----------
+  // Only skin moves: the eyes and lips keep their places.
+  const gauss = (dot, [cu, cv], { ru, rv }) => {
+    const gu = (Math.abs(dot.u) - cu) / ru;
+    const gv = (dot.v - cv) / rv;
+    const d2 = gu * gu + gv * gv;
+    return d2 > 6 ? 0 : Math.exp(-d2);
+  };
+
+  function cheekbones(dot, shift) {
+    if (dot.curve) return;
+    const bone = gauss(dot, D.boneAt, D.boneSize);
+    const hollow = gauss(dot, D.hollowAt, D.hollowSize);
+    if (!bone && !hollow) return;
+    shift.dh = D.boneBulge * bone - D.hollowDepth * hollow;
+    shift.du = Math.sign(dot.u) * D.boneOut * bone;
+  }
+
+  function cheekboneHeight(dot, shift) {
+    if (dot.curve) return;
+    // The bone with a wider skirt, so the skin around it slides along.
+    const g = gauss(dot, D.boneAt, { ru: D.boneSize.ru * 1.3, rv: D.boneSize.rv * 1.8 });
+    if (g) shift.dv = D.boneLift * g;
+  }
+
+  return { noseWrinkle, cheekRaise, cheekbones, cheekboneHeight };
 }

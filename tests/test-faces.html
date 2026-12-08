@@ -176,7 +176,13 @@ const buttons = FACE_IDS.map((id) => {
   return [id, b];
 });
 live.events.on('face:changed', ({ name }) => buttons.forEach(([id, b]) => b.classList.toggle('on', id === name)));
-if (q.has('yaw')) live.layers.add('look').set('headYaw', Number(q.get('yaw')));
+// ?yaw=0.5 turns the head; ?set=cheekbones:1,cheekboneHeight:0.5 holds any parameters.
+const look = live.layers.add('look');
+if (q.has('yaw')) look.set('headYaw', Number(q.get('yaw')));
+for (const pair of (q.get('set') ?? '').split(',').filter(Boolean)) {
+  const [name, value] = pair.split(':');
+  if (PARAMS[name]) look.set(name, Number(value));
+}
 if (q.has('mood')) live.events.emit('expression:set', { name: q.get('mood'), intensity: 1, duration: 0 });
 live.start();
 </script>
