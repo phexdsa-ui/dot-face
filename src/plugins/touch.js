@@ -14,11 +14,17 @@
 // turn the view again (no tap, no press), so a quick re-grab never hits.
 // "On the face": within faceReach head radii of the head's middle.
 //
+// While the face shows an emotion after a hit (react:emotion until
+// react:done), drags do not turn the view: the face follows the finger
+// (touch:grab) and is thrown on lifting (from throwSpeed up; no length needed).
+//
 // Announcements (events it emits):
 //   touch:kick  { u, v, tap: true, strength }   a tap, on lifting
-//   touch:kick  { u, v, vx, vy, strength }      a fast long drag from the face, on lifting
+//   touch:kick  { u, v, vx, vy, strength }      a fast long drag from the face, on lifting,
+//                                               or any drag while the face is upset
 //               vx, vy: finger speed (screen short sides a second, y down)
 //   touch:poke  { u, v, down }                   a press, its moves, and its end
+//   touch:grab  { u, v, down }                   an upset face dragged along, and let go
 //               u, v: finger on the canvas, 0..1 from the top left
 //
 // Options: canvas (the element to listen on; default ctx.renderer?.canvas).
@@ -26,7 +32,8 @@
 
 const DEFAULTS = {
   slop: 0.04, tapTime: 0.35, holdTime: 0.45, tapStrength: 0.7,
-  faceReach: 1.1, kickLength: 0.25, kickSpeed: 1.5, fullSpeed: 5, window: 0.08, dragGrace: 0.8,
+  faceReach: 1.3, kickLength: 0.15, kickSpeed: 0.8, fullSpeed: 3, window: 0.08, dragGrace: 0.8,
+  throwSpeed: 0.3, minStrength: 0.5,
 };
 
 // Gesture logic without the DOM, so tests can feed it exact times.
@@ -41,13 +48,17 @@ export function createGesture(settings = {}) {
   let length = 0;
   let dragEnd = -Infinity; // when the last drag lifted
   let grace = false;        // this touch came right after a drag: it can only turn
+  let throwing = false;     // this touch came while the face is upset: drags throw
+  let upset = false;        // set from outside while the face shows an emotion
   const start = { x: 0, y: 0, t: 0 };
   const at = { x: 0, y: 0, t: 0 };
   const trail = []; // recent { x, y, t } of a drag, for its release speed
 
   // Each call returns what was decided or changed: null, { drag },
   // { tap: { x, y } }, { press: { x, y } }, { release } (a press ended),
-  // { kick: { x, y, vx, vy, strength } } (a drag from the face lifted fast).
+  // { kick: { x, y, vx, vy, strength } } (a drag from the face lifted fast),
+  // { grab: { x, y } } (an upset face dragged; its start comes with { drag }),
+  // { letGo } (that drag ended; may come with { kick }).
 
   function down(pointerId, x, y, t, onFace = true) {
     fingers++;
@@ -55,11 +66,12 @@ export function createGesture(settings = {}) {
       const was = state;
       state = 'multi';
       id = null;
-      return was === 'press' ? { release: true } : null;
+      return was === 'press' || (was === 'drag' && throwing) ? { release: true } : null;
     }
     id = pointerId;
-    grace = t - dragEnd < cfg.dragGrace;
-    face = !!onFace;
+    throwing = upset;
+    grace = !throwing && t - dragEnd < cfg.dragGrace;
+    face = !!onFace || throwing;
     state = 'pending';
     length = 0;
     trail.length = 0;
@@ -76,13 +88,13 @@ export function createGesture(settings = {}) {
       state = 'drag';
       length = Math.hypot(x - start.x, y - start.y);
       trail.push({ x, y, t });
-      return { drag: true };
+      return throwing ? { drag: true, grab: { x, y } } : { drag: true };
     }
     if (state === 'drag') {
       length += Math.hypot(dx, dy);
       trail.push({ x, y, t });
       while (trail.length > 2 && trail[1].t < t - cfg.window) trail.shift();
-      return null;
+      return throwing ? { grab: { x, y } } : null;
     }
     if (state === 'press') return { press: { x, y } };
     return null;
@@ -114,12 +126,14 @@ export function createGesture(settings = {}) {
       if (state === 'pending' && !grace && t - start.t <= cfg.tapTime) result = { tap: { x: start.x, y: start.y } };
       else if (state === 'press') result = { release: true };
       else if (state === 'drag') {
-        dragEnd = t;
+        if (!throwing) dragEnd = t;
+        else result = { letGo: true };
         const { vx, vy } = release(t);
         const speed = Math.hypot(vx, vy);
-        if (face && length >= cfg.kickLength && speed >= cfg.kickSpeed) {
-          const k = Math.min(1, Math.max(0, (speed - cfg.kickSpeed) / Math.max(1e-6, cfg.fullSpeed - cfg.kickSpeed)));
-          result = { kick: { x: start.x, y: start.y, vx, vy, strength: 0.35 + 0.65 * k } };
+        const least = throwing ? cfg.throwSpeed : cfg.kickSpeed;
+        if (face && (throwing || length >= cfg.kickLength) && speed >= least) {
+          const k = Math.min(1, Math.max(0, (speed - least) / Math.max(1e-6, cfg.fullSpeed - least)));
+          result = { ...result, kick: { x: start.x, y: start.y, vx, vy, strength: cfg.minStrength + (1 - cfg.minStrength) * k } };
         }
       }
       id = null;
@@ -131,11 +145,14 @@ export function createGesture(settings = {}) {
   }
 
   return {
-    down, move, tick, up, settings: cfg, at,
+    down, move, tick, up, settings: cfg, at, start,
     get state() { return state; },
     get fingers() { return fingers; },
     get onFace() { return face; },
     get grace() { return grace; },
+    get throwing() { return throwing; },
+    get upset() { return upset; },
+    set upset(on) { upset = !!on; },
     get length() { return length; },
   };
 }
@@ -151,6 +168,9 @@ export default {
     this.gesture = createGesture(ctx.config.impact?.touch);
     this.pressed = false;
     this.p = [0, 0, 0, 0];
+    // Upset (after a hit, until the face is back to normal): drags throw.
+    ctx.events.on('react:emotion', () => { this.gesture.upset = true; });
+    ctx.events.on('react:done', () => { this.gesture.upset = false; });
 
     const unit = () => Math.max(1, Math.min(el.clientWidth, el.clientHeight));
     const place = (e) => {
@@ -169,7 +189,9 @@ export default {
       const [x, y] = place(e);
       const r = this.gesture.down(e.pointerId, x, y, now(), this.onFace(x, y));
       // Undecided: the camera waits (right after a drag it turns at once). Two fingers: the camera's.
-      ctx.camera?.holdOrbit?.(this.gesture.state === 'pending' && !this.gesture.grace);
+      // While the face is upset a touch never turns the view.
+      const g = this.gesture;
+      ctx.camera?.holdOrbit?.(g.state === 'pending' && (!g.grace || g.throwing));
       this.handle(r);
     };
     this.move = (e) => {
@@ -202,7 +224,7 @@ export default {
   handle(r) {
     if (!r) return;
     const { ctx } = this;
-    if (r.drag) ctx.camera?.holdOrbit?.(false); // a drag: the camera turns from here
+    if (r.drag && !this.gesture.throwing) ctx.camera?.holdOrbit?.(false); // a drag: the camera turns from here
     if (r.tap) {
       ctx.events.emit('touch:kick', {
         ...this.share(r.tap.x, r.tap.y), vx: 0, vy: 0, tap: true,
@@ -211,10 +233,22 @@ export default {
     }
     if (r.press) this.poke(true, r.press.x, r.press.y);
     if (r.release && this.pressed) this.poke(false, this.gesture.at.x, this.gesture.at.y);
+    if (r.grab) {
+      if (!this.grabbed) ctx.events.emit('touch:grab', { ...this.share(this.gesture.start.x, this.gesture.start.y), down: true });
+      this.grabbed = true;
+      ctx.events.emit('touch:grab', { ...this.share(r.grab.x, r.grab.y), down: true });
+    }
+    if (r.letGo || (r.release && this.grabbed)) this.letGo();
     if (r.kick) {
       const { x, y, vx, vy, strength } = r.kick;
       ctx.events.emit('touch:kick', { ...this.share(x, y), vx, vy, strength });
     }
+  },
+
+  letGo() {
+    if (!this.grabbed) return;
+    this.grabbed = false;
+    this.ctx.events.emit('touch:grab', { ...this.share(this.gesture.at.x, this.gesture.at.y), down: false });
   },
 
   poke(down, x, y) {
@@ -228,6 +262,7 @@ export default {
 
   dispose() {
     if (this.pressed) this.poke(false, this.gesture.at.x, this.gesture.at.y);
+    this.letGo();
     const el = this.el;
     el.removeEventListener('pointerdown', this.down);
     el.removeEventListener('pointermove', this.move);

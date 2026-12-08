@@ -117,21 +117,24 @@ export const DEFAULTS = {
       tapTime: 0.35,    // lifted within this many seconds without moving: a tap, the hit
       holdTime: 0.45,   // kept still this long: a press, which dents the face
       tapStrength: 0.7, // how hard a tap hits the face
-      faceReach: 1.1,   // a drag that starts this close to the head's middle (head radii) can kick it
-      kickLength: 0.25, // a drag from the face this long (short sides) ...
-      kickSpeed: 1.5,   // ... and this fast at the end (short sides a second) kicks it on release
-      fullSpeed: 5,     // a drag this fast kicks at full strength
+      faceReach: 1.3,   // a drag that starts this close to the head's middle (head radii) can kick it
+      kickLength: 0.15, // a drag from the face this long (short sides) ...
+      kickSpeed: 0.8,   // ... and this fast at the end (short sides a second) kicks it on release
+      fullSpeed: 3,     // a drag this fast kicks at full strength
+      minStrength: 0.5, // the weakest kick by drag
+      throwSpeed: 0.3,  // while the face shows an emotion, drags hold and throw it: this fast to throw
       window: 0.08,     // seconds the release speed is measured over
       dragGrace: 0.8,   // a touch this soon after a drag only turns the view, never taps or presses
     },
     body: {
-      stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
+      stiffness: 20,    // spring back to the middle; 20 is about 0.7 bounces a second
       damping: 0.3,     // share of critical damping: low means more overshoot
       tapPush: 3,       // speed a full-strength tap pushes the face back into the screen
       tapSpin: 3,       // a tap off the middle turns the face this much more than a drag would
       reach: 1.1,       // a tap counts within this many head radii of the head's middle
-      push: 7,          // speed of a full-strength drag throw, before drag
+      push: 12,         // speed of a full-strength drag throw, before drag
       drag: 1,          // share of push a kick by drag gives
+      grab: 300,        // how tightly a grabbed head follows the finger
       depth: 0.6,       // how much of a throw goes into the background, against sideways
       spin: 0.5,        // how much a throw off the centre of the face spins it
       spinStiffness: 30, // spring that turns the head back upright
@@ -179,7 +182,7 @@ export const DEFAULTS = {
       back: 0.6,        // seconds to blend back to the earlier face
     },
     camera: {
-      follow: 0.5,      // share of the head's movement the camera follows
+      follow: 0.3,      // share of the head's movement the camera follows
       stiffness: 15,    // the camera's own, slower spring
       damping: 0.6,
       shake: 0.04,      // radians of shake at full trauma
