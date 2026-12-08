@@ -1,7 +1,8 @@
 // What the start page (index.html) shows above the tests. Data only.
 //
 // FEATURED: the big cards at the top. kind 'apk' is a download, kind 'page'
-//   opens a page inside the start page, fullscreen.
+//   opens a page inside the start page, fullscreen, kind 'video' plays a
+//   video in the card (muted, looping; a tap opens it with sound controls).
 // NEWS: recent changes, newest first. Add new entries at the TOP. The start
 //   page shows the first NEWS_SHOWN and folds the rest away.
 //   date: 'YYYY-MM-DD', text: one line, page: optional page it is about,
@@ -12,6 +13,13 @@
 export const REPO = 'https://github.com/phexdsa-ui/dot-face';
 
 export const FEATURED = [
+  {
+    kind: 'video',
+    title: 'See it on a phone',
+    about: 'A minute with the singer and the floating face: the ring menu, moods, colours, the music library.',
+    video: 'media/demo/dot-face-demo.mp4',
+    poster: 'media/demo/dot-face-demo.jpg',
+  },
   {
     kind: 'apk',
     title: 'Floating face for Android',
@@ -35,6 +43,8 @@ export const NEWS_SHOWN = 6;
 
 export const NEWS = [
   // ---- newest first: add new entries here ----
+  { date: '2026-12-08', text: 'A demo video on the start page: the singer and the floating face on a phone.' },
+  { date: '2026-12-08', text: 'Listen along: the floating face sings with what other apps play, like Spotify. Pick a light filter, an AI filter or both to take the voice out of the song.' },
   { date: '2026-12-08', text: 'New start page: a menu on top, featured cards, news, visuals and tests. Pages open fullscreen inside it.' },
   { date: '2026-12-08', text: 'Floating face app for Android: the face over your other apps, with a ring menu, your own face and singing.', pr: 32 },
   { date: '2026-12-08', text: 'Throw the face: longer, easier throws, and an upset face follows your finger.', page: 'tests/test-impact.html', pr: 33 },
