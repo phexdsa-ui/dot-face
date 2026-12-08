@@ -674,6 +674,30 @@ public class OverlayService extends Service {
         }
     };
 
+    /** Writes a PNG to the phone's Pictures/Dot face (gallery apps find it there). */
+    private String savePng(String name, byte[] png) throws IOException {
+        String safe = (name == null || name.isEmpty() ? "dotface.png" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, safe);
+            v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+            v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Dot face");
+            android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) throw new IOException("Pictures is not available");
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("Pictures is not available");
+                out.write(png);
+            }
+            return "Pictures/Dot face/" + safe;
+        }
+        // Before Android 10, without asking for storage: the app's own Pictures folder.
+        java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
+        if (dir == null) throw new IOException("no storage");
+        java.io.File f = new java.io.File(dir, safe);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { out.write(png); }
+        return f.getAbsolutePath();
+    }
+
     /** What the page may ask of the app (window.Android in overlay.html). */
     private class Bridge {
         @JavascriptInterface public void closeMenu() { main.post(OverlayService.this::closeMenu); }
@@ -686,6 +710,17 @@ public class OverlayService extends Service {
         @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         /** The game ended: back to the floater, as when the menu closes. */
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
+        /** A picture from a game (Dot sculpt): a PNG, base64, into Pictures/Dot face. Says where, or "". */
+        @JavascriptInterface public String savePicture(String name, String base64) {
+            try {
+                String where = savePng(name, android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
+                main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_SHORT).show());
+                return where;
+            } catch (IOException | RuntimeException e) {
+                main.post(() -> Toast.makeText(OverlayService.this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                return "";
+            }
+        }
         @JavascriptInterface public void singer() { main.post(OverlayService.this::openSinger); }
         @JavascriptInterface public void singerOverlay() { main.post(OverlayService.this::openSingerOverlay); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
