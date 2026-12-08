@@ -2,7 +2,7 @@
 // The returned object is what gets provided to the core as `dots`.
 //
 // Per-dot data:  see store.js
-// For plugins:   setPerson, person, setScheme, scheme, schemes, kick, release,
+// For plugins:   setPerson, person, setFace, face, setScheme, scheme, schemes, kick, release,
 //                burst, retire, wipe, regionShift, regionTravel, resetTravel,
 //                stats, sampler.bias, physics.follow
 //
@@ -15,6 +15,9 @@
 // setPerson(person) chooses the person scheme; clearing the person while it
 // is chosen goes back to blue. The person's shape stays in the rig whatever
 // the scheme.
+// setFace(offset | null) sets the shape of the face without a person (a
+// built-in face, face/faces.js); a person's own shape goes over it while one
+// is set. Null is the neutral face.
 
 import { createSampler, neutralUV } from '../face/regions.js';
 import { createStore, STATE } from './store.js';
@@ -37,6 +40,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
   const uv = [0, 0];
   const rgb = [0, 0, 0];
   let person = null;
+  let face = null; // the built-in face's offset, used while no person is set
   const SCHEMES = config.render.schemes;
   let scheme = 'blue';
   dots.flightWhite = SCHEMES[scheme].flight;
@@ -100,7 +104,15 @@ export function createField({ config, rig, rng, sampler } = {}) {
     person = next ?? null;
     if (person) useScheme('person');
     else if (scheme === 'person') useScheme('blue');
-    rig.setOffset(person?.offset ?? null);
+    rig.setOffset(person?.offset ?? face);
+    actions.wipe();
+  }
+
+  function setFace(offset) {
+    if ((offset ?? null) === face) return;
+    face = offset ?? null;
+    if (person) return; // the person's shape stays; this one waits under it
+    rig.setOffset(face);
     actions.wipe();
   }
 
@@ -139,6 +151,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
 
   // Object.assign would copy a getter's value, so define it by hand.
   Object.defineProperty(dots, 'person', { get: () => person, enumerable: true });
+  Object.defineProperty(dots, 'face', { get: () => face, enumerable: true });
   Object.defineProperty(dots, 'scheme', { get: () => scheme, enumerable: true });
 
   return Object.assign(dots, {
@@ -149,6 +162,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
     retire: actions.retire,
     wipe: actions.wipe,
     setPerson,
+    setFace,
     setScheme,
     schemes,
     regionShift: actions.regionShift,

@@ -1,0 +1,164 @@
+// Built-in faces: shapes the dots can take without a camera picture. Data and
+// one small maker.
+//
+// FACES: { id: { label, emoji, shift, bands } }. shift names anchors (person/anchors.js)
+// without their L or R ending and gives how that point moves from the
+// neutral face, [x, y, z] in head units (+x away from the midline, +y up,
+// +z towards the viewer), for the viewer's right side; the left side is its
+// mirror. Anchors not named stay where they are. bands (optional) reshape a
+// whole stretch of the face, which a few anchors cannot do smoothly: from v
+// = from (no change) to v = to (full change) the face is narrowed by the
+// share narrow (negative widens), lifted by lift and moved back by back (head
+// units), with a smooth step in between, and stays so beyond to. 'neutral'
+// is the face as it was first drawn: no shift.
+//
+// faceOffset(id, { reach }) -> offset(out, u, v) for rig.setOffset (via
+// dots.setFace), or null for a face without shift or an unknown id. Between
+// the anchors the shift is blended like a person's (person/interp.js), so a
+// built-in face and a captured one move the dots the same way.
+//
+// Male and female follow the usual measured differences between adult
+// faces, the female one with a narrower, shorter lower face and a smaller chin,
+// a flatter brow ridge with higher, more arched brows, slightly wider set
+// eyes, a smaller, slightly upturned nose, fuller lips, fuller and higher
+// cheeks, a rounder forehead with a lower hairline; male the other way.
+// Elder: longer nose, thinner lips, hollow cheeks, sagging jaw. Tuned by eye on
+// tests/test-faces.html.
+
+import { ANCHORS } from './person/anchors.js';
+import { createInterp } from './person/interp.js';
+import { headPoint, HEAD_FORM } from './rig/head.js';
+
+export const FACES = {
+  neutral: { label: 'Neutral', emoji: '🙂', shift: {} },
+  male: {
+    label: 'Male',
+    emoji: '👨',
+    shift: {
+      // brows: lower, over a heavier ridge
+      browInner:    [0, -0.018, 0.03],
+      browPeak:     [0, -0.028, 0.03],
+      browOuter:    [0, -0.015, 0.02],
+      // nose: bigger, wider
+      noseTop:      [0, 0, 0.01],
+      noseTip:      [0, -0.012, 0.022],
+      noseBase:     [0, -0.008, 0.008],
+      noseWing:     [0.012, -0.005, 0.005],
+      nostril:      [0.006, -0.006, 0.004],
+      // lips: thinner, the mouth a touch wider
+      mouthCorner:  [0.01, 0, 0],
+      upperLipDip:  [0, 0, -0.008],
+      upperLipPeak: [0, -0.004, -0.008],
+      lowerLipEdge: [0, 0.006, -0.006],
+      // cheeks: flatter, more hollow under the bone
+      cheekBone:    [0.005, -0.005, 0],
+      cheekHollow:  [0.005, 0, -0.012],
+      // forehead: higher hairline
+      hairline:     [0, 0.025, 0],
+    },
+    // lower face: wider, squarer jaw and a longer, forward chin
+    bands: [
+      { from: -0.25, to: -0.7, narrow: -0.11, lift: -0.02, back: -0.01 },
+      { from: -0.75, to: -1, narrow: 0.04, lift: -0.01, back: -0.01 }, // keeps the chin itself square, not wide
+    ],
+  },
+  female: {
+    label: 'Female',
+    emoji: '👩',
+    shift: {
+      // cheeks: higher and fuller, less hollow
+      cheekBone:    [-0.005, 0.015, 0.02],
+      cheekHollow:  [-0.025, 0.01, 0.02],
+      temple:       [-0.01, 0, 0],
+      // brows: flatter ridge, higher and more arched
+      browInner:    [0, 0.012, -0.02],
+      browPeak:     [0.005, 0.035, -0.02],
+      browOuter:    [0, 0.02, -0.015],
+      // eyes: a little wider set and taller-looking
+      eyeInner:     [0.004, 0, 0],
+      eyeOuter:     [0.01, 0.008, 0],
+      // nose: smaller, narrower, tip a little up and in
+      noseTop:      [0, 0, -0.01],
+      noseTip:      [0, 0.015, -0.035],
+      noseBase:     [0, 0.01, -0.01],
+      noseWing:     [-0.018, 0.008, -0.008],
+      nostril:      [-0.008, 0.01, -0.01],
+      // lips: fuller, the mouth a touch narrower
+      mouthCorner:  [-0.012, 0.004, 0],
+      upperLipDip:  [0, 0.004, 0.015],
+      upperLipPeak: [0, 0.01, 0.015],
+      lowerLipEdge: [0, -0.012, 0.018],
+      // forehead: lower, rounder hairline
+      hairline:     [0, -0.04, 0.01],
+    },
+    // lower face: narrower jaw, softer angle, shorter and smaller chin
+    bands: [{ from: -0.2, to: -0.95, narrow: 0.12, lift: 0.045, back: 0.012 }],
+  },
+  elder: {
+    label: 'Elder',
+    emoji: '👴',
+    shift: {
+      // brows and eyes: the outer ends droop
+      browPeak:     [0, -0.01, 0],
+      browOuter:    [0, -0.025, -0.005],
+      eyeOuter:     [0, -0.01, 0],
+      // nose: longer, the tip lower
+      noseTip:      [0, -0.022, 0.015],
+      noseBase:     [0, -0.018, 0],
+      noseWing:     [0.008, -0.015, 0],
+      nostril:      [0.004, -0.016, 0],
+      // lips: thinner, the corners down
+      mouthCorner:  [0, -0.022, -0.005],
+      upperLipDip:  [0, -0.01, -0.012],
+      upperLipPeak: [0, -0.012, -0.012],
+      lowerLipEdge: [0, 0, -0.01],
+      // cheeks and temples: hollow
+      cheekBone:    [0, -0.008, -0.005],
+      cheekHollow:  [-0.025, -0.015, -0.03],
+      temple:       [-0.02, 0, -0.01],
+      // jowls: the jawline sags
+      jawMid:       [0.015, -0.045, 0],
+      jawCorner:    [0.005, -0.03, 0],
+      chinBottom:   [0, -0.012, 0],
+      // receding hairline
+      hairline:     [0, 0.05, -0.005],
+    },
+  },
+};
+
+export const FACE_IDS = Object.keys(FACES);
+
+export function faceOffset(id, { reach }) {
+  const face = FACES[id];
+  const shift = face?.shift ?? {};
+  const bands = face?.bands ?? [];
+  if (!face || (!Object.keys(shift).length && !bands.length)) return null;
+  const points = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
+  const values = new Float32Array(ANCHORS.length * 3);
+  ANCHORS.forEach((a, i) => {
+    const s = shift[a.name.replace(/[LR]$/, '')] ?? shift[a.name];
+    if (!s) return;
+    const side = a.u < 0 ? -1 : 1;
+    values[i * 3] = s[0] * side;
+    values[i * 3 + 1] = s[1];
+    values[i * 3 + 2] = s[2];
+  });
+  const anchors = createInterp(points, values, 3, { reach });
+  if (!bands.length) return anchors;
+  const p = [0, 0, 0];
+  return function offset(out, u, v) {
+    anchors(out, u, v);
+    let placed = false;
+    for (const band of bands) {
+      let t = (v - band.from) / (band.to - band.from);
+      if (t <= 0) continue;
+      if (t > 1) t = 1;
+      t = t * t * (3 - 2 * t);
+      if (!placed) { headPoint(p, u, v); placed = true; }
+      out[0] -= (p[0] / HEAD_FORM.scale) * band.narrow * t;
+      out[1] += band.lift * t;
+      out[2] -= band.back * t;
+    }
+    return out;
+  };
+}

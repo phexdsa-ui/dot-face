@@ -8,7 +8,7 @@
 export const SLOTS = [
   'browRaise', 'browInnerUp', 'browFurrow',
   'eyeClose', 'eyeWide', 'eyeSquint',
-  'noseWrinkle', 'cheekRaise',
+  'noseWrinkle', 'cheekRaise', 'cheekbones', 'cheekboneHeight',
   'smileUp', 'smileDown',
   'mouthWide', 'mouthRound', 'lipPress', 'upperLipRaise',
   'gazeX', 'gazeY',

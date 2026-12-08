@@ -31,6 +31,8 @@ import { createField } from '../src/dots/field.js';
 import expression from '../src/plugins/expression.js';
 import facetrack, { MEDIAPIPE } from '../src/plugins/facetrack.js';
 import person from '../src/plugins/person.js';
+import faces from '../src/plugins/faces.js';
+import { FACES } from '../src/face/faces.js';
 import lipsync from '../src/plugins/lipsync.js';
 import backdrop from '../src/plugins/backdrop.js';
 import colors from '../src/plugins/colors.js';
@@ -190,7 +192,8 @@ core.use(react);
 core.use(impact);
 core.use(touch, { canvas });
 core.use(dots.system);
-core.use(person, { keep: inSingerApp }); // in the app your face stays for the next start (shared with the floater)
+core.use(person, { keep: inSingerApp });
+core.use(faces, { keep: inSingerApp }); // the built-in face (neutral, male, female, elder), shared with the floater in the app // in the app your face stays for the next start (shared with the floater)
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
@@ -289,6 +292,7 @@ function swapDots(count, make = createField) {
   }
   core.provide('dots', field).use(field.system);
   renderer.setSource(field); // cannot fail for a field just made: it has position, fade, heat and seed
+  field.setFace(old.face);
   field.setPerson(old.person);
   field.setScheme(old.scheme);
   dots = field;
@@ -328,6 +332,7 @@ const menu = createLiveMenu({
   items: {
     camera: toggle('camera', 'Camera', () => core.events.emit(cameraState === 'loading' || cameraState === 'running' ? 'facetrack:stop' : 'facetrack:start')),
     me: toggle('me', 'Make me the singer', tapMe),
+    face: choice('face', 'Face', (name) => core.events.emit('face:set', { name })),
     calibrate: action('calibrate', 'Calibrate', () => core.events.emit('facetrack:calibrate')),
     mirror: toggle('mirror', 'Mirror', () => core.events.emit('facetrack:mirror', { on: !mirrored })),
     play: toggle('play', 'Play', () => {
@@ -374,7 +379,7 @@ const menu = createLiveMenu({
   },
   hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : appBridge ? ['switch'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
-    { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
+    { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'face', 'calibrate', 'mirror'] },
     { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'mic', 'library', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
     { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), ...(appBridge ? ['switch'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
@@ -690,7 +695,16 @@ core.events.on('person:status', ({ state: s, reason }) => {
   if (!personSet) disarmMe(); // the person went some other way
   if (reason) say(reason);
   showMe();
+  showFaces();
 });
+
+// Face: one tile per built-in face; none is lit while your own face is set
+// (a tap on one then goes back to it, which resets your face).
+let faceName = config.faces.default;
+const showFaces = () => menu.choices('face', Object.entries(FACES)
+  .map(([value, f]) => ({ value, label: f.label, icon: 'face' })), personSet ? null : faceName);
+core.events.on('face:changed', ({ name }) => { faceName = name; showFaces(); });
+showFaces();
 
 // Colour: one tile per scheme available now; the person's own colours show a face.
 const schemes = config.render.schemes;

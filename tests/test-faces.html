@@ -1,0 +1,188 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>dotface built-in faces test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  #out { position: relative; z-index: 1; margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
+  #out.done { opacity: 0.35; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
+         display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
+                border: 1px solid #357; border-radius: 4px; }
+  #bar button.on { border-color: #6af; background: #246; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<div id="bar"></div>
+<script type="module">
+import { createConfig } from '../src/config.js';
+import { FACES, FACE_IDS, faceOffset } from '../src/face/faces.js';
+import { ANCHORS } from '../src/face/person/anchors.js';
+import { createCore } from '../src/core/core.js';
+import { createRig } from '../src/face/rig.js';
+import { createField } from '../src/dots/field.js';
+import { createRenderer } from '../src/render/renderer.js';
+import { createCamera } from '../src/render/camera.js';
+import { PARAMS } from '../src/face/params.js';
+import expression from '../src/plugins/expression.js';
+import faces from '../src/plugins/faces.js';
+import { dotOptions, addDotSlider } from '../ui/dot-slider.js';
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const reach = createConfig().person.reach;
+const limit = createConfig().person.limit;
+const o = [0, 0, 0];
+
+// ---- the data ----
+check('faces: neutral, male, female and elder', ['neutral', 'male', 'female', 'elder'].every((id) => FACE_IDS.includes(id)));
+check('faces: every one has a label', FACE_IDS.every((id) => typeof FACES[id].label === 'string'));
+const names = new Set(ANCHORS.map((a) => a.name.replace(/[LR]$/, '')));
+check('faces: every shift names an anchor', FACE_IDS.every((id) => Object.keys(FACES[id].shift).every((n) => names.has(n))));
+check('faces: neutral is the face as drawn (no offset)', faceOffset('neutral', { reach }) === null);
+check('faces: every other face has an offset', FACE_IDS.filter((id) => id !== 'neutral').every((id) => typeof faceOffset(id, { reach }) === 'function'));
+check('faces: an unknown face has no offset', faceOffset('nobody', { reach }) === null);
+
+const female = faceOffset('female', { reach });
+check('female: has an offset', typeof female === 'function');
+const at = (name) => { const a = ANCHORS.find((x) => x.name === name); return [...female(o, a.u, a.v)]; };
+const jawR = at('jawCornerR'), jawL = at('jawCornerL');
+check('female: the jaw corners come in, on both sides', jawR[0] < -0.03 && jawL[0] > 0.03);
+check('female: mirror image left to right', Math.abs(jawR[0] + jawL[0]) < 1e-6 && Math.abs(jawR[1] - jawL[1]) < 1e-6);
+check('female: the chin rises', at('chinBottom')[1] > 0.03);
+check('female: the brows rise', at('browPeakR')[1] > 0.02);
+check('female: the lips come forward (fuller)', at('upperLipDip')[2] > 0.005 && at('lowerLipEdge')[2] > 0.005);
+check('female: the nose tip goes back (smaller nose)', at('noseTip')[2] < -0.02);
+let most = 0, odd = 0;
+for (let u = -1.4; u <= 1.4; u += 0.02) for (let v = -1.2; v <= 1.1; v += 0.02) {
+  female(o, u, v);
+  most = Math.max(most, Math.hypot(o[0], o[1], o[2]));
+  const r = [...o]; female(o, -u, v);
+  if (Math.abs(r[0] + o[0]) > 1e-5 || Math.abs(r[1] - o[1]) > 1e-5 || Math.abs(r[2] - o[2]) > 1e-5) odd++;
+}
+check(`female: no place moves farther than a person may (${most.toFixed(3)} <= ${limit})`, most <= limit);
+check('female: symmetric everywhere', odd === 0);
+for (const id of FACE_IDS.filter((x) => x !== 'neutral' && x !== 'female')) {
+  const fn = faceOffset(id, { reach });
+  let far = 0, bad = 0;
+  for (let u = -1.4; u <= 1.4; u += 0.02) for (let v = -1.2; v <= 1.1; v += 0.02) {
+    fn(o, u, v);
+    far = Math.max(far, Math.hypot(o[0], o[1], o[2]));
+    const r = [...o]; fn(o, -u, v);
+    if (Math.abs(r[0] + o[0]) > 1e-5 || Math.abs(r[1] - o[1]) > 1e-5 || Math.abs(r[2] - o[2]) > 1e-5) bad++;
+  }
+  check(`${id}: symmetric, no place farther than a person may (${far.toFixed(3)} <= ${limit})`, bad === 0 && far <= limit);
+}
+const jawAt = (id) => { const a = ANCHORS.find((x) => x.name === 'jawCornerR'); return faceOffset(id, { reach })(o, a.u, a.v)[0]; };
+check('male: the jaw goes out', jawAt('male') > 0.02);
+const lipOf = (id) => { const a = ANCHORS.find((x) => x.name === 'upperLipDip'); return faceOffset(id, { reach })(o, a.u, a.v)[2]; };
+check('elder: thinner lips than neutral', lipOf('elder') < -0.005);
+female(o, 3, 3);
+check('female: nothing far from the face', Math.hypot(...o) === 0);
+
+// ---- the field: a built-in face under a person ----
+const calls = [];
+const rigSpy = createRig();
+const realSet = rigSpy.setOffset;
+rigSpy.setOffset = (fn) => { calls.push(fn); realSet(fn); };
+const fcfg = createConfig({ seed: 1, dots: { count: 2000 } });
+const field = createField({ config: fcfg, rig: rigSpy, rng: createCore({ config: fcfg }).rng.fork('dots') });
+field.setFace(female);
+check('field: setFace puts the face in the rig', calls.at(-1) === female);
+const fakePerson = { offset: () => [0, 0, 0], colorAt: (out) => out.fill(0.5) };
+field.setPerson(fakePerson);
+check('field: a person goes over the face', calls.at(-1) === fakePerson.offset);
+const before = calls.length;
+field.setFace(null);
+check('field: a new face waits under the person', calls.length === before);
+field.setFace(female);
+field.setPerson(null);
+check('field: the face comes back when the person goes', calls.at(-1) === female);
+check('field: the same face again changes nothing', (field.setFace(female), calls.at(-1) === female && calls.length === before + 1));
+
+// ---- the plugin ----
+function plugged(options = {}) {
+  const config = createConfig();
+  const core = createCore({ config });
+  const got = { face: [], said: [], resets: 0 };
+  core.provide('dots', { setFace: (fn) => got.face.push(fn) });
+  core.events.on('face:changed', (e) => got.said.push(e));
+  core.events.on('person:reset', () => { got.resets++; core.events.emit('person:changed', { person: null }); });
+  core.use(faces, options);
+  return { core, got };
+}
+let { core, got } = plugged();
+check('plugin: starts with the neutral face', got.face.length === 1 && got.face[0] === null);
+core.tick(0.016);
+check('plugin: says the face once at the start', got.said.length === 1 && got.said[0].name === 'neutral'
+  && got.said[0].names.join() === FACE_IDS.join());
+core.events.emit('face:set', { name: 'female' });
+check('plugin: face:set female sets an offset', typeof got.face.at(-1) === 'function' && got.said.at(-1).name === 'female');
+core.events.emit('face:set', { name: 'nobody' });
+check('plugin: an unknown face changes nothing', got.said.length === 2);
+core.events.emit('face:next');
+check('plugin: face:next wraps round', got.said.at(-1).name === FACE_IDS[(FACE_IDS.indexOf('female') + 1) % FACE_IDS.length]);
+core.events.emit('person:changed', { person: {} });
+core.events.emit('face:set', { name: 'female' });
+check('plugin: choosing a face with a person set resets the person', got.resets === 1 && got.said.at(-1).name === 'female');
+core.events.emit('person:changed', { person: {} });
+core.events.emit('face:set', { name: 'female' });
+check('plugin: ...also the face it already has', got.resets === 2 && got.said.length === 5);
+({ got } = plugged({ face: 'female' }));
+check('plugin: option face picks the start', typeof got.face[0] === 'function');
+let kept = null;
+try { localStorage.setItem('dotface:face', 'female'); kept = true; } catch { kept = false; }
+if (kept) {
+  ({ got } = plugged({ keep: true }));
+  check('plugin: keep brings the last face back', typeof got.face[0] === 'function');
+  localStorage.removeItem('dotface:face');
+}
+
+const out = document.getElementById('out');
+lines.push('', failed ? `${failed} checks FAILED` : `${lines.length} checks, all passed`);
+out.textContent = lines.join('\n');
+setTimeout(() => out.classList.add('done'), 4000);
+
+// ---- live: the face, with a button per built-in face ----
+const q = new URLSearchParams(location.search);
+const config = createConfig({ seed: 3, dots: { ...dotOptions(), intro: 'instant' } });
+addDotSlider();
+const live = createCore({ config, schema: PARAMS });
+const canvas = document.getElementById('c');
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: live.rng.fork('dots') });
+live.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+live.use(expression);
+live.use(dots.system);
+live.use(renderer.system);
+live.use(faces, { face: q.get('face') ?? undefined });
+const bar = document.getElementById('bar');
+const buttons = FACE_IDS.map((id) => {
+  const b = document.createElement('button');
+  b.textContent = FACES[id].label;
+  b.onclick = () => live.events.emit('face:set', { name: id });
+  bar.append(b);
+  return [id, b];
+});
+live.events.on('face:changed', ({ name }) => buttons.forEach(([id, b]) => b.classList.toggle('on', id === name)));
+// ?yaw=0.5 turns the head; ?set=cheekbones:1,cheekboneHeight:0.5 holds any parameters.
+const look = live.layers.add('look');
+if (q.has('yaw')) look.set('headYaw', Number(q.get('yaw')));
+for (const pair of (q.get('set') ?? '').split(',').filter(Boolean)) {
+  const [name, value] = pair.split(':');
+  if (PARAMS[name]) look.set(name, Number(value));
+}
+if (q.has('mood')) live.events.emit('expression:set', { name: q.get('mood'), intensity: 1, duration: 0 });
+live.start();
+</script>

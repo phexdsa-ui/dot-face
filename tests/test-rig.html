@@ -107,7 +107,7 @@ for (const [label, p] of [['yaw', yaw], ['pitch', pitch], ['roll', roll]]) {
 const status = document.getElementById('out');
 const report =
   `record: ${SIZE} floats per dot\n` +
-  `slots with a deformer: ${rig.slotsInUse} of 16\n` +
+  `slots with a deformer: ${rig.slotsInUse} of 18\n` +
   `jaw: ${rig.hasJaw ? 'yes' : 'not yet'}\n` +
   `binding: ${bindMicros.toFixed(1)} microseconds per dot\n` +
   (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems') + '\n';

@@ -40,6 +40,10 @@ export const PARAMS = {
   noseWrinkle:   { default: 0, min: 0, max: 1, group: 'midface', label: 'Nose wrinkle', regions: ['nose'] },
   // 1 = cheeks pushed up and forward (joy)
   cheekRaise:    { default: 0, min: 0, max: 1, group: 'midface', label: 'Cheek raise', regions: ['cheek', 'eye'] },
+  // 1 = high, prominent cheekbones with a hollow under them, -1 = flat, soft cheeks
+  cheekbones:    { default: 0, min: -1, max: 1, group: 'midface', label: 'Cheekbones', regions: ['cheek'] },
+  // 1 = cheekbones higher up towards the eyes, -1 = lower
+  cheekboneHeight: { default: 0, min: -1, max: 1, group: 'midface', label: 'Cheekbone height', regions: ['cheek'] },
 
   // ---- mouth ----
   // 1 = jaw dropped fully, lips apart
