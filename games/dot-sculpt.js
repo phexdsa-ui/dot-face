@@ -19,6 +19,9 @@ import { createKit } from './kit.js';
 import { PARAMS } from '../src/face/params.js';
 import { REGIONS, REGION_COLOR } from '../src/face/regions.js';
 
+// Cheekbones (cheekbones, cheekboneHeight) where this build of the face has them.
+const BONES = 'cheekbones' in PARAMS && 'cheekboneHeight' in PARAMS;
+
 // Which part of the face is under the finger, from where it touched inside
 // the face's box (u across, v down, 0..1). The head's dots fill about the
 // middle 48% of the box across and 64% down (measured on the overlay).
@@ -28,7 +31,7 @@ export function partAt(u, v) {
   if (cv < -0.47) return 'top';
   if (cv < -0.2) return 'brows';
   if (cv < 0.14) return 'eyes';
-  if (cv < 0.47) return Math.abs(cu) < 0.28 ? 'nose' : 'cheeks';
+  if (cv < 0.47) return Math.abs(cu) < 0.28 ? 'nose' : BONES && Math.abs(cu) > 0.62 ? 'bones' : 'cheeks';
   if (cv < 0.78) return Math.abs(cu) > 0.24 ? 'corners' : 'mouth';
   return 'jaw';
 }
@@ -43,6 +46,8 @@ const MOULD = {
   eyes: (dx, dy) => (dy < 0 ? { eyeWide: -dy * 4, eyeClose: dy * 4, gazeX: dx * 4 } : { eyeClose: dy * 4, eyeWide: -dy * 3, gazeX: dx * 4 }),
   nose: (dx, dy) => ({ noseWrinkle: -dy * 4, upperLipRaise: -dy * 3 }),
   cheeks: (dx, dy) => ({ cheekRaise: -dy * 4, eyeSquint: -dy * 2 }),
+  // The outer cheeks: out = prominent bones, in = soft; up and down moves them.
+  bones: (dx, dy, side) => ({ cheekbones: dx * side * 4, cheekboneHeight: -dy * 4 }),
   corners: (dx, dy, side) => ({ smile: -dy * 4, mouthWide: dx * side * 4, mouthRound: -dx * side * 4 }),
   mouth: (dx, dy) => (dy > 0 ? { jawOpen: dy * 4 } : { jawOpen: dy * 4, lipPress: -dy * 4 }),
   jaw: (dx, dy) => ({ jawOpen: dy * 4, headYaw: dx * 0.8 }),
@@ -51,10 +56,10 @@ const MOULD = {
 
 // The face regions (src/face/regions) each part moves, lit while it is held.
 export const PART_REGIONS = {
-  top: ['skull'], brows: ['brow'], eyes: ['eye'], nose: ['nose'], cheeks: ['cheek'],
+  top: ['skull'], brows: ['brow'], eyes: ['eye'], nose: ['nose'], cheeks: ['cheek'], bones: ['cheek'],
   corners: ['mouth', 'cheek'], mouth: ['mouth'], jaw: ['jaw', 'mouth'], head: REGIONS,
 };
-const PART_COLOR = { ...Object.fromEntries(Object.entries(PART_REGIONS).map(([p, r]) => [p, REGION_COLOR[r[0]]])), head: '#ffffff' };
+const PART_COLOR = { ...Object.fromEntries(Object.entries(PART_REGIONS).map(([p, r]) => [p, REGION_COLOR[r[0]]])), head: '#ffffff', bones: '#ffb347' };
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min, v));
@@ -66,10 +71,9 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   const HINT = 'Drag a part of the face to mould it';
   say(HINT);
   const hud = kit.hud({
-    icon: '🗿', title: 'Sculpt', stats: [['part', 'Moulding']],
+    icon: '🗿', title: 'Sculpt', stats: [] /* the ring under the finger names the part */,
     buttons: [['🎲', () => silly()], ['↺', () => reset()], ['⭐', () => keep()], ['📸', () => save()], ['✕', () => events.exit?.()]],
   });
-  hud.set('part', '–');
 
   // Touches land on this see-through cover (the face itself takes none in a game).
   const pad = document.createElement('div');
@@ -106,7 +110,6 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     mark.style.borderColor = PART_COLOR[part];
     mark.style.color = PART_COLOR[part];
     act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
-    hud.set('part', part);
     say('');
   });
   pad.addEventListener('pointermove', (e) => {
@@ -115,7 +118,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const change = MOULD[grab.part](dx, dy, grab.side);
     pose = { ...grab.from };
     for (const [name, d] of Object.entries(change)) {
-      if (!d) continue;
+      if (!d || !PARAMS[name]) continue;
       pose[name] = clamp(name, (grab.from[name] ?? PARAMS[name].default) + d);
     }
     Object.assign(mark.style, { left: `${e.clientX}px`, top: `${e.clientY}px` });
@@ -158,6 +161,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       noseWrinkle: r(0, 1), cheekRaise: r(0, 1),
       jawOpen: r(0, 0.9), smile: r(-1, 1), mouthWide: r(0, 1), mouthRound: r(0, 0.8),
       upperLipRaise: r(0, 0.8), gazeX: r(-1, 1), gazeY: r(-0.6, 0.6),
+      ...(BONES ? { cheekbones: r(-1, 1), cheekboneHeight: r(-0.8, 0.8) } : {}),
       headYaw: r(-0.4, 0.4), headPitch: r(-0.25, 0.25), headRoll: r(-0.25, 0.25),
     };
     show();
