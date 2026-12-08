@@ -1,0 +1,230 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface listen along test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #cde; font: 12px monospace; }
+  #out { margin: 0; padding: 8px; white-space: pre-wrap; }
+  #bar { padding: 8px; }
+  #bar button { margin: 2px; padding: 6px 12px; }
+</style>
+<!--
+  Listen along: the mouth follows what other apps play, with the voice split
+  off live (src/audio/centre.js, src/audio/app-audio.js).
+
+  The checks run on made-up sound: a sung "ah" in the middle of the mix,
+  instruments off to the sides. The live voice split must keep the voice and
+  drop the instruments, and the mouth must open only while the voice sings,
+  with the sound coming the way the Android app sends it (a fake app here).
+
+  Try it for real (desktop Chrome): "Listen to a tab", pick a tab playing
+  music and tick "Share audio". On the phone it is in the floater's menu:
+  Action, then Listen.
+-->
+<div id="bar"><button id="try">Listen to a tab</button> <button id="nosplit">… without the split</button> <span id="live"></span></div>
+<pre id="out">running...</pre>
+<script type="module">
+import { createCore } from '../src/core/core.js';
+import { createConfig } from '../src/config.js';
+import { PARAMS } from '../src/face/params.js';
+import lipsync from '../src/plugins/lipsync.js';
+import { CentreSplit, fft } from '../src/audio/centre.js';
+import { createAppAudio, decodePcm, encodePcm, RATE } from '../src/audio/app-audio.js';
+
+const out = document.getElementById('out');
+const lines = [];
+let failed = 0, count = 0;
+const check = (label, ok) => { count++; if (!ok) failed++; lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`); out.textContent = lines.join('\n'); };
+const note = (text) => { lines.push(`     ${text}`); out.textContent = lines.join('\n'); };
+const dB = (x) => (20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+
+// Level of one frequency in a signal (Goertzel), as a sine's amplitude.
+function level(x, hz, rate = RATE, from = 0) {
+  const w = (2 * Math.PI * hz) / rate, c = 2 * Math.cos(w);
+  let s1 = 0, s2 = 0;
+  const n = x.length - from;
+  for (let i = from; i < x.length; i++) { const s = x[i] + c * s1 - s2; s2 = s1; s1 = s; }
+  return (2 * Math.sqrt(s1 * s1 + s2 * s2 - c * s1 * s2)) / n;
+}
+const tone = (n, hz, amp, rate = RATE, delay = 0) => Float32Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * hz * (i - delay)) / rate));
+const add = (...xs) => xs[0].map((_, i) => xs.reduce((s, x) => s + x[i], 0));
+
+// ---------- the FFT ----------
+{
+  const n = 64, re = Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.7) + 0.3 * Math.cos(i * 2.1));
+  const im = new Float32Array(n), back = re.slice();
+  fft(re, im); fft(re, im, true);
+  check('FFT forward then back gives the signal again', re.every((v, i) => Math.abs(v - back[i]) < 1e-5));
+}
+
+// ---------- the live voice split, on made-up stereo ----------
+{
+  const n = RATE * 2, skip = RATE / 2;
+  const voice = tone(n, 440, 0.3);              // middle: same in both
+  const guitar = tone(n, 1300, 0.3);            // hard left
+  const keys = tone(n, 2100, 0.3);              // mostly right
+  const pad = tone(n, 700, 0.3);                // wide: right is upside down (out of phase)
+  const L = add(voice, guitar, tone(n, 2100, 0.06), pad);
+  const R = add(voice, keys, pad.map((v) => -v));
+  const v = new CentreSplit({ sampleRate: RATE }).push(L, R);
+  const kept = level(v, 440, RATE, skip);
+  check(`the voice in the middle is kept (${dB(kept / 0.3)} dB)`, kept / 0.3 > 0.8);
+  for (const [name, hz] of [['a hard-left guitar', 1300], ['keys mostly on the right', 2100], ['a wide out-of-phase pad', 700]]) {
+    const left = level(v, hz, RATE, skip) / 0.3;
+    check(`${name} is dropped (${dB(left)} dB)`, left < 0.1);
+  }
+  const bass = new CentreSplit({ sampleRate: RATE }).push(tone(n, 60, 0.3), tone(n, 60, 0.3));
+  check(`a centred bass below the voice range is dropped (${dB(level(bass, 60, RATE, skip) / 0.3)} dB)`, level(bass, 60, RATE, skip) < 0.03);
+  const mono = tone(n, 300, 0.3);
+  const m = new CentreSplit({ sampleRate: RATE }).push(mono, mono);
+  check('a mono song passes whole', Math.abs(level(m, 300, RATE, skip) / 0.3 - 1) < 0.1);
+
+  // With every bin kept, the result is exactly the middle, one frame late.
+  const all = new CentreSplit({ sampleRate: RATE, lo: -3, hi: -2, band: [0, RATE], smooth: 0 });
+  const noise = Float32Array.from({ length: 6000 }, () => Math.random() - 0.5);
+  const noise2 = Float32Array.from({ length: 6000 }, () => Math.random() - 0.5);
+  // Odd block sizes, as the app's chunks come.
+  const outs = [];
+  for (let i = 0; i < noise.length;) { const k = Math.min(noise.length - i, 1 + ((i * 7) % 333)); outs.push(all.push(noise.subarray(i, i + k), noise2.subarray(i, i + k))); i += k; }
+  const y = new Float32Array(noise.length); let o = 0; for (const p of outs) { y.set(p, o); o += p.length; }
+  const d = all.size;
+  let err = 0;
+  for (let i = d; i < y.length; i++) err = Math.max(err, Math.abs(y[i] - (noise[i - d] + noise2[i - d]) / 2));
+  check(`nothing kept back: all bins on, the output is the middle ${d} samples (${(1000 * d / RATE).toFixed(0)} ms) late (error ${err.toExponential(1)})`, err < 1e-4);
+}
+
+// ---------- the app's sound format ----------
+{
+  const l = Float32Array.from([0, 0.5, -0.5, 0.999, -1]), r = Float32Array.from([0.25, -0.25, 0, -0.999, 0.1]);
+  const [l2, r2] = decodePcm(encodePcm(l, r));
+  check('16-bit stereo through base64 and back', l2.every((v, i) => Math.abs(v - l[i]) < 1e-4) && r2.every((v, i) => Math.abs(v - r[i]) < 1e-4));
+}
+
+// ---------- end to end: a fake app sends a song, the mouth follows ----------
+// A sung "ah" (200 Hz, harmonics shaped by formants at 700 and 1100 Hz) in the
+// middle, 0.8 s on, 0.8 s off; a loud guitar-like chord off to the left and a
+// wide (chorused) synth, all the time.
+function song(t) {
+  const sing = (t % 1.6) < 0.8;
+  let v = 0;
+  if (sing) for (let h = 1; h <= 20; h++) {
+    const f = 200 * h;
+    const g = Math.exp(-(((f - 700) / 150) ** 2)) + 0.6 * Math.exp(-(((f - 1100) / 200) ** 2)) + 0.05;
+    v += (0.12 * g / h ** 0.3) * Math.sin(2 * Math.PI * f * t);
+  }
+  let gL = 0, gR = 0;
+  for (const f of [330, 415, 494]) for (let h = 1; h <= 8; h++) {
+    gL += (0.05 / h) * Math.sin(2 * Math.PI * f * h * t);
+  }
+  for (const f of [523, 880]) for (let h = 1; h <= 5; h++) {
+    gR += (0.04 / h) * Math.sin(2 * Math.PI * f * 1.004 * h * t); // chorus: the right side slightly detuned
+    gL += (0.04 / h) * Math.sin(2 * Math.PI * f * h * t);
+  }
+  // left guitar leaks a little to the right
+  return [v + gL, v + 0.15 * gL + gR, sing];
+}
+
+function fakeApp() {
+  let on = false, t0 = 0, sent = 0, asked = 0;
+  return {
+    calls: [],
+    get t0() { return on ? t0 : null; },
+    listen() { this.calls.push('listen'); asked = performance.now(); return 'asking'; },
+    listenState() { if (!on && performance.now() - asked > 300) { on = true; t0 = performance.now(); } return on ? 'on' : 'asking'; },
+    listenRead() {
+      if (!on) return '';
+      const want = Math.floor(((performance.now() - t0) / 1000) * RATE);
+      const n = want - sent;
+      if (n <= 0) return '';
+      const L = new Float32Array(n), R = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const [l, r] = song((sent + i) / RATE); L[i] = l; R[i] = r; }
+      sent = want;
+      return encodePcm(L, R);
+    },
+    listenStop() { this.calls.push('stop'); on = false; },
+  };
+}
+
+async function run(split, seconds = 5) {
+  const core = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+  const context = new AudioContext();
+  await context.resume().catch(() => {});
+  core.use(lipsync, { audioContext: context });
+  const app = fakeApp();
+  const statuses = [], sources = [];
+  core.events.on('appaudio:status', (e) => statuses.push(e.state));
+  core.events.on('lipsync:status', (e) => sources.push(e.source));
+  const listen = createAppAudio({ core, app, split, context });
+  const first = await listen.start();
+  const sung = [], quiet = [];
+  const start = performance.now();
+  let last = start;
+  await new Promise((done) => {
+    const id = setInterval(() => {
+      const now = performance.now();
+      core.tick((now - last) / 1000);
+      last = now;
+      if (listen.state === 'on' && app.t0 !== null && now - app.t0 > 1000) {
+        // What is heard now was sent a little before: the buffer ahead (80 ms),
+        // one split frame (43 ms) and a poll or two. Then the mouth needs its
+        // release (0.12 s) to close: the windows leave room for both.
+        const t = (now - app.t0) / 1000 - 0.15;
+        const phase = t % 1.6;
+        if (phase > 0.2 && phase < 0.7) sung.push(core.ctx.params.jawOpen);
+        if (phase > 1.2 && phase < 1.55) quiet.push(core.ctx.params.jawOpen);
+      }
+      if (now - start > seconds * 1000) { clearInterval(id); done(); }
+    }, 16);
+  });
+  listen.stop();
+  const mean = (a) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
+  await context.close();
+  return { first, statuses, sources, app, sung: mean(sung), quiet: mean(quiet), n: sung.length + quiet.length };
+}
+
+const ac = new AudioContext();
+if (ac.state !== 'running') await ac.resume().catch(() => {});
+const canPlay = ac.state === 'running';
+ac.close();
+if (!canPlay) {
+  note('end-to-end checks skipped: this browser wants a tap before it plays sound (tap "Listen to a tab" area, then reload)');
+} else {
+  const a = await run(true);
+  check('the app is asked first, and Android\'s question is awaited', a.first === 'asking' && a.app.calls[0] === 'listen');
+  check(`then it listens (${a.statuses.join(', ')})`, a.statuses.includes('on'));
+  check('lip sync names the source: apps', a.sources.includes('apps'));
+  check(`the mouth opens while the voice sings (jaw ${a.sung.toFixed(2)})`, a.sung > 0.35);
+  check(`and stays mostly shut while only the instruments play (jaw ${a.quiet.toFixed(2)})`, a.quiet < 0.25);
+  check('stop lets go of the app', a.app.calls.includes('stop') && a.statuses.at(-1) === 'off');
+  const b = await run(false);
+  note(`without the live split (lip sync's own centre trick only): jaw ${b.sung.toFixed(2)} singing, ${b.quiet.toFixed(2)} instruments only`);
+  check('the live split keeps the instruments out far better than the plain mix', a.quiet < b.quiet - 0.3);
+}
+lines.push('', failed ? `${count} checks, ${failed} failed` : `${count} checks, all passed`);
+out.textContent = lines.join('\n');
+
+// ---------- try it for real ----------
+const live = document.getElementById('live');
+let tryCore = null, tryListen = null;
+async function tryIt(split) {
+  if (tryListen?.state === 'on') { tryListen.stop(); return; }
+  if (!tryCore) {
+    tryCore = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    tryCore.use(lipsync);
+  }
+  tryListen = createAppAudio({ core: tryCore, app: null, split });
+  tryCore.events.on('appaudio:status', (e) => { live.textContent = e.state + (e.error ? `: ${e.error.message}` : ''); });
+  try { await tryListen.start(); } catch (err) { live.textContent = err.message; return; }
+  let last = performance.now();
+  const loop = () => {
+    if (tryListen.state !== 'on') return;
+    const now = performance.now(); tryCore.tick((now - last) / 1000); last = now;
+    const p = tryCore.ctx.params;
+    live.textContent = `listening${split ? ' (voice split)' : ''}: jaw ${'#'.repeat(Math.round(p.jawOpen * 20)).padEnd(20, '.')} wide ${p.mouthWide.toFixed(2)} round ${p.mouthRound.toFixed(2)}`;
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+document.getElementById('try').onclick = () => tryIt(true);
+document.getElementById('nosplit').onclick = () => tryIt(false);
+</script>

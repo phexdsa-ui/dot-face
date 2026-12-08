@@ -2,6 +2,7 @@ package com.phex.dotface;
 
 import android.Manifest;
 import android.app.Activity;
+import android.media.projection.MediaProjectionManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -28,6 +29,9 @@ public class MainActivity extends Activity {
     /** Set by the overlay (Me in its menu): ask for the camera. */
     static final String EXTRA_ASK_CAMERA = "askCamera";
     static final String EXTRA_ASK_MIC = "askMic";
+    /** Set by the overlay (Listen in its menu): Android's question to capture other apps' sound. */
+    static final String EXTRA_ASK_LISTEN = "askListen";
+    private static final int ASK_LISTEN = 4;
     /** Set by the overlay (Settings in its menu): show the settings screen. */
     static final String EXTRA_SETTINGS = "settings";
     private static final int ASK_CAMERA = 2;
@@ -45,6 +49,10 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         prefs = new Prefs(this);
         Intent in = getIntent();
+        if (in != null && in.getBooleanExtra(EXTRA_ASK_LISTEN, false)) {
+            askListen(in);
+            return;
+        }
         boolean settings = in != null && in.getBooleanExtra(EXTRA_SETTINGS, false);
         boolean camera = in != null && (in.getBooleanExtra(EXTRA_ASK_CAMERA, false) || in.getBooleanExtra(EXTRA_ASK_MIC, false));
         if (settings || camera) {
@@ -59,6 +67,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_ASK_LISTEN, false)) {
+            launching = false;
+            askListen(intent);
+            return;
+        }
         if (intent.getBooleanExtra(EXTRA_SETTINGS, false) || intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)
                 || intent.getBooleanExtra(EXTRA_ASK_MIC, false)) {
             launching = false;
@@ -116,6 +129,37 @@ public class MainActivity extends Activity {
         } else {
             requestPermissions(new String[] { permission }, mic ? ASK_MIC : ASK_CAMERA);
         }
+    }
+
+    /** Android's own question (like for screen sharing); the answer goes to the floater. */
+    private void askListen(Intent intent) {
+        intent.removeExtra(EXTRA_ASK_LISTEN);
+        MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
+        try {
+            startActivityForResult(mpm.createScreenCaptureIntent(), ASK_LISTEN);
+        } catch (RuntimeException e) {
+            answerListen(RESULT_CANCELED, null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == ASK_LISTEN) answerListen(result, data);
+    }
+
+    // Started from here, in front, so the floater may take the projection type.
+    private void answerListen(int result, Intent data) {
+        Intent to = new Intent(this, OverlayService.class)
+                .setAction(OverlayService.ACTION_LISTEN)
+                .putExtra(OverlayService.EXTRA_CODE, result);
+        if (data != null) to.putExtra(OverlayService.EXTRA_DATA, data);
+        // A yes must start in the foreground (the projection type); a no only tells it.
+        if (OverlayService.running) {
+            if (result == RESULT_OK && data != null) startForegroundService(to);
+            else startService(to);
+        }
+        if (status == null) finish(); // nothing of ours to show
     }
 
     @Override
