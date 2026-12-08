@@ -267,6 +267,11 @@ public class OverlayService extends Service {
         int sh = getResources().getDisplayMetrics().heightPixels;
         lp.x = prefs.x() >= 0 ? prefs.x() : sw - lp.width - dp(12);
         lp.y = prefs.y() >= 0 ? prefs.y() : sh / 3;
+        // The start: a small head in the middle first (intro() plays once the page is there).
+        introTo = new int[] { lp.width, lp.height };
+        sizeWindow(Math.round(lp.width * 0.4f));
+        lp.x = (sw - lp.width) / 2;
+        lp.y = (sh - lp.height) / 2;
 
         frame = new DragFrame(this);
         makeWeb();
@@ -318,6 +323,10 @@ public class OverlayService extends Service {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return WebAssets.openOutside(OverlayService.this, request); // links leave for the browser
+            }
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (introTo != null) main.postDelayed(OverlayService.this::intro, 350); // its first frames first
             }
             /**
              * The app's pages share one process: when it dies (out of memory,
@@ -593,6 +602,43 @@ public class OverlayService extends Service {
         frame.setVisibility(android.view.View.VISIBLE);
         web.onResume();
         web.evaluateJavascript("dotface.singerDone && dotface.singerDone()", null);
+    }
+
+    // ---------- the start ----------
+
+    private int[] introTo; // the floater's size, while the start still has to play
+
+    /**
+     * The start sequence: the small head in the middle quickly grows into a big
+     * head (wide eyes, a flash of every dot colour), shrinks to its size and
+     * walks off to the top left, where it stays.
+     */
+    private void intro() {
+        int[] to = introTo;
+        introTo = null;
+        if (to == null || frame == null || web == null || menuOpen || away) return;
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int bigW = Math.round(Math.min(sw, sh / Prefs.ASPECT) * 0.8f), bigH = Math.round(bigW * Prefs.ASPECT);
+        moveTo((sw - bigW) / 2, (sh - bigH) / 2, bigW, bigH, 380, new android.view.animation.OvershootInterpolator(1.6f), () -> {
+            if (web == null) return;
+            web.evaluateJavascript("dotface.intro && dotface.intro('big')", null);
+            main.postDelayed(() -> {
+                if (frame == null || menuOpen || away) return;
+                moveTo((sw - to[0]) / 2, (sh - to[1]) / 2, to[0], to[1], 420, new AccelerateDecelerateInterpolator(), () -> {
+                    if (frame == null || menuOpen || away || web == null) return;
+                    int tx = dp(12), ty = dp(36); // the top left, below the status bar
+                    float dist = (float) Math.hypot(tx - lp.x, ty - lp.y);
+                    long ms = Math.max(700, Math.min(1800, Math.round(dist / dp(260) * 1000)));
+                    web.evaluateJavascript("dotface.walk(-1)", null);
+                    moveTo(tx, ty, to[0], to[1], ms, new AccelerateDecelerateInterpolator(), () -> {
+                        if (web == null) return;
+                        web.evaluateJavascript("dotface.walk(0); dotface.intro && dotface.intro('done')", null);
+                        prefs.place(lp.x, lp.y);
+                    });
+                });
+            }, 1100);
+        });
     }
 
     // ---------- the phone turns ----------

@@ -50,6 +50,7 @@
                   dotface.opened()               the window has grown: the ring pops out
                   dotface.closing()              the ring folds in; the window shrinks back after it
                   dotface.menu(false)            back to a face filling the window
+                  dotface.intro(step)            the app's start: 'big' (grown big: wide eyes, colour flash), 'done'
                   dotface.walk(vx)               while walking (wander, or to a new place after the phone turns): -1 (left) .. 1 (right)
                   dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
@@ -874,6 +875,24 @@ const dotface = {
   singerDone() { setFace('joy', 0.8, 3); },
   tools: (message) => tools.receive(message),
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
+  // The app's start (OverlayService.intro): 'big' as the small head grows big
+  // (wide eyes, then a flash of every dot colour), 'done' once it has walked off.
+  intro(step) {
+    if (step === 'big') {
+      setFace('surprise', 1, 1.2);
+      const keep = dots.scheme;
+      const names = dots.schemes().filter((n) => n !== 'person');
+      names.forEach((name, i) => setTimeout(() => core.events.emit('colors:scheme', { name }), 120 + i * 90));
+      setTimeout(() => core.events.emit('colors:scheme', { name: keep }), 120 + names.length * 90 + 60);
+      canvas.animate([
+        { filter: 'brightness(1) saturate(1)' },
+        { filter: 'brightness(2.6) saturate(2.2)', offset: 0.25 },
+        { filter: 'brightness(1.4) saturate(1.6) hue-rotate(180deg)', offset: 0.6 },
+        { filter: 'brightness(1) saturate(1) hue-rotate(360deg)' },
+      ], { duration: 120 + names.length * 90 + 200, easing: 'ease-out' });
+    }
+    if (step === 'done') setFace('joy', 0.8, 2.5);
+  },
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
 };
 globalThis.dotface = dotface;
