@@ -75,12 +75,48 @@ const add = (...xs) => xs[0].map((_, i) => xs.reduce((s, x) => s + x[i], 0));
   }
   const bass = new CentreSplit({ sampleRate: RATE }).push(tone(n, 60, 0.3), tone(n, 60, 0.3));
   check(`a centred bass below the voice range is dropped (${dB(level(bass, 60, RATE, skip) / 0.3)} dB)`, level(bass, 60, RATE, skip) < 0.03);
+  // Drums mixed in the middle: a kick (thud and click) and a snare (noise), twice a second.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const drums = Float32Array.from({ length: n }, (_, i) => {
+    const t = (i / RATE) % 0.5, beat = Math.floor(i / RATE / 0.5) % 2;
+    const env = Math.exp(-t * 30);
+    return beat ? 0.5 * env * rnd() : 0.6 * env * (Math.sin(2 * Math.PI * 60 * t) + 0.5 * rnd());
+  });
+  const rms = (x, from = skip) => Math.sqrt(x.subarray(from).reduce((a, v) => a + v * v, 0) / (x.length - from));
+  // Level in lip sync's voice band (200 to 4000 Hz), from 1024-sample FFTs.
+  const voiceBand = (x, from = skip) => {
+    let e = 0;
+    for (let i = from; i + 1024 <= x.length; i += 1024) {
+      const re = Float32Array.from(x.subarray(i, i + 1024)), im = new Float32Array(1024);
+      fft(re, im);
+      for (let k = Math.ceil(200 * 1024 / RATE); k < 4000 * 1024 / RATE; k++) e += re[k] * re[k] + im[k] * im[k];
+    }
+    return Math.sqrt(e);
+  };
+  const dOut = new CentreSplit({ sampleRate: RATE }).push(drums, drums);
+  const dropped = voiceBand(dOut) / voiceBand(drums);
+  check(`drums in the middle are dropped in the voice band (${dB(dropped)} dB)`, dropped < 0.2);
+  // A low male voice (110 Hz, harmonics close together) in the middle must survive the drum filter.
+  const low = Float32Array.from({ length: n }, (_, i) => {
+    let v = 0;
+    for (let h = 1; h <= 30; h++) {
+      const f = 110 * h;
+      v += (0.1 * (Math.exp(-(((f - 600) / 200) ** 2)) + 0.4 * Math.exp(-(((f - 1000) / 250) ** 2)) + 0.05)) * Math.sin(2 * Math.PI * f * i / RATE);
+    }
+    return v;
+  });
+  const lowOut = new CentreSplit({ sampleRate: RATE }).push(low, low);
+  check(`a low male voice is kept (${dB(rms(lowOut) / rms(low))} dB)`, rms(lowOut) / rms(low) > 0.6);
+  const mixOut = new CentreSplit({ sampleRate: RATE }).push(add(low, drums), add(low, drums));
+  const leak = rms(mixOut.map((v, i) => v - lowOut[i]));
+  check(`with drums playing along, the voice comes out cleaner (drum leak ${dB(leak / rms(low))} dB under the voice; ${dB(rms(drums) / rms(low))} dB before)`, leak / rms(low) < 0.5 * rms(drums) / rms(low));
   const mono = tone(n, 300, 0.3);
   const m = new CentreSplit({ sampleRate: RATE }).push(mono, mono);
   check('a mono song passes whole', Math.abs(level(m, 300, RATE, skip) / 0.3 - 1) < 0.1);
 
   // With every bin kept, the result is exactly the middle, one frame late.
-  const all = new CentreSplit({ sampleRate: RATE, lo: -3, hi: -2, band: [0, RATE], smooth: 0 });
+  const all = new CentreSplit({ sampleRate: RATE, lo: -3, hi: -2, band: [0, RATE], smooth: 0, tonal: 0 });
   const noise = Float32Array.from({ length: 6000 }, () => Math.random() - 0.5);
   const noise2 = Float32Array.from({ length: 6000 }, () => Math.random() - 0.5);
   // Odd block sizes, as the app's chunks come.
@@ -103,7 +139,7 @@ const add = (...xs) => xs[0].map((_, i) => xs.reduce((s, x) => s + x[i], 0));
 // ---------- end to end: a fake app sends a song, the mouth follows ----------
 // A sung "ah" (200 Hz, harmonics shaped by formants at 700 and 1100 Hz) in the
 // middle, 0.8 s on, 0.8 s off; a loud guitar-like chord off to the left and a
-// wide (chorused) synth, all the time.
+// wide (chorused) synth and drums in the middle, all the time.
 function song(t) {
   const sing = (t % 1.6) < 0.8;
   let v = 0;
@@ -120,8 +156,12 @@ function song(t) {
     gR += (0.04 / h) * Math.sin(2 * Math.PI * f * 1.004 * h * t); // chorus: the right side slightly detuned
     gL += (0.04 / h) * Math.sin(2 * Math.PI * f * h * t);
   }
+  // drums in the middle: kick and snare, twice a second
+  const bt = t % 0.5, env = Math.exp(-bt * 30);
+  const noise = Math.sin(t * 12345.678) * Math.sin(t * 98765.4321 + 1.3); // cheap, repeatable hiss
+  const d = Math.floor(t / 0.5) % 2 ? 0.35 * env * noise : 0.4 * env * (Math.sin(2 * Math.PI * 60 * bt) + 0.5 * noise);
   // left guitar leaks a little to the right
-  return [v + gL, v + 0.15 * gL + gR, sing];
+  return [v + gL + d, v + 0.15 * gL + gR + d, sing];
 }
 
 function fakeApp() {
