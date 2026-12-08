@@ -30,9 +30,12 @@ import android.widget.Toast;
  *
  * Float (in the page's hot row) folds it into a floater: the buttons and
  * menus go, only the face stays, in a small window you can drag anywhere
- * while you use your apps. A long press (HOLD_MS) on that floater opens the
- * singer again, full screen with all its menus. Back to the floater in the
- * page's menu closes it.
+ * while you use your apps. A long press (HOLD_MS) on that floater brings the
+ * face to the middle with a ring: Singer (full screen with all its menus
+ * again), Floater (the singer closes, the plain floater comes back), Stay
+ * (abort: back as it was; a tap beside the ring does the same) and Close
+ * (held: the app ends). Back to the floater in the page's menu closes
+ * the singer and the plain floater comes back.
  *
  * What a service window cannot do: open the phone's file picker or save to
  * Downloads. Songs and pictures from the phone are picked in the full screen
@@ -45,6 +48,7 @@ final class SingerOverlay {
     interface Host {
         boolean cameraAllowed();
         void singerOverlayClosed();
+        void quit(); // Close in the floater's ring: the whole app ends
     }
 
     private final Context context;
@@ -54,7 +58,7 @@ final class SingerOverlay {
     private WebView web;
     private HoldFrame frame;               // holds the WebView, watches for a long press
     private WindowManager.LayoutParams lp;
-    private boolean folded;                // only the face, in a small floater
+    private int mode = FULL;               // FULL, SMALL or MENU (setMode)
     private int foldX = -1, foldY = -1;    // where the floater was last
 
     SingerOverlay(Context context, WindowManager wm, Host host) {
@@ -100,7 +104,7 @@ final class SingerOverlay {
         });
         web.addJavascriptInterface(new Bridge(), "AndroidSing");
 
-        frame = new HoldFrame(context, () -> setFolded(false), this::moveBy);
+        frame = new HoldFrame(context, () -> setMode(MENU), this::moveBy);
         frame.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         lp = new WindowManager.LayoutParams(
@@ -113,39 +117,46 @@ final class SingerOverlay {
         lp.gravity = Gravity.TOP | Gravity.START;
         wm.addView(frame, lp);
         web.loadUrl(PAGE);
-        toast("Float (top row): only the face stays, over your apps · long press it to open the menu again");
+        toast("Float (top row): only the face stays, over your apps · long press it for its menu");
     }
 
-    /** Folds the singer into a face-only floater, or opens it full screen again. */
-    private void setFolded(boolean on) {
-        if (web == null || folded == on) return;
-        folded = on;
-        frame.folded = on;
+    static final int FULL = 0, SMALL = 1, MENU = 2;
+
+    /**
+     * FULL: the singer full screen with its menus. SMALL: only the face, in a
+     * small floater (drag moves it). MENU: the face in the middle of the
+     * screen with its ring (Singer, Floater, Stay, Close), after a long press on SMALL.
+     */
+    private void setMode(int to) {
+        if (web == null || mode == to) return;
         android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
-        if (on) {
-            int side = Math.round(Math.min(m.widthPixels, m.heightPixels) * 0.42f);
-            lp.width = side;
-            lp.height = side;
-            lp.x = foldX >= 0 ? foldX : (m.widthPixels - side) / 2;
-            lp.y = foldY >= 0 ? foldY : (m.heightPixels - side) / 2;
-            lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
-        } else {
-            foldX = lp.x;
-            foldY = lp.y;
+        int shorter = Math.min(m.widthPixels, m.heightPixels);
+        if (mode == SMALL) { foldX = lp.x; foldY = lp.y; }
+        mode = to;
+        frame.folded = to == SMALL;
+        if (to == FULL) {
             lp.width = WindowManager.LayoutParams.MATCH_PARENT;
             lp.height = WindowManager.LayoutParams.MATCH_PARENT;
             lp.x = 0;
             lp.y = 0;
             lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        } else {
+            int side = Math.round(shorter * (to == SMALL ? 0.42f : 0.9f));
+            lp.width = side;
+            lp.height = side;
+            lp.x = to == SMALL && foldX >= 0 ? foldX : (m.widthPixels - side) / 2;
+            lp.y = to == SMALL && foldY >= 0 ? foldY : (m.heightPixels - side) / 2;
+            lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         }
-        web.evaluateJavascript("window.singerFloat && singerFloat(" + on + ")", null);
+        String name = to == FULL ? "full" : to == SMALL ? "small" : "menu";
+        web.evaluateJavascript("window.singerFloat && singerFloat('" + name + "')", null);
         wm.updateViewLayout(frame, lp);
         frame.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
     }
 
     /** A drag on the folded floater moves it. */
     private void moveBy(float dx, float dy) {
-        if (!folded || frame == null) return;
+        if (mode != SMALL || frame == null) return;
         lp.x += Math.round(dx);
         lp.y += Math.round(dy);
         wm.updateViewLayout(frame, lp);
@@ -158,7 +169,7 @@ final class SingerOverlay {
         web.destroy();
         web = null;
         frame = null;
-        folded = false;
+        mode = FULL;
         host.singerOverlayClosed();
     }
 
@@ -227,8 +238,12 @@ final class SingerOverlay {
     /** What the page may ask (window.AndroidSing, as in SingActivity; no saving here). */
     private class Bridge {
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
-        /** Float in the page: fold into the face-only floater. */
-        @JavascriptInterface public void fold() { main.post(() -> setFolded(true)); }
+        /** Float in the page, Stay in the floater's ring: only the face, small. */
+        @JavascriptInterface public void fold() { main.post(() -> setMode(SMALL)); }
+        /** Singer in the floater's ring: full screen with its menus again. */
+        @JavascriptInterface public void unfold() { main.post(() -> setMode(FULL)); }
+        /** Close in the floater's ring (held): the app ends. */
+        @JavascriptInterface public void quit() { main.post(host::quit); }
         @JavascriptInterface public void toast(String text) { main.post(() -> SingerOverlay.this.toast(text)); }
     }
 }

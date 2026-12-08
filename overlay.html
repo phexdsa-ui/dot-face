@@ -47,7 +47,7 @@
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
                   Android.game(name), Android.gameOver(),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
-                  Android.singerOverlay()
+                  Android.singerOverlay(), Android.singerLibrary() (Music)
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -276,13 +276,16 @@ async function myFace() {
 // just goes to the page. overApps: the same page in a see-through window over
 // every app (SingerOverlay.java); its Float button folds it into a
 // face-only floater (drag to move), a long press on that opens it again.
-function openSinger(overApps = false) {
+// what = 'library': the singer opens on its music Library (Android.singerLibrary,
+// from the music library work; until the app has it, the plain singer opens).
+function openSinger(overApps = false, what = '') {
   if (state.me) me(false);
   stopSinging();
   sleep(false);
   if (overApps && app?.singerOverlay) app.singerOverlay();
+  else if (what === 'library' && app?.singerLibrary) app.singerLibrary();
   else if (app?.singer) app.singer();
-  else location.href = new URL('tests/test-sing.html', location.href).href;
+  else location.href = new URL('tests/test-sing.html' + (what === 'library' ? '?library' : ''), location.href).href;
 }
 
 // ---------- games ----------
@@ -402,6 +405,7 @@ const RINGS = {
     { icon: '🎮', label: 'Games', ring: 'games' },
     // Singer: Sing along, everything of tests/test-sing.html.
     { icon: '🎤', label: 'Singer', ring: 'singer' },
+    { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library') }, // the singer's song Library
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],

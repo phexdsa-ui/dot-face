@@ -175,6 +175,7 @@ public class OverlayService extends Service {
                 return OverlayService.this.cameraAllowed() && (Build.VERSION.SDK_INT < 30 || cameraType);
             }
             @Override public void singerOverlayClosed() { comeBack(); }
+            @Override public void quit() { stopSelf(); }
         });
 
         lp = new WindowManager.LayoutParams(
