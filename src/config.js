@@ -110,15 +110,10 @@ export const DEFAULTS = {
   // units (the face fits radius 1), finger speeds in screen short sides per second.
   impact: {
     touch: {
-      throwSpeed: 1.2,  // a drag faster than this throws the face; slower ones turn the camera
-      fullSpeed: 5,     // a drag this fast throws at full strength
-      window: 0.06,     // seconds of finger movement the speed is measured over
-      repeat: 0.15,     // seconds between throws while the finger keeps going fast
+      slop: 0.04,       // a finger that moves this far (screen short sides) is a drag: it turns the view, never hits
+      tapTime: 0.35,    // lifted within this many seconds without moving: a tap, the hit
+      holdTime: 0.45,   // kept still this long: a press, which dents the face
       tapStrength: 0.7, // how hard a tap hits the face
-      holdTime: 0.2,    // a finger kept this still for this long presses a dent (poke)
-      holdSlop: 0.02,   // how far, in short sides, a still finger may wander
-      orbitSlop: 0.06,  // a finger must move this far (short sides) before the camera turns; then it never hits
-      tapTime: 0.3,     // a finger lifted within this many seconds, without moving, is a tap: the hit
     },
     body: {
       stiffness: 40,    // spring back to the middle; 40 is about one bounce a second

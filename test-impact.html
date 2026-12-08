@@ -32,7 +32,7 @@ import { PARAMS } from './src/face/params.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import { REGIONS } from './src/face/regions.js';
-import touch, { createThrowTracker } from './src/plugins/touch.js';
+import touch, { createGesture } from './src/plugins/touch.js';
 import impact from './src/plugins/impact.js';
 import react from './src/plugins/react.js';
 import expression from './src/plugins/expression.js';
@@ -50,28 +50,29 @@ const check = (ok, label) => {
 };
 const info = (text) => lines.push(`     ${text}`);
 
-// Throw tracker: exact times, positions in screen short sides.
+// Gesture: each touch is decided once: drag, tap or press.
 {
   const settings = createConfig().impact.touch;
-  const drag = (speed, steps = 12, fingers = 1) => {
-    const t = createThrowTracker(settings);
-    for (let f = 0; f < fingers; f++) t.down(f + 1, 0.5, 0.5, 0);
-    const hits = [];
-    for (let i = 1; i <= steps; i++) {
-      const hit = t.move(1, 0.5 + speed * i / 60, 0.5, i / 60);
-      if (hit) hits.push(hit);
+  const play = (steps) => {
+    const g = createGesture(settings);
+    const seen = [];
+    for (const [kind, ...args] of steps) {
+      const r = g[kind](...args);
+      if (r) seen.push(Object.keys(r)[0]);
     }
-    return hits;
+    return seen.join(',');
   };
-  check(drag(0.8).length === 0, 'a slow drag (0.8 short sides a second) throws nothing');
-  const fast = drag(4);
-  check(fast.length >= 1 && fast[0].first && fast[0].vx > 3.5 && Math.abs(fast[0].vy) < 1e-9,
-    'a fast drag to the right throws to the right');
-  check(fast.length >= 1 && fast.length <= 2 && fast.slice(1).every((h) => !h.first),
-    'a long fast drag throws again only after the repeat time');
-  check(fast.every((h) => h.strength >= 0.35 && h.strength <= 1), 'throw strength stays between 0.35 and 1');
-  check(drag(20)[0]?.strength === 1, 'a very fast drag throws at full strength');
-  check(drag(4, 12, 2).length === 0, 'two fingers (pinch) never throw');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.51, 0.5], ['up', 1, 0.15]]) === 'tap',
+    'a quick touch that barely moves is a tap');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.6, 0.5], ['move', 1, 0.7, 0.5], ['up', 1, 0.2]]) === 'drag',
+    'a touch that moves is a drag, and lifting it is no tap');
+  check(play([['down', 1, 0.5, 0.5, 0], ['tick', 0.3], ['move', 1, 0.6, 0.5], ['tick', 0.6], ['up', 1, 0.7]]) === 'drag',
+    'a slow start that then moves is still a drag, never a press');
+  check(play([['down', 1, 0.5, 0.5, 0], ['tick', 0.5], ['move', 1, 0.6, 0.5], ['up', 1, 0.8]]) === 'press,press,release',
+    'a finger kept still presses, drags its dent, and lets go without a hit');
+  check(play([['down', 1, 0.5, 0.5, 0], ['up', 1, 0.4]]) === '', 'a slow lift without moving is neither tap nor press');
+  check(play([['down', 1, 0.5, 0.5, 0], ['down', 2, 0.7, 0.5, 0.05], ['up', 1, 0.1], ['up', 2, 0.12]]) === '',
+    'two fingers (pinch) never tap');
 }
 
 // Rig body: null leaves homes as they were; a body moves them as one.
@@ -341,37 +342,6 @@ const offHome = (f, i) => Math.hypot(
   check(Math.abs(depth() - rest) < 0.015, `after letting go the face is smooth again (${(depth() - rest).toFixed(4)})`);
 }
 
-{
-  // The tracker: a quick still tap hits; a turn, a press or a slow lift does not.
-  const settings = createConfig().impact.touch;
-  const gesture = (moves, liftAt) => {
-    const t = createThrowTracker(settings);
-    t.down(1, 0.5, 0.5, 0);
-    for (const [x, time] of moves) t.move(1, x, 0.5, time);
-    t.hold(liftAt);
-    return t.tap(1, liftAt);
-  };
-  check(gesture([[0.505, 0.05]], 0.12)?.x === 0.5, 'a quick tap is a hit, where the finger touched down');
-  check(gesture([[0.53, 0.1], [0.58, 0.2], [0.62, 0.25]], 0.28) === null, 'a finger that moved to turn the face never hits it');
-  check(gesture([], 0.5) === null, 'a finger held still presses, and does not hit on lifting');
-}
-
-{
-  // The tracker: a still finger becomes a press; a throw never does.
-  const settings = createConfig().impact.touch;
-  const t = createThrowTracker(settings);
-  t.down(1, 0.5, 0.5, 0);
-  t.move(1, 0.505, 0.5, 0.1);
-  check(!t.hold(0.15), 'a finger is not a press before the hold time');
-  check(t.hold(0.25), 'a finger kept still for the hold time presses');
-  check(t.move(1, 0.9, 0.5, 0.27) === null, 'a pressing finger drags its dent and does not throw');
-  t.up(1);
-  const u = createThrowTracker(settings);
-  u.down(1, 0.5, 0.5, 0);
-  for (let i = 1; i <= 6; i++) u.move(1, 0.5 + 0.08 * i, 0.5, i / 60);
-  check(!u.hold(1), 'a finger that threw never becomes a press');
-}
-
 // ---------- the touch is the impact ----------
 
 {
@@ -572,7 +542,7 @@ core.use({
   afterRender() {
     const o = rig.body?.offset ?? [0, 0, 0];
     status.textContent =
-      `tap hits, drag turns, fast drag nudges, hold to press\n` +
+      `tap hits, drag turns, hold presses\n` +
       `head ${o.map((v) => v.toFixed(2)).join(' ')}\n` +
       `${last}\n${feeling ? `feels ${feeling}` : ''}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
   },
