@@ -24,10 +24,10 @@ export const FEATURED = [
     kind: 'apk',
     title: 'Floating face for Android',
     about: 'The dot face floats over your other apps. Tap, flick and hold it for the menu.',
-    // GitHub releases, tried in order: the build from main, then the
-    // preview build from a branch. The card links the first that exists.
-    releases: ['overlay', 'overlay-preview'],
-    asset: 'pointella-overlay.apk',
+    // GitHub release with the build from main (tag "app"; branch builds are
+    // "preview-<branch>"). The card links the first that exists.
+    releases: ['app'],
+    asset: 'pointella.apk',
     note: 'Android 8 or newer. Allow installing from your browser when the phone asks.',
   },
   {
