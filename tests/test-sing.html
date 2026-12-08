@@ -47,6 +47,9 @@ import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../ui/dot-sl
 import { CANONICAL } from '../src/face/person/canonical.js';
 import { createCaptureGuide } from '../ui/capture-guide.js';
 import { inSingerApp, useBundledMediaPipe, routeSaves } from '../src/app/android.js';
+import { createLibrary } from '../src/audio/library.js';
+import { createLibraryPanel } from '../ui/library-panel.js';
+import { createSpeechBubble } from '../ui/speech-bubble.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -275,6 +278,7 @@ const menu = createLiveMenu({
     }),
     sample: action('song', 'Sample song', () => playSong(sample.file, { vocals: sample.vocals })),
     music: { icon: 'file', label: 'Music file', kind: 'file', accept: 'audio/*', run: (file) => playSong(URL.createObjectURL(file), { file }) },
+    library: action('library', 'Library', () => openLibrary()),
     demo: toggle('demo', 'Demo singer', async () => {
       if (singerStarting) return; // a second tap while it starts does nothing
       if (singer) { stopSinger(); core.events.emit('lipsync:stop'); return; }
@@ -323,7 +327,7 @@ const menu = createLiveMenu({
   hot: ['camera', 'me', 'play', 'colour', 'view', appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
-    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
+    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
     { id: 'screen', icon: 'screen', label: 'Screen', items: [appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
@@ -391,8 +395,51 @@ function play() {
 }
 function playSong(src, options) {
   stopSinger();
+  if (libraryUrl && libraryUrl !== src) { URL.revokeObjectURL(libraryUrl); libraryUrl = null; }
   voice.setSong(src, options);
   play();
+}
+
+// The music library (src/audio/library.js, ui/library-panel.js): free
+// catalogs and the phone's own songs. A song is fetched whole, so lip sync
+// and Split voice can read it; then the face says its credit in a speech
+// bubble beside the mouth, with links to the song's page and licence.
+let library = null;    // the panel, made on first use
+let songs = null;      // the catalogs
+let libraryUrl = null; // the blob of the library song now loaded
+const MOUTH_SIDE = [0.32, -0.42, 0.35]; // a point beside the mouth, in face units: where the bubble's tail points
+const at = new Float32Array(4);
+const bubble = createSpeechBubble({
+  anchor: () => {
+    if (!camera.project(at, ...MOUTH_SIDE)) return null;
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + at[0] / canvas.width * r.width, y: r.top + at[1] / canvas.height * r.height };
+  },
+});
+function openLibrary(source) {
+  songs ??= createLibrary({ app: appBridge });
+  library ??= createLibraryPanel({ library: songs, app: appBridge, onPick: playTrack });
+  library.open(source);
+}
+async function playTrack(track) {
+  let blob = track.file;
+  if (!blob) {
+    blob = await songs.load(track, (p) => say(`loading "${track.title}" ${Math.round(p * 100)}%`, { hold: true }));
+  }
+  const url = track.file ? track.url : URL.createObjectURL(blob);
+  const name = `${track.title}${track.artist ? ` - ${track.artist}` : ''}.mp3`.replace(/[\\/:*?"<>|]/g, '_');
+  playSong(url, { file: track.file ?? new File([blob], name, { type: blob.type || 'audio/mpeg' }) });
+  if (!track.file) libraryUrl = url;
+  say(''); // the loading line goes; the credit is the face's to say
+  sayCredit(track);
+}
+function sayCredit(track) {
+  const parts = ['Now singing ', track.page ? { text: track.title, href: track.page } : `"${track.title}"`];
+  if (track.artist) parts.push(` by ${track.artist}`);
+  if (track.licence?.label) parts.push(', ', track.licence.url ? { text: track.licence.label, href: track.licence.url } : track.licence.label);
+  if (track.via) parts.push(`, via ${track.via}`);
+  if (track.voiceOnly) parts.push('. Just the voice, so my mouth follows it as is.');
+  bubble.say(parts, { ms: 10000 });
 }
 audio.addEventListener('play', () => {
   stopSinger();

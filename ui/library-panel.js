@@ -1,0 +1,219 @@
+// The music library screen: pick a source, search, tap a song to sing it.
+// The data comes from src/audio/library.js.
+//
+//   const panel = createLibraryPanel({ library, onPick: async (track) => {}, app });
+//   panel.open('vocals'); panel.close(); panel.opened; panel.el; panel.dispose();
+//
+// onPick gets the chosen track (and, for a file picked in a browser,
+// track.file); the panel shows the row busy until onPick settles, and
+// closes when it succeeds. Each row shows the licence and links to the
+// song's page. "Free licences only" (on by default) hides NC and ND songs.
+// app: window.AndroidSing in the Android app, for the phone's own songs
+// (songs(), askSongs()); a browser lists picked files under Phone instead.
+
+import { SOURCES, credit } from '../src/audio/library.js';
+
+const STYLE_ID = 'library-panel-style';
+const STYLE = `
+.lib { position: fixed; inset: 0; z-index: 8; display: flex; justify-content: center; background: #000a;
+  font: 13px system-ui, sans-serif; color: #cde; }
+.lib[hidden] { display: none; }
+.lib-box { width: 100%; max-width: 520px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box;
+  padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom));
+  background: #0b1626f2; border-left: 1px solid #6af5; border-right: 1px solid #6af5; }
+.lib-head { display: flex; align-items: center; gap: 8px; }
+.lib-head h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+.lib button, .lib input[type=search] { font: inherit; color: inherit; background: #0b1626; border: 1px solid #6af6;
+  border-radius: 10px; padding: 8px 10px; }
+.lib button { cursor: pointer; touch-action: manipulation; }
+.lib button:disabled { opacity: .4; cursor: default; }
+.lib-tabs { display: flex; gap: 6px; }
+.lib-tabs button { flex: 1; padding: 8px 4px; }
+.lib-tabs [aria-selected=true] { background: #6af; color: #012; border-color: #9cf; }
+.lib-find { display: flex; gap: 6px; }
+.lib-find input { flex: 1; min-width: 0; }
+.lib-about { font-size: 11px; opacity: .7; margin: 0 2px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.lib-about label { white-space: nowrap; }
+.lib-list { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; overscroll-behavior: contain; }
+.lib-list li { display: flex; align-items: center; gap: 8px; padding: 8px 4px; border-bottom: 1px solid #6af2; }
+.lib-list .lib-play { flex: none; width: 40px; height: 40px; border-radius: 50%; padding: 0; }
+.lib-list .lib-busy { animation: lib-pulse .8s ease-in-out infinite alternate; }
+@keyframes lib-pulse { from { box-shadow: 0 0 0 0 #6af0; } to { box-shadow: 0 0 0 5px #6af9; } }
+.lib-text { flex: 1; min-width: 0; }
+.lib-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-meta { font-size: 11px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-badge { display: inline-block; padding: 0 5px; margin-right: 4px; border-radius: 6px; font-size: 10px;
+  background: #2a4; color: #fff; }
+.lib-badge.nc, .lib-badge.nd { background: #b82; }
+.lib-list a { color: #8cf; flex: none; padding: 6px; text-decoration: none; }
+.lib-note { min-height: 1.2em; font-size: 12px; margin: 0 2px; }
+.lib-more { align-self: center; }
+`;
+
+const clock = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
+
+export function createLibraryPanel({ library, onPick, app = null, parent = document.body }) {
+  if (!document.getElementById(STYLE_ID)) {
+    document.head.append(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: STYLE }));
+  }
+  const el = document.createElement('div');
+  el.className = 'lib';
+  el.hidden = true;
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Music library');
+  el.innerHTML = `<div class="lib-box">
+    <div class="lib-head"><h2>Library</h2><button class="lib-close" aria-label="Close">✕</button></div>
+    <div class="lib-tabs" role="tablist"></div>
+    <form class="lib-find"><input type="search" placeholder="Search songs" aria-label="Search"><button>Search</button></form>
+    <div class="lib-about"><span class="lib-what"></span><label><input type="checkbox" class="lib-free" checked> Free licences only</label></div>
+    <div class="lib-note" aria-live="polite"></div>
+    <ul class="lib-list"></ul>
+    <button class="lib-more" hidden>More</button>
+  </div>`;
+  parent.append(el);
+  const $ = (s) => el.querySelector(s);
+  const input = $('.lib-find input');
+  const free = $('.lib-free');
+  const list = $('.lib-list');
+  const note = $('.lib-note');
+  const more = $('.lib-more');
+
+  let source = 'music';
+  let page = 1;
+  let turn = 0;            // a newer search makes an older answer stale
+  let picked = [];         // files picked in a browser (Phone)
+  let busy = false;
+
+  const tabs = SOURCES.map((s) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: s.label, title: s.about });
+    b.setAttribute('role', 'tab');
+    b.onclick = () => { source = s.id; showTabs(); run(); };
+    $('.lib-tabs').append(b);
+    return [s.id, b];
+  });
+  function showTabs() {
+    for (const [id, b] of tabs) b.setAttribute('aria-selected', String(id === source));
+    $('.lib-what').textContent = SOURCES.find((s) => s.id === source).about;
+    free.parentElement.hidden = source === 'phone';
+  }
+
+  function row(track) {
+    const li = document.createElement('li');
+    const play = Object.assign(document.createElement('button'), { className: 'lib-play', textContent: '▶', type: 'button' });
+    play.setAttribute('aria-label', `Sing ${track.title}`);
+    play.onclick = () => pick(track, play);
+    const textBox = document.createElement('div');
+    textBox.className = 'lib-text';
+    const title = Object.assign(document.createElement('div'), { className: 'lib-title', textContent: track.title });
+    const meta = document.createElement('div');
+    meta.className = 'lib-meta';
+    if (track.licence?.label) {
+      meta.append(Object.assign(document.createElement('span'), { className: `lib-badge ${track.licence.kind ?? ''}`, textContent: track.licence.label }));
+    }
+    meta.append([track.artist, clock(track.duration), track.via].filter(Boolean).join(' · '));
+    textBox.append(title, meta);
+    li.append(play, textBox);
+    if (track.page) {
+      const a = Object.assign(document.createElement('a'), { href: track.page, target: '_blank', rel: 'noopener', textContent: '↗' });
+      a.title = `Open its page: ${credit(track)}`;
+      li.append(a);
+    }
+    li.track = track;
+    return li;
+  }
+
+  async function pick(track, button) {
+    if (busy) return;
+    busy = true;
+    button.classList.add('lib-busy');
+    note.textContent = `loading "${track.title}"`;
+    try {
+      await onPick(track);
+      note.textContent = '';
+      close();
+    } catch (err) {
+      note.textContent = `${err?.message ?? err}`;
+    } finally {
+      busy = false;
+      button.classList.remove('lib-busy');
+    }
+  }
+
+  // Phone in a browser: songs picked from the device, kept for this visit.
+  function pickFiles() {
+    const chooser = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*', multiple: true });
+    chooser.onchange = () => {
+      for (const file of chooser.files ?? []) {
+        picked.push({ id: `file:${file.name}:${file.size}`, source: 'phone', title: file.name.replace(/\.[^.]+$/, ''),
+          artist: '', duration: null, url: URL.createObjectURL(file), page: '', licence: null, via: '', voiceOnly: false, file });
+      }
+      run();
+    };
+    chooser.click();
+  }
+
+  async function run({ append = false } = {}) {
+    const mine = ++turn;
+    if (!append) { page = 1; list.replaceChildren(); }
+    more.hidden = true;
+    const q = input.value;
+    if (source === 'phone' && !app?.songs) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Pick songs on this device' });
+      button.onclick = pickFiles;
+      const want = q.trim().toLowerCase();
+      const shown = picked.filter((t) => !want || t.title.toLowerCase().includes(want));
+      const li = document.createElement('li');
+      li.append(button);
+      list.replaceChildren(li, ...shown.map(row));
+      note.textContent = shown.length ? '' : 'Songs you pick stay here until the page closes.';
+      return;
+    }
+    note.textContent = 'searching';
+    try {
+      const tracks = await library.search(source, q, { free: free.checked, page });
+      if (mine !== turn) return;
+      list.append(...tracks.map(row));
+      note.textContent = list.children.length ? '' : 'nothing found';
+      more.hidden = source === 'phone' || tracks.length < 10;
+    } catch (err) {
+      if (mine !== turn) return;
+      if (err?.ask && app?.askSongs) {
+        note.textContent = '';
+        const button = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Allow access to your music' });
+        button.onclick = () => app.askSongs();
+        const li = document.createElement('li');
+        li.append(button);
+        list.replaceChildren(li);
+        return;
+      }
+      note.textContent = `could not search: ${err?.message ?? err}`;
+    }
+  }
+
+  $('.lib-find').onsubmit = (e) => { e.preventDefault(); run(); };
+  free.onchange = () => run();
+  more.onclick = () => { page += 1; run({ append: true }); };
+  $('.lib-close').onclick = () => close();
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
+  const onKey = (e) => { if (e.key === 'Escape' && !el.hidden) { e.stopPropagation(); close(); } };
+  addEventListener('keydown', onKey, true);
+  // The app says when Android allowed music access.
+  const onSongs = () => { if (!el.hidden && source === 'phone') run(); };
+  addEventListener('android-songs', onSongs);
+
+  function open(which = source) {
+    source = which;
+    showTabs();
+    el.hidden = false;
+    run();
+  }
+  function close() { el.hidden = true; }
+
+  showTabs();
+  return {
+    open, close, el, run,
+    get opened() { return !el.hidden; },
+    get source() { return source; },
+    dispose() { removeEventListener('keydown', onKey, true); removeEventListener('android-songs', onSongs); el.remove(); },
+  };
+}

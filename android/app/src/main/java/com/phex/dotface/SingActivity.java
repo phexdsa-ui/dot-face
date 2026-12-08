@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -31,6 +32,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -45,11 +50,15 @@ import java.io.OutputStream;
  * The page gets what a phone browser would give it: the front camera (asked
  * for here), song and picture files from the phone, and saving the split
  * voice to Downloads. The web (for Split voice's model) is reached as usual.
+ * For the music library it also lists the phone's songs (asking for the
+ * music permission first) and reads catalog songs from the web
+ * (WebAssets /net/ and /phone/audio/).
  */
 public class SingActivity extends Activity {
     static final String PAGE = WebAssets.ROOT + "tests/test-sing.html?app";
     private static final int ASK_CAMERA = 3;
     private static final int PICK_FILE = 4;
+    private static final int ASK_SONGS = 5;
 
     private WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -145,11 +154,44 @@ public class SingActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == ASK_SONGS) {
+            // The library looks again (ui/library-panel.js listens for this).
+            if (web != null) web.evaluateJavascript("dispatchEvent(new Event('android-songs'))", null);
+            return;
+        }
         if (code != ASK_CAMERA || waiting == null) return;
         PermissionRequest r = waiting;
         waiting = null;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) r.grant(r.getResources());
         else r.deny();
+    }
+
+    // ---------- the phone's songs (music library) ----------
+
+    private static String songsPermission() {
+        return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    /** The phone's songs as JSON [{ id, title, artist, duration (ms) }], or "ask" without the permission. */
+    String songsJson() {
+        if (checkSelfPermission(songsPermission()) != PackageManager.PERMISSION_GRANTED) return "ask";
+        JSONArray out = new JSONArray();
+        String[] cols = { MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION };
+        try (Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols,
+                MediaStore.Audio.Media.IS_MUSIC + " != 0", null, MediaStore.Audio.Media.TITLE + " COLLATE NOCASE")) {
+            while (c != null && c.moveToNext() && out.length() < 2000) {
+                JSONObject s = new JSONObject();
+                s.put("id", c.getLong(0));
+                s.put("title", c.getString(1));
+                s.put("artist", c.getString(2));
+                s.put("duration", c.getLong(3));
+                out.put(s);
+            }
+        } catch (JSONException | SecurityException e) {
+            return "[]";
+        }
+        return out.toString();
     }
 
     // ---------- files from the phone ----------
@@ -239,6 +281,12 @@ public class SingActivity extends Activity {
 
     /** What the page may ask of the app (window.AndroidSing; see src/app/android.js). */
     private class Bridge {
+        /** The phone's songs for the library, or "ask". */
+        @JavascriptInterface public String songs() { return songsJson(); }
+        /** Asks Android for the music permission; the page hears 'android-songs' after. */
+        @JavascriptInterface public void askSongs() {
+            main.post(() -> requestPermissions(new String[] { songsPermission() }, ASK_SONGS));
+        }
         /** Back to the floater. */
         @JavascriptInterface public void close() { main.post(SingActivity.this::finish); }
         @JavascriptInterface public void toast(String text) {

@@ -30,6 +30,7 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'tests/test-library.html', title: 'Music library', group: 'plugins', about: 'Free music, a cappella vocals, archive and phone songs for the singer; credits in a speech bubble' },
   { file: 'tests/test-impact.html', title: 'Throw the face', group: 'plugins', about: 'A fast drag throws the head: it spins, dents, sparks, wobbles and reacts, then springs back', card: 'thumbs/impact.jpg' },
   { file: 'tests/test-menu.html', title: 'Live menu', group: 'core', about: 'The icon menu of the live pages: switches, sheets, bars' },
   { file: 'tests/test-person.html', title: 'Person face', group: 'plugins', about: 'The dots take a person\'s colours and shape from one camera picture' },

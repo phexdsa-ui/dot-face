@@ -1,0 +1,237 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>dotface music library test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
+</style>
+<pre id="out">running...</pre>
+<script type="module">
+// The music library (src/audio/library.js), its screen (ui/library-panel.js)
+// and the speech bubble for credits (ui/speech-bubble.js). The catalogs are
+// stood in for by made-up answers in the shapes their APIs give, so the
+// checks need no network. ?live searches the real catalogs too.
+import { createLibrary, licence, credit, fromOpenverse, fromCcMixter, fromArchiveSearch, fromArchiveItem, appNet, SOURCES } from '../src/audio/library.js';
+import { createLibraryPanel } from '../ui/library-panel.js';
+import { createSpeechBubble } from '../ui/speech-bubble.js';
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+// ---------- licences ----------
+{
+  const cases = [
+    ['https://creativecommons.org/licenses/by/4.0/', '', 'by', 'CC BY 4.0', true],
+    ['https://creativecommons.org/licenses/by-sa/3.0/', '', 'by-sa', 'CC BY-SA 3.0', true],
+    ['https://creativecommons.org/licenses/by-nc/3.0/', '', 'nc', 'CC BY-NC 3.0', false],
+    ['https://creativecommons.org/licenses/by-nc-nd/4.0/', '', 'nd', 'CC BY-NC-ND 4.0', false],
+    ['https://creativecommons.org/publicdomain/zero/1.0/', '', 'pd', 'CC0', true],
+    ['https://creativecommons.org/publicdomain/mark/1.0/', '', 'pd', 'Public domain', true],
+    ['cc-by-nc-sa', '4.0', 'nc', 'CC BY-NC-SA 4.0', false],
+    ['cc-cc0', '1.0', 'pd', 'CC0', true],
+    ['cc-pdm', '1.0', 'pd', 'Public domain', true],
+    ['Attribution Noncommercial  (3.0)', '', 'nc', 'CC BY-NC', false],
+    ['Attribution (3.0)', '', 'by', 'CC BY', true],
+    ['Sampling Plus', '', null, 'Sampling Plus', false],
+  ];
+  for (const [what, v, kind, label, free] of cases) {
+    const l = licence(what, v);
+    check(`licence "${what}" is ${label} (${free ? 'free' : 'not free'})`, l.kind === kind && l.label === label && l.free === free);
+  }
+  check('credit line names title, artist, licence and source',
+    credit({ title: 'Rain', artist: 'Ann', licence: { label: 'CC BY 4.0' }, via: 'ccMixter' }) === '"Rain" by Ann, CC BY 4.0, via ccMixter');
+}
+
+// ---------- the catalogs' answers ----------
+const OPENVERSE = {
+  result_count: 2,
+  results: [
+    { id: 'a1', title: 'Morning Song', creator: 'Lia', url: 'https://prod-1.storage.jamendo.com/?trackid=1&format=mp31', foreign_landing_url: 'https://www.jamendo.com/track/1',
+      license: 'by', license_version: '3.0', license_url: 'https://creativecommons.org/licenses/by/3.0/', source: 'jamendo', provider: 'jamendo', duration: 185000 },
+    { id: 'a2', title: 'Night', creator: 'Bo', url: 'https://upload.wikimedia.org/x.ogg', foreign_landing_url: 'https://commons.wikimedia.org/x',
+      license: 'by-nc', license_version: '4.0', license_url: 'https://creativecommons.org/licenses/by-nc/4.0/', source: 'wikimedia_audio', duration: null },
+  ],
+};
+const CCMIXTER = [
+  { upload_id: 77, upload_name: 'Pell Song', user_name: 'sing1', user_real_name: 'Sam Singer', file_page_url: 'https://ccmixter.org/files/sing1/77',
+    license_name: 'Attribution (3.0)', license_url: 'http://creativecommons.org/licenses/by/3.0/',
+    files: [{ file_name: 'sing1_-_Pell_Song.zip', download_url: 'https://ccmixter.org/content/sing1/stems.zip', file_format_info: { 'media-type': 'archive' } },
+      { file_name: 'sing1_-_Pell_Song.mp3', download_url: 'https://ccmixter.org/content/sing1/sing1_-_Pell_Song.mp3', file_format_info: { 'media-type': 'audio', ps: '2:05' } }] },
+  { upload_id: 78, upload_name: 'No audio', user_name: 'x', files: [] },
+];
+const ARCHIVE = { response: { docs: [
+  { identifier: 'netlabel-1', title: 'Field Song', creator: 'Choir', licenseurl: 'http://creativecommons.org/licenses/by-sa/3.0/' },
+  { identifier: 'no-licence', title: 'Unknown' },
+] } };
+const ARCHIVE_META = { files: [
+  { name: 'cover.jpg', format: 'JPEG' },
+  { name: 'Field Song.mp3', format: 'VBR MP3', length: '201.5', source: 'original' },
+] };
+
+{
+  const ov = fromOpenverse(OPENVERSE);
+  check('Openverse: two tracks, seconds from milliseconds, page and licence kept',
+    ov.length === 2 && ov[0].duration === 185 && ov[0].page.includes('jamendo') && ov[0].licence.label === 'CC BY 3.0' && ov[0].via === 'Jamendo / Openverse' && ov[1].via === 'Wikimedia / Openverse');
+  check('Openverse: the NC track is marked not free', ov[1].licence.free === false && ov[1].licence.kind === 'nc');
+  const cc = fromCcMixter(CCMIXTER);
+  check('ccMixter: the mp3 (not the zip), voice only, the real name, 2:05', cc.length === 1 && cc[0].url.endsWith('.mp3')
+    && cc[0].voiceOnly && cc[0].artist === 'Sam Singer' && cc[0].duration === 125 && cc[0].licence.label === 'CC BY 3.0');
+  const items = fromArchiveSearch(ARCHIVE);
+  check('Archive: only items with a Creative Commons licence', items.length === 1 && items[0].identifier === 'netlabel-1');
+  const t = fromArchiveItem(items[0], ARCHIVE_META);
+  check('Archive: the item\'s mp3, its download address and page', t.url === 'https://archive.org/download/netlabel-1/Field%20Song.mp3'
+    && t.page === 'https://archive.org/details/netlabel-1' && t.duration === 201.5 && t.licence.label === 'CC BY-SA 3.0');
+  check('Archive: an item without an mp3 gives no track', fromArchiveItem(items[0], { files: [{ name: 'a.flac', format: 'Flac' }] }) === null);
+}
+
+// ---------- searching with a stand-in web ----------
+function fakeWeb(log) {
+  return async (url) => {
+    log.push(url);
+    const u = new URL(url);
+    const real = u.pathname === '/net/' ? new URL(u.searchParams.get('u')) : u;
+    let body;
+    if (real.host === 'api.openverse.org') body = OPENVERSE;
+    else if (real.host === 'ccmixter.org') body = CCMIXTER;
+    else if (real.pathname === '/advancedsearch.php') body = ARCHIVE;
+    else if (real.pathname.startsWith('/metadata/')) body = ARCHIVE_META;
+    else return new Response(new Blob([new Uint8Array(1000)], { type: 'audio/mpeg' }), { headers: { 'content-length': '1000', 'content-type': 'audio/mpeg' } });
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  };
+}
+{
+  const log = [];
+  const lib = createLibrary({ fetch: fakeWeb(log) });
+  const music = await lib.search('music', 'morning');
+  const q = new URL(log[0]).searchParams;
+  check('music asks Openverse for free music only and drops the NC track',
+    q.get('license_type') === 'commercial,modification' && q.get('category') === 'music' && q.get('q') === 'morning' && music.length === 1);
+  const all = await lib.search('music', 'morning', { free: false });
+  check('free: false keeps the NC track', all.length === 2 && !new URL(log[1]).searchParams.has('license_type'));
+  const vocals = await lib.search('vocals', 'pell');
+  const v = new URL(log[2]).searchParams;
+  check('vocals asks ccMixter for a cappellas', v.get('tags') === 'acappella' && v.get('f') === 'json' && v.get('search') === 'pell' && vocals.length === 1);
+  log.length = 0;
+  const arch = await lib.search('archive', 'field');
+  check('archive: a search, then the item\'s file list', arch.length === 1 && log.length === 2 && log[1].includes('/metadata/netlabel-1'));
+  let progress = 0;
+  const blob = await lib.load(music[0], (p) => { progress = p; });
+  check('load: the song\'s bytes, with progress to 100%', blob.size === 1000 && progress === 1);
+  check('phone without the app: nothing (the panel picks files instead)', (await lib.search('phone')).length === 0);
+}
+
+// ---------- in the Android app ----------
+{
+  const log = [];
+  let allowed = false;
+  const app = {
+    songs: () => (allowed ? JSON.stringify([{ id: 5, title: 'My Song', artist: '<unknown>', duration: 90000 }, { id: 6, title: 'Other', artist: 'Me', duration: 0 }]) : 'ask'),
+    askSongs: () => { allowed = true; },
+  };
+  const lib = createLibrary({ fetch: fakeWeb(log), app });
+  await lib.search('music', 'x');
+  check('in the app the catalogs are read through the app (/net/?u=)',
+    log[0].startsWith('https://appassets.androidplatform.net/net/?u=') && decodeURIComponent(log[0]).includes('api.openverse.org'));
+  let asked = null;
+  try { await lib.search('phone'); } catch (err) { asked = err; }
+  check('phone songs without the permission: asks', asked?.ask === true);
+  allowed = true;
+  const mine = await lib.search('phone');
+  check('phone songs: listed, served by the app, "<unknown>" artist dropped', mine.length === 2
+    && mine[0].url === appNet().phone(5) && mine[0].artist === '' && mine[0].duration === 90 && mine[0].licence === null);
+  check('phone songs: searched by name', (await lib.search('phone', 'other')).length === 1);
+  log.length = 0;
+  await lib.load(mine[0]);
+  check('a phone song loads straight from the app, not through /net/', log[0] === appNet().phone(5));
+}
+
+// ---------- the library screen ----------
+{
+  const lib = createLibrary({ fetch: fakeWeb([]) });
+  const picks = [];
+  const panel = createLibraryPanel({ library: lib, onPick: async (t) => { picks.push(t); } });
+  check('the screen starts hidden', !panel.opened && panel.el.hidden);
+  check('one tab per source', panel.el.querySelectorAll('.lib-tabs button').length === SOURCES.length);
+  panel.open('music');
+  await tick(); await tick();
+  const rows = panel.el.querySelectorAll('.lib-list li');
+  check('Free music lists the free song with its licence badge and page link', rows.length === 1
+    && rows[0].querySelector('.lib-badge')?.textContent === 'CC BY 3.0' && rows[0].querySelector('a')?.href.includes('jamendo'));
+  panel.el.querySelector('.lib-free').click();
+  await tick(); await tick();
+  const both = panel.el.querySelectorAll('.lib-list li');
+  check('Free licences only off: the NC song shows, marked', both.length === 2 && both[1].querySelector('.lib-badge.nc'));
+  both[0].querySelector('.lib-play').click();
+  await tick(); await tick();
+  check('tapping a song picks it and closes the screen', picks.length === 1 && picks[0].title === 'Morning Song' && !panel.opened);
+  panel.open('vocals');
+  await tick(); await tick();
+  check('Vocals lists the a cappella', panel.el.querySelector('.lib-title')?.textContent === 'Pell Song');
+  panel.open('phone');
+  await tick();
+  check('Phone in a browser: a button to pick songs', /Pick songs/.test(panel.el.querySelector('.lib-list button')?.textContent ?? ''));
+  panel.el.querySelector('.lib-close').click();
+  check('Close hides the screen', !panel.opened);
+
+  const failing = createLibraryPanel({ library: { search: async () => { throw new Error('offline'); } }, onPick: async () => {} });
+  failing.open('music');
+  await tick(); await tick();
+  check('a failed search says so', /could not search: offline/.test(failing.el.querySelector('.lib-note').textContent));
+  const failPick = createLibraryPanel({ library: lib, onPick: async () => { throw new Error('the song did not load (404)'); } });
+  failPick.open('music');
+  await tick(); await tick();
+  failPick.el.querySelector('.lib-play').click();
+  await tick(); await tick();
+  check('a song that does not load: the screen stays open and says why', failPick.opened && /404/.test(failPick.el.querySelector('.lib-note').textContent));
+  panel.dispose(); failing.dispose(); failPick.dispose();
+  check('dispose removes the screens', !document.querySelector('.lib'));
+}
+
+// ---------- the speech bubble ----------
+{
+  const bubble = createSpeechBubble({ anchor: () => ({ x: 200, y: 300 }) });
+  bubble.say(['Now singing ', { text: 'Rain', href: 'https://example.org/rain' }, ' by Ann, ', { text: 'CC BY 4.0', href: 'https://creativecommons.org/licenses/by/4.0/' }], { ms: 0 });
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const r = bubble.el.getBoundingClientRect();
+  check('the bubble says the credit with links', bubble.shown && bubble.text === 'Now singing Rain by Ann, CC BY 4.0'
+    && bubble.el.querySelectorAll('a').length === 2 && bubble.el.querySelector('a').target === '_blank');
+  check(`the bubble sits above the mouth (bottom ${Math.round(r.bottom)} < 300) and inside the window`, r.bottom < 300 && r.left >= 0 && r.right <= innerWidth);
+  bubble.el.querySelector('a').addEventListener('click', (e) => e.preventDefault(), { once: true });
+  bubble.el.querySelector('a').click();
+  check('a tap on a link keeps the bubble', bubble.shown);
+  bubble.el.click();
+  check('a tap on the bubble closes it', !bubble.shown);
+  const high = createSpeechBubble({ anchor: () => ({ x: 20, y: 40 }) });
+  high.say('Hello', { ms: 0 });
+  await new Promise((r) => requestAnimationFrame(r));
+  check('near the top it goes below the mouth instead', high.el.classList.contains('below') && high.el.getBoundingClientRect().top > 40);
+  const short = createSpeechBubble();
+  short.say('Bye', { ms: 30 });
+  await new Promise((r) => setTimeout(r, 60));
+  check('it goes away by itself after ms', !short.shown);
+  bubble.dispose(); high.dispose(); short.dispose();
+}
+
+// ---------- the real catalogs (?live) ----------
+if (new URLSearchParams(location.search).has('live')) {
+  const lib = createLibrary();
+  for (const s of ['music', 'vocals', 'archive']) {
+    try {
+      const found = await lib.search(s, 'love');
+      lines.push(`live ${s}: ${found.length} songs${found[0] ? `, first ${credit(found[0])}` : ''}`);
+    } catch (err) {
+      lines.push(`live ${s}: ${err.message ?? err}`);
+    }
+  }
+}
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+document.getElementById('out').textContent = lines.join('\n');
+</script>

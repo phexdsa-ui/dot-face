@@ -31,3 +31,16 @@ same terms.
 
 Add each new file to `media/samples.js` and give it a section here with its
 source and terms.
+
+## Songs from the music library
+
+The singer's Library (src/audio/library.js) plays songs from Openverse
+(Jamendo, ccMixter, Wikimedia and others), ccMixter and the Internet
+Archive. Those songs are not stored in this repository; each keeps its own
+Creative Commons licence or public domain mark. By default only licences
+that allow any use and changes are listed (CC0, public domain mark, CC BY,
+CC BY-SA); "Free licences only" off adds NC and ND songs. The face says each
+song's credit (title, creator, licence, source, with links) in a speech
+bubble when it starts, as the licences ask. If you share a recording of
+the face singing, credit the song the same way, and do not share NC songs
+commercially or ND songs at all in edited form.
