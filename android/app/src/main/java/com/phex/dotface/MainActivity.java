@@ -2,7 +2,6 @@ package com.phex.dotface;
 
 import android.Manifest;
 import android.app.Activity;
-import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -149,13 +148,9 @@ public class MainActivity extends Activity {
     private void askCapture() {
         MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
         try {
-            // Android 14+ would also offer "a single app", which opens that app
-            // straight away and leaves the face behind it; only the sound is
-            // recorded anyway, so ask for the whole screen only.
-            Intent ask = Build.VERSION.SDK_INT >= 34
-                    ? mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                    : mpm.createScreenCaptureIntent();
-            startActivityForResult(ask, ASK_LISTEN);
+            // Android 14+ also offers "a single app" (Phex wants it): Android
+            // then opens that app; the face comes back on top once answered.
+            startActivityForResult(mpm.createScreenCaptureIntent(), ASK_LISTEN);
         } catch (RuntimeException e) {
             answerListen(RESULT_CANCELED, null);
         }
