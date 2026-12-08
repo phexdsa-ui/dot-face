@@ -20,7 +20,7 @@
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Do (Sing the sample song lip
-  synced; Sleep, a tap wakes it; Wander, app only), Look (Colour, Darkness),
+  synced; Sleep, a tap wakes it; Wander, app only), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
@@ -64,6 +64,8 @@
   }
   #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
   #menu button.small b { font-size: 15px; line-height: 18px; }
+  #menu button .sw { display: block; width: 24px; height: 24px; margin: 1px auto 2px; border-radius: 50%;
+                     box-shadow: 0 0 8px rgba(255, 255, 255, 0.35); }
   #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
@@ -402,8 +404,12 @@ const RINGS = {
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
     back,
   ],
-  look: [
-    { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
+  // One button per dot colour (the person's own while My face is set), then the darkness.
+  look: () => [
+    ...dots.schemes().map((name) => ({
+      icon: swatch(name), label: name === 'person' ? 'Mine' : name[0].toUpperCase() + name.slice(1),
+      on: () => dots.scheme === name, act: () => core.events.emit('colors:scheme', { name }), stay: true,
+    })),
     { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
     back,
   ],
@@ -414,6 +420,14 @@ const RINGS = {
   ],
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
+
+// A round sample of a dot colour, for the Look ring.
+function swatch(name) {
+  const c = config.render.schemes[name]?.color;
+  const css = c ? `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`
+    : 'conic-gradient(#e9b48c, #c98f6a, #8a5a44, #e9b48c)'; // the person's own: skin tones
+  return `<i class="sw" style="background:${css}"></i>`;
+}
 
 // A button that only acts when held for item.hold seconds: it fills red
 // around as you hold, and lifting early undoes it and says how.
@@ -460,9 +474,11 @@ const layersOf = (name) => (name === 'main'
   ? [{ ring: 'main', scale: 1, size: 58 }]
   : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name },
      { ring: name, scale: 1.08, size: name === 'games' ? 68 : 58 }]);
+let painters = [];
 function layoutRing(faceWidth, name = 'main') {
   ringFace = faceWidth;
   menuEl.textContent = '';
+  painters = [];
   const W = innerWidth, H = innerHeight;
   // Just outside the face. The app makes its window big enough for this
   // (OverlayService.ringSide); in a browser it stays inside the window.
@@ -471,7 +487,7 @@ function layoutRing(faceWidth, name = 'main') {
   const layers = layersOf(name);
   let n = 0;
   for (const layer of layers) {
-    const items = RINGS[layer.ring].filter((item) => !item.app || app);
+    const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
     const rr = r * layer.scale;
     // Back always sits at the bottom of its ring; the rest spread over the
     // remaining places, starting at the top.
@@ -491,8 +507,12 @@ function layoutRing(faceWidth, name = 'main') {
       if (layer.small) b.classList.add('small');
       if (layer.lit && item.ring === layer.lit) b.classList.add('lit');
       b.style.setProperty('--s', `${layer.size}px`);
-      const paint = () => { b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`; };
+      const paint = () => {
+        b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`;
+        if (item.on) b.classList.toggle('lit', !!item.on());
+      };
       paint();
+      painters.push(paint);
       b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
       b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
       b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
@@ -512,7 +532,7 @@ function layoutRing(faceWidth, name = 'main') {
           return;
         }
         item.act();
-        if (item.stay) paint();
+        if (item.stay) painters.forEach((p) => p()); // a choice can change its neighbours (colours)
         else if (!item.keepOpen) closeMenu();
       });
       menuEl.append(b);
