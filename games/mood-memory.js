@@ -3,9 +3,10 @@
 // Every round the row grows by one and plays a little faster. One wrong tap
 // ends the run; the best run is kept. The face's dots take the colour of the
 // mood it shows. The streak counts correct taps in a row, over rounds: a
-// number and a row of little heads, one per tap, each in the tapped mood's
-// colour and pulling its face (pictures of the big face, taken the first
-// time it shows each mood). The best streak is kept too.
+// number and a row of little plain white heads, one per tap. Tap a head to
+// peek: for a moment it shows the mood that tap was, in its colour (pictures
+// of the big face, taken the first time it shows each mood). The best
+// streak is kept too.
 //
 //   const game = createMoodMemory({ host, face, events, act });
 //   game.stop();
@@ -18,6 +19,7 @@ import { createKit } from './kit.js';
 import { REGIONS } from '../src/face/regions.js';
 
 const heads = []; // a picture of the face per mood (data URL), kept for the next game
+let plainHead = ''; // the face without a mood, in white
 
 export const MOODS = [
   { name: 'joy', icon: '😊', color: '#f5c400', freq: 523 },
@@ -66,14 +68,32 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   const bestEl = document.createElement('span');
   Object.assign(bestEl.style, { font: '12px system-ui', opacity: '0.7', marginLeft: '6px' });
   counter.append(number, row, bestEl);
-  // One more head on the row, for a correct tap of mood i (its emoji until
-  // the face has been seen pulling it).
+  // One more head on the row, for a correct tap of mood i: plain and white;
+  // a tap on it peeks at the mood for a moment.
+  const HEAD = '34px';
+  const plain = (el) => {
+    if (plainHead) { el.src = plainHead; el.style.filter = ''; } else el.style.filter = 'grayscale(1) brightness(2.2)';
+  };
   const addHead = (i) => {
-    const el = heads[i] ? document.createElement('img') : document.createElement('span');
-    if (heads[i]) { el.src = heads[i]; Object.assign(el.style, { width: '34px', height: '34px' }); }
-    else { el.textContent = MOODS[i].icon; el.style.fontSize = '20px'; }
-    el.style.transition = 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)';
-    el.style.transform = 'scale(0.2)';
+    const el = document.createElement('img');
+    Object.assign(el.style, {
+      width: HEAD, height: HEAD, borderRadius: '50%', pointerEvents: 'auto', background: 'rgba(6, 10, 20, 0.85)',
+      transition: 'transform 0.25s cubic-bezier(.2, 1.6, .5, 1)', transform: 'scale(0.2)',
+    });
+    el.alt = '';
+    el.src = plainHead || heads[i] || '';
+    plain(el);
+    let back = 0;
+    el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
+      clearTimeout(back);
+      if (heads[i]) { el.src = heads[i]; el.style.filter = ''; }
+      el.title = MOODS[i].icon;
+      el.style.transform = 'scale(1.35)';
+      el.style.boxShadow = `0 0 12px ${MOODS[i].color}`;
+      back = setTimeout(() => { plain(el); el.style.transform = 'scale(1)'; el.style.boxShadow = ''; }, 1100);
+    });
     row.append(el);
     requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transform = 'scale(1)'; }));
     while (row.children.length > MAX_HEADS) row.firstChild.remove();
@@ -152,6 +172,8 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     showStreak();
     mood('neutral');
     text.textContent = 'Watch the face, then copy its moods';
+    // The plain white head, once, while the face rests before the first round.
+    if (!plainHead) later(() => snap('#ffffff').then((url) => { plainHead ||= url; }), 900);
     later(nextRound, 1200);
   }
 
