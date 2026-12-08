@@ -17,15 +17,14 @@
   outside the ring to close it. Left alone, the face looks around and drifts
   between moods.
 
-  The menu: Games (the ring moves one layer in and the games pop out
-  around it; Pool: the table fills the screen and the face is the cue
-  ball), Mood (a second ring with every expression), Me (the front
-  camera: the face copies yours, mirrored), My face (the dots take your
-  shape and colours from one picture, taken with the capture guide; Plain
-  goes back), Sing (the sample
-  song, lip synced), Sleep (eyes shut, dimmed; a tap wakes it), Wander (app
-  only: the window strolls around the screen), Colour, Darkness (steps the
-  patch), Settings and Close (app only).
+  The menu (main ring): You (Me: the front camera, the face copies yours;
+  My face: the dots take your shape and colours, with the capture guide;
+  Plain goes back), Mood (every expression), Do (Sing the sample song lip
+  synced; Sleep, a tap wakes it; Wander, app only), Look (Colour, Darkness),
+  Games (Pool: the table fills the screen and the face is the cue ball),
+  Settings and Close (app only; Close must be held). A group opens its own
+  ring around the main one, which moves a layer in; Back is always at the
+  bottom of the outer ring.
 
   Settings in the address (all optional):
     ?dots=N       number of dots (default 20000, lighter on a phone)
@@ -65,6 +64,7 @@
   }
   #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
   #menu button.small b { font-size: 15px; line-height: 18px; }
+  #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
   html.game #face { pointer-events: none; }
@@ -367,24 +367,24 @@ if (idle) {
 // icon and label may be functions (for switches). stay: the menu stays open
 // after it. ring: opens that ring instead. app: only in the overlay app.
 const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); stopSinging(); setFace(name); } });
+const back = { icon: '↩', label: 'Back', ring: 'main', back: true };
 const RINGS = {
+  // Groups; each opens its own circle around the main one, which moves a
+  // layer in (layersOf below).
   main: [
+    { icon: '🙋', label: 'You', ring: 'you' },
     { icon: '🎭', label: 'Mood', ring: 'moods' },
+    { icon: '🎬', label: 'Do', ring: 'do' },
+    { icon: '🎨', label: 'Look', ring: 'look' },
     { icon: '🎮', label: 'Games', ring: 'games' },
+    { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
+  ],
+  you: [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
     { icon: () => (state.person ? '😶' : '🙂'), label: () => (state.person ? 'Plain' : 'My face'),
       act: () => (state.person ? (core.events.emit('person:reset'), closeMenu()) : myFace()), stay: true },
-    { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
-    { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
-    { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
-    { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
-    { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
-    { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
-    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true },
-  ],
-  // Games: each starts with act; keepOpen, as the game takes over the window.
-  games: [
-    { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
+    back,
   ],
   moods: [
     mood('😊', 'Happy', 'joy'),
@@ -394,22 +394,72 @@ const RINGS = {
     mood('😨', 'Scared', 'fear'),
     mood('🤢', 'Yuck', 'disgust'),
     mood('😐', 'Calm', 'neutral'),
-    { icon: '↩', label: 'Back', ring: 'main' },
+    back,
+  ],
+  do: [
+    { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
+    { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
+    { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
+    back,
+  ],
+  look: [
+    { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
+    { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
+    back,
+  ],
+  // Games: each starts with act; keepOpen, as the game takes over the window.
+  games: [
+    { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
+    back,
   ],
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
+
+// A button that only acts when held for item.hold seconds: it fills red
+// around as you hold, and lifting early undoes it and says how.
+function holdToAct(b, item, small) {
+  let t0 = 0, raf = 0;
+  const show = (k) => {
+    b.style.background = k > 0
+      ? `conic-gradient(rgba(230, 60, 60, 0.95) ${(k * 360).toFixed(0)}deg, rgba(8, 14, 28, 0.82) 0)`
+      : '';
+    b.style.borderColor = k > 0 ? '#f66' : '';
+  };
+  const stop = (early) => {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    show(0);
+    if (early && !small) {
+      b.innerHTML = `<b>${value(item.icon)}</b>Hold`;
+      setTimeout(() => { b.innerHTML = `<b>${value(item.icon)}</b>${value(item.label)}`; }, 1200);
+    }
+  };
+  b.addEventListener('pointerdown', () => {
+    t0 = performance.now();
+    const tick = (now) => {
+      const k = (now - t0) / (item.hold * 1000);
+      if (k >= 1) { stop(false); item.act(); closeMenu(); return; }
+      show(k);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  });
+  b.addEventListener('pointerup', () => { if (raf) stop(true); });
+  b.addEventListener('pointercancel', () => { if (raf) stop(false); });
+  b.addEventListener('pointerleave', () => { if (raf) stop(true); });
+}
 
 const menuEl = document.getElementById('menu');
 
 let ringFace = 0;
 // One ring, or two: with Games the main ring moves one layer in, much
 // smaller and icons only, and the games pop out around it as big circles.
-const LAYERS = {
-  games: [
-    { ring: 'main', scale: 0.62, size: 34, small: true },
-    { ring: 'games', scale: 1.08, size: 68 },
-  ],
-};
+// Every ring but main: main moves a layer in (small, icons only, the open
+// group lit) and the group pops out around it. Games get bigger circles.
+const layersOf = (name) => (name === 'main'
+  ? [{ ring: 'main', scale: 1, size: 58 }]
+  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name },
+     { ring: name, scale: 1.08, size: name === 'games' ? 68 : 58 }]);
 function layoutRing(faceWidth, name = 'main') {
   ringFace = faceWidth;
   menuEl.textContent = '';
@@ -418,17 +468,28 @@ function layoutRing(faceWidth, name = 'main') {
   // (OverlayService.ringSide); in a browser it stays inside the window.
   let r = faceWidth * 0.62 + 34;
   if (!app) r = Math.min(r, Math.min(W, H) / 2 - 36);
-  const layers = LAYERS[name] ?? [{ ring: name, scale: 1, size: 58 }];
+  const layers = layersOf(name);
   let n = 0;
   for (const layer of layers) {
     const items = RINGS[layer.ring].filter((item) => !item.app || app);
     const rr = r * layer.scale;
+    // Back always sits at the bottom of its ring; the rest spread over the
+    // remaining places, starting at the top.
+    const back = items.find((item) => item.back);
+    const others = items.filter((item) => !item.back);
+    const angle = (item) => {
+      if (item.back) return Math.PI / 2;
+      const k = others.indexOf(item);
+      if (!back) return -Math.PI / 2 + (k / others.length) * Math.PI * 2 + (layer.small ? Math.PI / others.length : 0);
+      const span = Math.PI * 2 / (others.length + 1); // one gap for Back
+      return Math.PI / 2 + span * (k + 1);
+    };
     items.forEach((item, i) => {
-      // A lone item sits at the top; more spread around the ring.
-      const a = -Math.PI / 2 + (i / items.length) * Math.PI * 2 + (layer.small ? Math.PI / items.length : 0);
+      const a = angle(item);
       const x = rr * Math.cos(a), y = rr * Math.sin(a); // from the middle, which stays put while the app's window grows
       const b = document.createElement('button');
       if (layer.small) b.classList.add('small');
+      if (layer.lit && item.ring === layer.lit) b.classList.add('lit');
       b.style.setProperty('--s', `${layer.size}px`);
       const paint = () => { b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`; };
       paint();
@@ -437,9 +498,11 @@ function layoutRing(faceWidth, name = 'main') {
       b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
       b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
       b.style.transitionDelay = `${(app ? 180 : 0) + n++ * 25}ms`; // in the app, once the window has grown
+      if (item.hold) holdToAct(b, item, layer.small);
       b.addEventListener('pointerup', (e) => {
         e.stopPropagation();
         if (downOn !== b) return; // the finger that opened the menu lifting over a button
+        if (item.hold) return; // acts once held long enough (holdToAct)
         if (item.ring) { // swap rings: the buttons fold in and pop out again
           root.classList.remove('open');
           setTimeout(() => {
