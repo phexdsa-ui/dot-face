@@ -16,7 +16,9 @@
   between moods.
 
   The menu: Mood (a second ring with every expression), Me (the front
-  camera: the face copies yours, mirrored), Sing (the sample
+  camera: the face copies yours, mirrored), My face (the dots take your
+  shape and colours from one picture, taken with the capture guide; Plain
+  goes back), Sing (the sample
   song, lip synced), Sleep (eyes shut, dimmed; a tap wakes it), Wander (app
   only: the window strolls around the screen), Colour, Darkness (steps the
   patch), Settings and Close (app only).
@@ -72,6 +74,8 @@ import colors from './src/plugins/colors.js';
 import camview from './src/plugins/camview.js';
 import lipsync from './src/plugins/lipsync.js';
 import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
+import person from './src/plugins/person.js';
+import { createCaptureGuide } from './capture-guide.js';
 import { SAMPLES } from './media/samples.js';
 
 const q = new URLSearchParams(location.search);
@@ -105,6 +109,7 @@ core.use(renderer.system);
 core.use(camview, { canvas, mode: 'dark', fit: false });
 core.use(lipsync);
 core.use(facetrack);
+core.use(person);
 
 // The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
 // the camera face works offline there. A plain browser loads them from the web.
@@ -127,7 +132,7 @@ core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHE
 // while after an expression was picked in the menu.
 let menuOpen = false;
 let holdMood = 0; // seconds left before the drift may change the mood again
-const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false };
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false };
 const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
@@ -218,6 +223,23 @@ core.events.on('facetrack:status', ({ state: s, error }) => {
   if (s === 'stopped') state.me = false;
 });
 
+// ---------- my face: the dots take your shape and colours ----------
+// The capture guide shows the camera with the face mesh and hints, and takes
+// the picture once all is right. The menu's window stays big meanwhile.
+const guide = createCaptureGuide({ core });
+core.events.on('person:status', ({ state: s }) => { if (s === 'set' || s === 'none') state.person = s === 'set'; });
+async function myFace() {
+  if (app && !app.camera()) return; // the app is asking for the camera; try again after
+  sleep(false);
+  stopSinging();
+  root.classList.remove('open'); // the ring goes; the guide covers the window
+  const result = await guide.open();
+  if (!state.me) core.events.emit('facetrack:stop'); // the camera was only for the picture
+  if (result === 'set') setFace('joy', 0.8, 4);
+  if (result === 'timeout') app?.toast?.('No picture taken: try again closer, with more light');
+  closeMenu();
+}
+
 // ---------- wander (the app moves the window) ----------
 function wander(on) {
   state.wandering = on && !!app?.wander;
@@ -277,6 +299,8 @@ const RINGS = {
   main: [
     { icon: '🎭', label: 'Mood', ring: 'moods' },
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
+    { icon: () => (state.person ? '😶' : '🙂'), label: () => (state.person ? 'Plain' : 'My face'),
+      act: () => (state.person ? (core.events.emit('person:reset'), closeMenu()) : myFace()), stay: true },
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
@@ -343,6 +367,7 @@ function layoutRing(faceWidth, name = 'main') {
 const dotface = {
   menu(open, faceWidth) {
     menuOpen = !!open;
+    closingMenu = false;
     if (open) {
       const fw = faceWidth ?? Math.min(innerWidth, innerHeight / 1.25) * 0.45;
       root.style.setProperty('--fw', `${fw}px`);
@@ -361,8 +386,11 @@ const dotface = {
 };
 globalThis.dotface = dotface;
 
+let closingMenu = false;
 function closeMenu() {
-  if (!menuOpen) return;
+  if (!menuOpen || closingMenu) return;
+  closingMenu = true;
+  if (guide.active) guide.close(); // a tap outside the window
   if (app) { dotface.closing(); app.closeMenu(); } // the app calls menu(false) once the window is back
   else dotface.menu(false);
 }
@@ -394,7 +422,7 @@ canvas.addEventListener('pointerup', (e) => {
   press = null;
 });
 // Anywhere else (off the face and off the buttons) closes the menu.
-addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas) closeMenu(); });
+addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas && !guide.active) closeMenu(); });
 
 core.start();
 </script>

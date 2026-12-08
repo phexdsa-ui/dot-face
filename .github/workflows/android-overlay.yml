@@ -11,6 +11,7 @@ on:
       - 'android/**'
       - 'overlay.html'
       - 'test-errors.js'
+      - 'capture-guide.js'
       - 'src/**'
       - 'media/**'
       - '.github/workflows/android-overlay.yml'

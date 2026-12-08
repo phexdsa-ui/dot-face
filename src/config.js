@@ -95,7 +95,10 @@ export const DEFAULTS = {
     maxJawOpen: 0.25,  // largest jaw opening accepted for the picture
     maxSmile: 0.4,     // largest smile accepted for the picture
     maxBlink: 0.5,     // largest eye closing accepted for the picture
-    countdown: 3,      // seconds from the button to the picture
+    countdown: 3,      // seconds from the button to the picture (without the guide)
+    guide: true,       // the capture guide (capture-guide.js) instead of the countdown, on pages that have it
+    guideHold: 1,      // seconds everything must be right in the guide before the picture is taken
+    guideTimeout: 45,  // seconds the guide stays open without a picture
     resetConfirm: 3,   // seconds a first tap on Me (with a person set) waits for the second that resets
     retry: 5,          // seconds a capture keeps trying the camera frames, in all
   },
