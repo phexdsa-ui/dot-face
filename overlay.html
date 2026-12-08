@@ -26,7 +26,8 @@
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball;
   Memory: repeat the face's moods in order, games/mood-memory.js;
-  Catch: tilt or drag the face to eat falling dots, games/face-catch.js),
+  Catch: tilt or drag the face to eat falling dots, games/face-catch.js;
+  Sculpt: drag parts of the face to mould it, save a picture, games/dot-sculpt.js),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -49,7 +50,7 @@
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
                   Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
-                  Android.game(name), Android.gameOver(),
+                  Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music)
   In a plain browser the page does all of it itself.
@@ -108,6 +109,7 @@ import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
 import { createFaceCatch } from './games/face-catch.js';
+import { createDotSculpt } from './games/dot-sculpt.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
@@ -341,7 +343,9 @@ function openSinger(overApps = false, what = '') {
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
-const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch };
+const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt };
+// A game may hold face parameters over the moods (Dot sculpt); hits still show above it.
+const gameLayer = core.layers.add('game', { priority: 24, mode: 'override' });
 let game = null;
 const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
 const bump = (side, strength) => {
@@ -376,13 +380,16 @@ function gameStart(name) {
       mood: (name, intensity = 1, seconds = 3) => setFace(name, intensity, seconds),
       kick: (u, v, strength = 0.6) => core.events.emit('touch:kick', { u, v, tap: true, strength }),
       bump,
+      pose: (values) => { gameLayer.clear(); if (values) gameLayer.assign(values); },
     },
+    app,
   });
 }
 function endGame() {
   if (!game) return;
   game.stop();
   game = null;
+  gameLayer.clear();
   state.walkX = 0;
   root.classList.remove('game');
   if (app) {
@@ -514,6 +521,7 @@ const RINGS = {
     { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
     { icon: '🧠', label: 'Memory', act: () => startGame('memory'), keepOpen: true },
     { icon: '🌠', label: 'Catch', act: () => startGame('catch'), keepOpen: true },
+    { icon: '🗿', label: 'Sculpt', act: () => startGame('sculpt'), keepOpen: true },
     back,
   ],
 };
