@@ -260,14 +260,17 @@ public class SingActivity extends Activity {
         if (web != null) web.onResume();
     }
 
+    private boolean switching; // Over apps: the service shows the singer next, not the floater
+
     @Override protected void onDestroy() {
         if (web != null) {
             web.destroy();
             web = null;
         }
         closeSave(false);
-        // The floater comes back (not while the singer only restarts: recreate()).
-        if (OverlayService.running && !isChangingConfigurations()) {
+        // The floater comes back (not while the singer only restarts: recreate(),
+        // nor when it moved over the apps).
+        if (OverlayService.running && !isChangingConfigurations() && !switching) {
             startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_SINGER_DONE));
         }
         super.onDestroy();
@@ -335,6 +338,15 @@ public class SingActivity extends Activity {
         }
         /** Back to the floater. */
         @JavascriptInterface public void close() { main.post(SingActivity.this::finish); }
+        /** Over apps in the page: the singer goes on in a see-through window over every app. */
+        @JavascriptInterface public void overApps() {
+            main.post(() -> {
+                if (!OverlayService.running) return;
+                switching = true;
+                startService(new Intent(SingActivity.this, OverlayService.class).setAction(OverlayService.ACTION_SINGER_OVER_APPS));
+                finish();
+            });
+        }
         @JavascriptInterface public void toast(String text) {
             main.post(() -> Toast.makeText(SingActivity.this, text, Toast.LENGTH_LONG).show());
         }

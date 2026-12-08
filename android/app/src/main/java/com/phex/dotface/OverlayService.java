@@ -61,6 +61,7 @@ public class OverlayService extends Service {
     static final String ACTION_STOP = "com.phex.dotface.STOP";
     static final String ACTION_APPLY = "com.phex.dotface.APPLY"; // settings changed
     static final String ACTION_SINGER_DONE = "com.phex.dotface.SINGER_DONE"; // the singer closed: show again
+    static final String ACTION_SINGER_OVER_APPS = "com.phex.dotface.SINGER_OVER_APPS"; // full screen singer -> over apps
     private static final String CHANNEL = "overlay";
     private static final int NOTE_ID = 1;
 
@@ -118,6 +119,10 @@ public class OverlayService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (ACTION_SINGER_OVER_APPS.equals(action)) {
+            if (frame != null) openSingerOverlay();
+            return START_STICKY;
         }
         if (ACTION_SINGER_DONE.equals(action)) {
             // Not startInForeground again: the app may be in the background now,
@@ -177,6 +182,7 @@ public class OverlayService extends Service {
         singerOverlay = new SingerOverlay(this, wm, new SingerOverlay.Host() {
             @Override public boolean pageMay(String resource) { return OverlayService.this.pageMay(resource); }
             @Override public void singerOverlayClosed() { comeBack(); }
+            @Override public void singerFullScreen() { openSinger(); } // the floater stays away
             @Override public void quit() { stopSelf(); }
         });
 
@@ -428,7 +434,7 @@ public class OverlayService extends Service {
     /** Singer › Over apps: the singer, see-through, over every app (SingerOverlay). */
     private void openSingerOverlay() {
         if (frame == null || singerOverlay == null || singerOverlay.showing()) return;
-        goAway();
+        if (!away) goAway(); // away already when it comes from the full screen singer
         try {
             singerOverlay.show();
         } catch (RuntimeException e) {
@@ -440,7 +446,7 @@ public class OverlayService extends Service {
     /** Singer in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
     private void openSinger() {
         if (frame == null) return;
-        goAway();
+        if (!away) goAway(); // away already when it comes from the singer over apps
         try {
             startActivity(new Intent(this, SingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(SingActivity.EXTRA_LIBRARY, takeLibrary()));
