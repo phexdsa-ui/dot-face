@@ -209,6 +209,7 @@ public class OverlayService extends Service {
     /** Android's answer to the listen-along question: start capturing, or say no. */
     @SuppressWarnings("deprecation") // getParcelableExtra(String): the typed one needs Android 13
     private void listen(Intent intent) {
+        unhideAfterQuestion();
         int code = intent.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED);
         Intent data = intent.getParcelableExtra(EXTRA_DATA);
         if (code != Activity.RESULT_OK || data == null || Build.VERSION.SDK_INT < 29) {
@@ -475,6 +476,32 @@ public class OverlayService extends Service {
 
     // ---------- the singer (Singer in the menu) ----------
 
+    // ---------- listen: Android's question ----------
+    // The floater is an overlay, above every app and above Android's question
+    // too: its (grown, see-through) window would take the taps meant for Start.
+    // So it steps out of the way while the question is open.
+    private boolean questionHidden;
+    private final Runnable questionTimeout = this::unhideAfterQuestion;
+
+    private void hideForQuestion() {
+        if (frame == null || away || questionHidden) return;
+        questionHidden = true;
+        frame.setVisibility(android.view.View.INVISIBLE);
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        main.postDelayed(questionTimeout, 90_000); // never answered: back anyway
+    }
+
+    private void unhideAfterQuestion() {
+        main.removeCallbacks(questionTimeout);
+        if (!questionHidden || frame == null) return;
+        questionHidden = false;
+        if (away) return; // the singer has it now
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        frame.setVisibility(android.view.View.VISIBLE);
+    }
+
     /** Hides the floater while a singer is open. */
     private void goAway() {
         setWander(false);
@@ -696,6 +723,7 @@ public class OverlayService extends Service {
             // Recording (if not yet allowed) and Android's question, one after the other.
             appAudio.asking();
             main.post(() -> {
+                hideForQuestion();
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         .putExtra(MainActivity.EXTRA_ASK_LISTEN, true));
