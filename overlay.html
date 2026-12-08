@@ -20,7 +20,8 @@
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Action (Sing the sample song lip
-  synced; Mic, the mouth follows your own voice; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
+  synced; Mic, the mouth follows your own voice; Listen, the mouth follows the singing in what other
+  apps play, like Spotify, with the voice split off live; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
   Over apps, see-through above every app; its Float button folds it into a face-only floater, a long press opens it again;
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
@@ -45,6 +46,7 @@
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
+                  Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
                   Android.game(name), Android.gameOver(),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music)
@@ -104,6 +106,7 @@ import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
+import { createAppAudio } from './src/audio/app-audio.js';
 
 const q = new URLSearchParams(location.search);
 const num = (key, fallback, min, max) => {
@@ -161,7 +164,7 @@ core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHE
 // while after an expression was picked in the menu.
 let menuOpen = false;
 let holdMood = 0; // seconds left before the drift may change the mood again
-const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false, mic: false };
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false, mic: false, listen: false };
 const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
@@ -194,6 +197,7 @@ function sleep(on) {
   if (on) {
     stopSinging();
     if (state.mic) mic(false);
+    if (state.listen) listen(false);
     if (state.me) me(false);
     if (state.wandering) wander(false);
     setFace('neutral', 1, 0);
@@ -232,9 +236,32 @@ function mic(on) {
 }
 core.events.on('lipsync:status', ({ state: s, source }) => {
   state.mic = s === 'listening' && source === 'mic';
-  core.events.emit('facetrack:mouth', { on: !state.mic });
-  if (s === 'error' && !state.singing) app?.toast?.('The microphone did not open');
+  state.listen = s === 'listening' && source === 'apps';
+  core.events.emit('facetrack:mouth', { on: !state.mic && !state.listen });
+  if (s === 'error' && !state.singing && !state.listen) app?.toast?.('The microphone did not open');
 });
+
+// ---------- listen: the mouth follows what other apps play ----------
+// Spotify, YouTube, a game...: the app records other apps' sound (Android
+// asks each time, like for screen sharing) and the voice is split from the
+// music live (src/audio/app-audio.js). Nothing is saved. In a desktop
+// browser it shares a tab's sound instead.
+const appAudio = createAppAudio({ core, app });
+const say = (text) => (app?.toast ? app.toast(text) : console.log('[dotface]', text));
+core.events.on('appaudio:status', ({ state: s, error }) => {
+  if (s === 'silent') say('Nothing heard yet. Play music in another app. Some apps keep their sound from being recorded.');
+  if (s === 'error') say(`Listen stopped: ${error?.message ?? error}`);
+});
+async function listen(on) {
+  if (!on) { appAudio.stop(); return; }
+  sleep(false);
+  stopSinging();
+  try {
+    await appAudio.start();
+  } catch (err) {
+    say(err.message);
+  }
+}
 
 function stopSinging() {
   if (!state.singing) return;
@@ -298,6 +325,7 @@ async function myFace() {
 function openSinger(overApps = false, what = '') {
   if (state.me) me(false);
   if (state.mic) mic(false); // the singer opens its own
+  if (state.listen) listen(false);
   stopSinging();
   sleep(false);
   if (overApps && app?.singerOverlay) app.singerOverlay();
@@ -446,6 +474,7 @@ const RINGS = {
   action: [
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
     { icon: () => (state.mic ? '🔇' : '🎙️'), label: () => (state.mic ? 'Mic off' : 'Mic'), act: () => mic(!state.mic) },
+    { icon: () => (state.listen ? '🔕' : '🎧'), label: () => (state.listen ? 'Stop listening' : 'Listen'), act: () => listen(!state.listen) },
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
     back,

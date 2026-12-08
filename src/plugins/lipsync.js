@@ -17,8 +17,14 @@
 // Commands (events it listens for):
 //   lipsync:play   { element }        follow an <audio> or <video> element;
 //                                     its sound still plays through the speakers
-//   lipsync:attach { node }           follow any Web Audio node (not routed to
-//                                     the speakers; the caller does that)
+//   lipsync:attach { node, clean, source, release, range }
+//                                     follow any Web Audio node (not routed to
+//                                     the speakers; the caller does that).
+//                                     clean: the node is the voice alone (no
+//                                     centre trick); source: a name for
+//                                     lipsync:status; release(): called once
+//                                     when it is no longer followed; range: dB,
+//                                     instead of the range option, for this node
 //   lipsync:mic    { on }             follow the microphone: the mouth moves with
 //                                     your own voice (sing or talk along). Never
 //                                     sent to the speakers. The microphone is
@@ -35,7 +41,8 @@
 //                                     lipsync:attach nodes (the caller routes them).
 // Announcements (events it emits):
 //   lipsync:status { state, error, source }   state: listening, stopped, error;
-//                                     source 'mic' while the microphone is followed
+//                                     source 'mic' while the microphone is followed,
+//                                     or the source given to lipsync:attach
 //
 // Options (defaults from config.voice): attack, release, gain, focus, range,
 // fall, floor, adapt, fftSize, and for tests readSpectra(): () => { mid, side, binHz } in dB,
@@ -171,7 +178,7 @@ export default {
     this.state = this.readSpectra ? 'listening' : 'stopped';
 
     ctx.events.on('lipsync:play', (e = {}) => this.play(e.element, e.vocals));
-    ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node));
+    ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node, e));
     ctx.events.on('lipsync:mic', (e = {}) => (e.on === false ? this.micOff() : this.mic()));
     ctx.events.on('lipsync:stop', () => this.stop());
     ctx.events.on('lipsync:volume', (e = {}) => this.setVolume(e.value));
@@ -185,7 +192,7 @@ export default {
 
   status(state, error) {
     this.state = state;
-    const source = state === 'listening' && this.micStream ? 'mic' : undefined;
+    const source = state !== 'listening' ? undefined : this.micStream ? 'mic' : this.graph?.source;
     this.ctx.events.emit('lipsync:status', source ? { state, error, source } : { state, error });
   },
 
@@ -271,8 +278,13 @@ export default {
 
   // Follows any audio node: splits it into mid and side and analyses both.
   // clean: the node is the voice alone, so the centre-of-mix trick is off.
-  attach(node, { clean = false } = {}) {
+  attach(node, { clean = false, source, release, range } = {}) {
     this.detach();
+    if (!node) {
+      release?.();
+      this.status('error', new Error('lipsync:attach needs { node }'));
+      return;
+    }
     const context = node.context;
     // Always two channels: a mono source is spread to both, so its side is silent.
     const input = context.createGain();
@@ -300,7 +312,7 @@ export default {
     });
 
     this.graph = {
-      node, input, split, gains, mid, side, clean, unfollow: null,
+      node, input, split, gains, mid, side, clean, unfollow: null, source, release, range,
       midData: new Float32Array(mid.frequencyBinCount),
       sideData: new Float32Array(side.frequencyBinCount),
       binHz: context.sampleRate / this.fftSize,
@@ -316,6 +328,7 @@ export default {
     if (this.micStream && g.node.mediaStream !== this.micStream) this.closeMic(); // something else replaces the mic
     this.graph = null;
     g.unfollow?.();
+    g.release?.();
     try {
       g.node.disconnect(g.input);
       g.input.disconnect();
@@ -349,7 +362,7 @@ export default {
       const db = f.voice > 0 ? 20 * Math.log10(f.voice) : -Infinity;
       // Running peak: jumps up at once, sinks slowly in quiet parts.
       this.peak = Math.max(db, this.peak - this.fall * dt);
-      const lower = Math.max(this.peak - this.range, this.floor);
+      const lower = Math.max(this.peak - (this.graph?.range ?? this.range), this.floor);
       this.level = this.peak > lower ? clamp01((db - lower) / (this.peak - lower)) : 0;
       // Soft knee: the bottom of the range (backing, hum) stays shut, and
       // quieter vowels still open the mouth well.

@@ -3,6 +3,7 @@ package com.phex.dotface;
 import android.animation.ValueAnimator;
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -16,6 +17,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -62,6 +65,10 @@ public class OverlayService extends Service {
     static final String ACTION_APPLY = "com.phex.dotface.APPLY"; // settings changed
     static final String ACTION_SINGER_DONE = "com.phex.dotface.SINGER_DONE"; // the singer closed: show again
     static final String ACTION_SINGER_OVER_APPS = "com.phex.dotface.SINGER_OVER_APPS"; // full screen singer -> over apps
+    /** Android answered the listen-along question (MainActivity): EXTRA_CODE, EXTRA_DATA. */
+    static final String ACTION_LISTEN = "com.phex.dotface.LISTEN";
+    static final String EXTRA_CODE = "code";
+    static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "overlay";
     private static final int NOTE_ID = 1;
 
@@ -85,6 +92,8 @@ public class OverlayService extends Service {
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
     private boolean micType;         // ... and with the microphone type
+    private boolean projecting;      // ... and with the media projection type (Listen)
+    private final AppAudio appAudio = new AppAudio(); // Listen: other apps' sound
     private boolean away;            // hidden while the singer (SingActivity or SingerOverlay) is open
     private SingerOverlay singerOverlay; // the singer over every app (Singer › Over apps)
 
@@ -119,6 +128,10 @@ public class OverlayService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (ACTION_LISTEN.equals(action)) {
+            listen(intent);
+            return START_STICKY;
         }
         if (ACTION_SINGER_OVER_APPS.equals(action)) {
             if (frame != null) openSingerOverlay();
@@ -164,6 +177,22 @@ public class OverlayService extends Service {
             if (cameraAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             if (micAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
         }
+        // Listen: the media projection type, needed before the projection is
+        // taken, and only right after Android's question was answered yes.
+        if (projecting && Build.VERSION.SDK_INT >= 29) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        try {
+            startTyped(note, media);
+        } catch (SecurityException e) {
+            if ((media & ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) == 0) throw e;
+            projecting = false;
+            media &= ~ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            startTyped(note, media);
+        }
+        cameraType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0;
+        micType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0;
+    }
+
+    private void startTyped(Notification note, int media) {
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTE_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | media);
         } else if (media != 0) {
@@ -171,8 +200,32 @@ public class OverlayService extends Service {
         } else {
             startForeground(NOTE_ID, note);
         }
-        cameraType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0;
-        micType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0;
+    }
+
+    /** Android's answer to the listen-along question: start capturing, or say no. */
+    @SuppressWarnings("deprecation") // getParcelableExtra(String): the typed one needs Android 13
+    private void listen(Intent intent) {
+        unhideAfterQuestion();
+        int code = intent.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED);
+        Intent data = intent.getParcelableExtra(EXTRA_DATA);
+        if (code != Activity.RESULT_OK || data == null || Build.VERSION.SDK_INT < 29) {
+            appAudio.denied();
+            return;
+        }
+        projecting = true;
+        startInForeground(); // the projection type first, as Android 14 requires
+        if (!projecting) {
+            appAudio.denied();
+            return;
+        }
+        try {
+            MediaProjection p = getSystemService(MediaProjectionManager.class).getMediaProjection(code, data);
+            if (p == null) throw new IllegalStateException("no projection");
+            appAudio.start(p);
+        } catch (RuntimeException e) {
+            appAudio.stop();
+            Toast.makeText(this, "Listen did not start: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -419,6 +472,32 @@ public class OverlayService extends Service {
 
     // ---------- the singer (Singer in the menu) ----------
 
+    // ---------- listen: Android's question ----------
+    // The floater is an overlay, above every app and above Android's question
+    // too: its (grown, see-through) window would take the taps meant for Start.
+    // So it steps out of the way while the question is open.
+    private boolean questionHidden;
+    private final Runnable questionTimeout = this::unhideAfterQuestion;
+
+    private void hideForQuestion() {
+        if (frame == null || away || questionHidden) return;
+        questionHidden = true;
+        frame.setVisibility(android.view.View.INVISIBLE);
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        main.postDelayed(questionTimeout, 90_000); // never answered: back anyway
+    }
+
+    private void unhideAfterQuestion() {
+        main.removeCallbacks(questionTimeout);
+        if (!questionHidden || frame == null) return;
+        questionHidden = false;
+        if (away) return; // the singer has it now
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        frame.setVisibility(android.view.View.VISIBLE);
+    }
+
     /** Hides the floater while a singer is open. */
     private void goAway() {
         setWander(false);
@@ -629,6 +708,33 @@ public class OverlayService extends Service {
             });
             return false;
         }
+        /**
+         * Listen along: the mouth follows other apps' sound. Says "asking"
+         * (the app asks for recording if needed, then Android asks; follow
+         * listenState()), "on" (already) or "old" (Android 9 or older can't).
+         */
+        @JavascriptInterface public String listen() {
+            if (Build.VERSION.SDK_INT < 29) return "old";
+            if ("on".equals(appAudio.state())) return "on";
+            // Recording (if not yet allowed) and Android's question, one after the other.
+            appAudio.asking();
+            main.post(() -> {
+                hideForQuestion();
+                startActivity(new Intent(OverlayService.this, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(MainActivity.EXTRA_ASK_LISTEN, true));
+                closeMenu();
+            });
+            return "asking";
+        }
+        /** off, asking, on, denied, or "error: ..." */
+        @JavascriptInterface public String listenState() { return appAudio.state(); }
+        /** The sound since the last call: base64, 16-bit stereo, 24 kHz; "" if none. */
+        @JavascriptInterface public String listenRead() { return appAudio.read(); }
+        @JavascriptInterface public void listenStop() {
+            appAudio.stop();
+            main.post(() -> projecting = false);
+        }
         /** True if the microphone may be used now; else asks for it in the app and says false. */
         @JavascriptInterface public boolean mic() {
             if (pageMay(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return true;
@@ -655,6 +761,7 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        appAudio.stop();
         if (moving != null) moving.cancel();
         wandering = false;
         flying = false;
