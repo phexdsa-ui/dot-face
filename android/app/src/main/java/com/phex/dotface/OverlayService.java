@@ -64,14 +64,11 @@ public class OverlayService extends Service {
     static final String ACTION_STOP = "com.phex.dotface.STOP";
     static final String ACTION_APPLY = "com.phex.dotface.APPLY"; // settings changed
     static final String ACTION_SINGER_DONE = "com.phex.dotface.SINGER_DONE"; // the singer closed: show again
-<<<<<<< HEAD
     static final String ACTION_SINGER_OVER_APPS = "com.phex.dotface.SINGER_OVER_APPS"; // full screen singer -> over apps
-=======
     /** Android answered the listen-along question (MainActivity): EXTRA_CODE, EXTRA_DATA. */
     static final String ACTION_LISTEN = "com.phex.dotface.LISTEN";
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
->>>>>>> 7d989cf (Listen along: the face lip-syncs to what other apps play, voice split live)
     private static final String CHANNEL = "overlay";
     private static final int NOTE_ID = 1;
 
@@ -132,13 +129,12 @@ public class OverlayService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-<<<<<<< HEAD
-        if (ACTION_SINGER_OVER_APPS.equals(action)) {
-            if (frame != null) openSingerOverlay();
-=======
         if (ACTION_LISTEN.equals(action)) {
             listen(intent);
->>>>>>> 7d989cf (Listen along: the face lip-syncs to what other apps play, voice split live)
+            return START_STICKY;
+        }
+        if (ACTION_SINGER_OVER_APPS.equals(action)) {
+            if (frame != null) openSingerOverlay();
             return START_STICKY;
         }
         if (ACTION_SINGER_DONE.equals(action)) {
