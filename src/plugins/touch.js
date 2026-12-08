@@ -1,27 +1,25 @@
-// Touch plugin: one finger, one meaning. Where a touch lands decides whose it
-// is; how it moves then decides what it does, once, until the finger lifts.
+// Touch plugin: one finger, one meaning. Each touch is decided once, then
+// stays what it is until the finger lifts:
 //
-// A touch on the face (within faceReach head radii of the head's middle):
-//   lifts within tapTime, unmoved    a tap: hits the face there
-//   stays put for holdTime           a press: dents the face, can drag the dent
-//   moves farther than slop          a stroke: the dent follows the finger and the
-//                                    head is pulled along, wobbling (touch:wobble)
-//   a stroke that is long and fast   kicks the face along the finger on lifting
-//     when the finger lifts          (kickLength, kickSpeed; fullSpeed = full strength)
-// The view never turns during a touch on the face.
+//   moves farther than slop          a drag: turns the view (camera.attachPointer), never hits
+//   a drag that started on the face  also kicks the face along the finger on lifting
+//     and is long and fast at the end  (kickLength, kickSpeed; fullSpeed = full strength)
+//   lifts within tapTime, unmoved    a tap: hits the face where it touched down
+//   stays put for holdTime           a press: dents the face, can drag the dent, never hits
+//   a second finger                  the camera's (pinch zoom); the first finger's gesture ends
 //
-// A touch beside the face turns the view (camera.attachPointer) and hits nothing.
-// Turning sticks: a touch within dragGrace seconds of a turning drag's end
-// turns the view again, wherever it lands, so a quick re-grab never hits.
-// A second finger is the camera's (pinch zoom); the first finger's gesture ends.
+// Until a touch is decided the camera does not turn, so a tap never turns
+// the view; once it is a drag the camera turns from there on.
+// Turning sticks: a touch within dragGrace seconds of a drag's end can only
+// turn the view again (no tap, no press), so a quick re-grab never hits.
+// "On the face": within faceReach head radii of the head's middle.
 //
 // Announcements (events it emits):
-//   touch:kick   { u, v, tap: true, strength }        a tap, on lifting
-//   touch:kick   { u, v, vx, vy, strength }           a fast long stroke, on lifting
-//                vx, vy: finger speed (screen short sides a second, y down)
-//   touch:poke   { u, v, down }                       a press or stroke, its moves, its end
-//   touch:wobble { dx, dy }                           each move of a stroke (short sides)
-//                u, v: finger on the canvas, 0..1 from the top left
+//   touch:kick  { u, v, tap: true, strength }   a tap, on lifting
+//   touch:kick  { u, v, vx, vy, strength }      a fast long drag from the face, on lifting
+//               vx, vy: finger speed (screen short sides a second, y down)
+//   touch:poke  { u, v, down }                   a press, its moves, and its end
+//               u, v: finger on the canvas, 0..1 from the top left
 //
 // Options: canvas (the element to listen on; default ctx.renderer?.canvas).
 // Settings: config.impact.touch.
@@ -33,8 +31,7 @@ const DEFAULTS = {
 
 // Gesture logic without the DOM, so tests can feed it exact times.
 // Positions in screen short sides, times in seconds.
-// state: 'idle' | 'pending' (not decided yet) | 'drag' (turns the view) |
-//        'stroke' (on the face) | 'press' | 'multi'
+// state: 'idle' | 'pending' (not decided yet) | 'drag' | 'press' | 'multi'
 export function createGesture(settings = {}) {
   const cfg = { ...DEFAULTS, ...settings };
   let state = 'idle';
@@ -42,14 +39,15 @@ export function createGesture(settings = {}) {
   let fingers = 0;
   let face = false;
   let length = 0;
-  let dragEnd = -Infinity; // when the last turning drag lifted
+  let dragEnd = -Infinity; // when the last drag lifted
+  let grace = false;        // this touch came right after a drag: it can only turn
   const start = { x: 0, y: 0, t: 0 };
   const at = { x: 0, y: 0, t: 0 };
-  const trail = []; // recent { x, y, t } of a stroke, for its release speed
+  const trail = []; // recent { x, y, t } of a drag, for its release speed
 
   // Each call returns what was decided or changed: null, { drag },
-  // { tap: { x, y } }, { press: { x, y } }, { release } (a press or stroke ended),
-  // { stroke: { x, y, dx, dy } }, { kick: { x, y, vx, vy, strength } }.
+  // { tap: { x, y } }, { press: { x, y } }, { release } (a press ended),
+  // { kick: { x, y, vx, vy, strength } } (a drag from the face lifted fast).
 
   function down(pointerId, x, y, t, onFace = true) {
     fingers++;
@@ -57,10 +55,11 @@ export function createGesture(settings = {}) {
       const was = state;
       state = 'multi';
       id = null;
-      return was === 'press' || was === 'stroke' ? { release: true } : null;
+      return was === 'press' ? { release: true } : null;
     }
     id = pointerId;
-    face = !!onFace && !(t - dragEnd < cfg.dragGrace);
+    grace = t - dragEnd < cfg.dragGrace;
+    face = !!onFace;
     state = 'pending';
     length = 0;
     trail.length = 0;
@@ -74,17 +73,16 @@ export function createGesture(settings = {}) {
     const dx = x - at.x, dy = y - at.y;
     at.x = x; at.y = y; at.t = t;
     if (state === 'pending' && Math.hypot(x - start.x, y - start.y) > cfg.slop) {
-      if (!face) { state = 'drag'; return { drag: true }; }
-      state = 'stroke';
+      state = 'drag';
       length = Math.hypot(x - start.x, y - start.y);
       trail.push({ x, y, t });
-      return { stroke: { x, y, dx: x - start.x, dy: y - start.y } };
+      return { drag: true };
     }
-    if (state === 'stroke') {
+    if (state === 'drag') {
       length += Math.hypot(dx, dy);
       trail.push({ x, y, t });
       while (trail.length > 2 && trail[1].t < t - cfg.window) trail.shift();
-      return { stroke: { x, y, dx, dy } };
+      return null;
     }
     if (state === 'press') return { press: { x, y } };
     return null;
@@ -92,14 +90,14 @@ export function createGesture(settings = {}) {
 
   // Call every frame: a finger that stays put sends no events.
   function tick(t) {
-    if (state === 'pending' && face && t - start.t >= cfg.holdTime) {
+    if (state === 'pending' && !grace && t - start.t >= cfg.holdTime) {
       state = 'press';
       return { press: { x: at.x, y: at.y } };
     }
     return null;
   }
 
-  // Finger speed over the last moments of a stroke, up to the lift at t.
+  // Finger speed over the last moments of a drag, up to the lift at t.
   // A finger that stopped before lifting has slowed down: no kick.
   function release(t) {
     let from = trail[0];
@@ -113,16 +111,15 @@ export function createGesture(settings = {}) {
     fingers = Math.max(0, fingers - 1);
     let result = null;
     if (pointerId === id) {
-      if (state === 'pending' && face && t - start.t <= cfg.tapTime) result = { tap: { x: start.x, y: start.y } };
+      if (state === 'pending' && !grace && t - start.t <= cfg.tapTime) result = { tap: { x: start.x, y: start.y } };
       else if (state === 'press') result = { release: true };
-      else if (state === 'drag') dragEnd = t;
-      else if (state === 'stroke') {
-        result = { release: true };
+      else if (state === 'drag') {
+        dragEnd = t;
         const { vx, vy } = release(t);
         const speed = Math.hypot(vx, vy);
-        if (length >= cfg.kickLength && speed >= cfg.kickSpeed) {
+        if (face && length >= cfg.kickLength && speed >= cfg.kickSpeed) {
           const k = Math.min(1, Math.max(0, (speed - cfg.kickSpeed) / Math.max(1e-6, cfg.fullSpeed - cfg.kickSpeed)));
-          result.kick = { x: start.x, y: start.y, vx, vy, strength: 0.35 + 0.65 * k };
+          result = { kick: { x: start.x, y: start.y, vx, vy, strength: 0.35 + 0.65 * k } };
         }
       }
       id = null;
@@ -138,6 +135,7 @@ export function createGesture(settings = {}) {
     get state() { return state; },
     get fingers() { return fingers; },
     get onFace() { return face; },
+    get grace() { return grace; },
     get length() { return length; },
   };
 }
@@ -170,9 +168,8 @@ export default {
     this.down = (e) => {
       const [x, y] = place(e);
       const r = this.gesture.down(e.pointerId, x, y, now(), this.onFace(x, y));
-      // A touch on the face never turns the view; two fingers are the camera's.
-      const s = this.gesture.state;
-      ctx.camera?.holdOrbit?.(s === 'pending' && this.gesture.onFace);
+      // Undecided: the camera waits (right after a drag it turns at once). Two fingers: the camera's.
+      ctx.camera?.holdOrbit?.(this.gesture.state === 'pending' && !this.gesture.grace);
       this.handle(r);
     };
     this.move = (e) => {
@@ -181,8 +178,7 @@ export default {
     };
     this.up = (e) => {
       this.handle(this.gesture.up(e.pointerId, now()));
-      const s = this.gesture.state;
-      if (s !== 'press' && s !== 'stroke') ctx.camera?.holdOrbit?.(false);
+      if (this.gesture.state !== 'press') ctx.camera?.holdOrbit?.(false);
     };
     this.tick = () => this.handle(this.gesture.tick(now()));
 
@@ -206,7 +202,7 @@ export default {
   handle(r) {
     if (!r) return;
     const { ctx } = this;
-    if (r.drag) ctx.camera?.holdOrbit?.(false); // a drag beside the face: the camera turns from here
+    if (r.drag) ctx.camera?.holdOrbit?.(false); // a drag: the camera turns from here
     if (r.tap) {
       ctx.events.emit('touch:kick', {
         ...this.share(r.tap.x, r.tap.y), vx: 0, vy: 0, tap: true,
@@ -214,10 +210,6 @@ export default {
       });
     }
     if (r.press) this.poke(true, r.press.x, r.press.y);
-    if (r.stroke) {
-      this.poke(true, r.stroke.x, r.stroke.y);
-      ctx.events.emit('touch:wobble', { dx: r.stroke.dx, dy: r.stroke.dy });
-    }
     if (r.release && this.pressed) this.poke(false, this.gesture.at.x, this.gesture.at.y);
     if (r.kick) {
       const { x, y, vx, vy, strength } = r.kick;
