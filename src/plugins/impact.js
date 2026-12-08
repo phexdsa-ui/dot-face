@@ -5,7 +5,7 @@
 //
 // Commands (events it listens for):
 //   touch:kick  { u, v, vx, vy, strength, tap }   from plugins/touch.js, or any page:
-//               a tap hits the face at (u, v); a drag (vx, vy) nudges it along
+//               a tap hits the face at (u, v); a drag (vx, vy) kicks it along
 //   touch:poke  { u, v, down }
 // Announcements (events it emits):
 //   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z],
@@ -27,7 +27,7 @@ const BODY = {
   stiffness: 40, damping: 0.3, push: 7, depth: 0.6, spin: 0.5,
   spinStiffness: 30, spinDamping: 0.3, squash: 0.25,
   maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6, carry: 1,
-  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 0.35,
+  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 1,
 };
 const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
 const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
