@@ -97,6 +97,7 @@ import { createConfig } from './src/config.js';
 import { createCamera } from './src/render/camera.js';
 import { createRenderer } from './src/render/renderer.js';
 import { PARAMS } from './src/face/params.js';
+import { REGION_ID } from './src/face/regions.js';
 import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
@@ -350,6 +351,39 @@ function openSinger(overApps = false, what = '') {
 const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt, copy: createCopyMe, sing: createSingOff };
 // A game may hold face parameters over the moods (Dot sculpt); hits still show above it.
 const gameLayer = core.layers.add('game', { priority: 24, mode: 'override' });
+// A game may light up face parts (Dot sculpt: the part being moulded): the
+// dots of those regions turn towards a colour, every frame, as dots respawn
+// with their scheme colour. Off: the scheme paints them all again.
+let gameTint = null; // { ids: Uint8Array per region (1 = lit), rgb: [0..255 x3], mix }
+function tintParts(regions, rgb = [255, 170, 60], mix = 0.75) {
+  if (gameTint) dots.setScheme(dots.scheme); // the old part back to its colour first
+  gameTint = null;
+  if (!regions?.length) return;
+  const ids = new Uint8Array(16);
+  for (const name of regions) if (name in REGION_ID) ids[REGION_ID[name]] = 1;
+  gameTint = { ids, rgb, mix };
+}
+core.use({
+  name: 'game-tint',
+  update() {
+    if (!gameTint) return;
+    const { ids, rgb, mix } = gameTint;
+    const n = dots.region.length, col = dots.color;
+    const wrote = gameTint.wrote ??= new Uint8Array(n * 3).fill(0);
+    let changed = false;
+    for (let i = 0; i < n; i++) {
+      if (!ids[dots.region[i]]) continue;
+      // Tinted once; again only if the dot was repainted (it respawned).
+      const j = i * 3;
+      if (col[j] === wrote[j] && col[j + 1] === wrote[j + 1] && col[j + 2] === wrote[j + 2] && gameTint.done?.[i]) continue;
+      for (let k = 0; k < 3; k++) wrote[j + k] = col[j + k] = Math.round(col[j + k] + (rgb[k] - col[j + k]) * mix);
+      (gameTint.done ??= new Uint8Array(n))[i] = 1;
+      changed = true;
+    }
+    if (!changed) return;
+    dots.colorDirty = true;
+  },
+});
 let game = null;
 const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
 const bump = (side, strength) => {
@@ -395,6 +429,7 @@ function gameStart(name) {
       kick: (u, v, strength = 0.6) => core.events.emit('touch:kick', { u, v, tap: true, strength }),
       bump,
       pose: (values) => { gameLayer.clear(); if (values) gameLayer.assign(values); },
+      tint: tintParts, // (regionNames | null, [r, g, b]?)
       // The camera face for a game (Copy me): false while the app asks for the camera.
       track(on) {
         if (!on) { if (gameTracking && !state.me) core.events.emit('facetrack:stop'); gameTracking = false; return true; }
@@ -416,6 +451,7 @@ function endGame() {
   game.stop();
   game = null;
   gameLayer.clear();
+  tintParts(null);
   state.walkX = 0;
   root.classList.remove('game');
   if (app) {
