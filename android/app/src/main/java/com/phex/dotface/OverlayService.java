@@ -25,6 +25,7 @@ import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
@@ -50,7 +51,8 @@ import androidx.webkit.WebViewAssetLoader;
  * see-through window over every other app.
  *
  * Drag it with one finger to move it, pinch with two to resize it, tap the
- * face and it reacts. A long press brings the face to the middle of the
+ * face and it is hit there. A flick throws the window across the screen:
+ * it bounces off the edges and the face takes each bump. A long press brings the face to the middle of the
  * screen and opens a ring menu around it (drawn by the page); the window
  * grows for it and goes back when the menu closes. Close it from its
  * notification, the menu or the app.
@@ -85,6 +87,13 @@ public class OverlayService extends Service {
     private float vx, vy, heading, turn;  // px per second; radians
     private long lastFrame, lastTold;
     private float posX, posY;
+
+    // Thrown: the window flies after a flick, slows down and bounces off the edges.
+    private boolean flying;
+    private float flyX, flyY, flyVx, flyVy;
+    private long flyLast;
+    private static final float FLY_FRICTION = 1.6f; // per second
+    private static final float FLY_BOUNCE = 0.65f;  // share of speed kept by a bounce
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -348,7 +357,7 @@ public class OverlayService extends Service {
             Choreographer.getInstance().postFrameCallback(this);
             float dt = lastFrame == 0 ? 0 : Math.min(0.05f, (now - lastFrame) / 1e9f);
             lastFrame = now;
-            if (menuOpen || frame.busy()) { posX = lp.x; posY = lp.y; return; }
+            if (menuOpen || frame.busy() || flying) { posX = lp.x; posY = lp.y; return; }
             float speed = dp(55);
             if (rng.nextFloat() < dt * 0.6f) turn = (rng.nextFloat() - 0.5f) * 1.6f; // a new mind now and then
             if (rng.nextFloat() < dt * 0.15f) turn = 0;
@@ -371,6 +380,68 @@ public class OverlayService extends Service {
                 lastTold = now;
                 web.evaluateJavascript("dotface.walk(" + (vx / speed) + ")", null);
             }
+        }
+    };
+
+    // ---------- thrown ----------
+
+    private float shortSide() {
+        return Math.min(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
+    }
+
+    /** A flick: vx, vy in px a second. */
+    private void fling(float vx, float vy) {
+        if (frame == null) return;
+        flyX = lp.x;
+        flyY = lp.y;
+        flyVx = vx;
+        flyVy = vy;
+        flyLast = 0;
+        float s = shortSide();
+        web.evaluateJavascript("dotface.kick(" + (vx / s) + "," + (vy / s) + ")", null);
+        if (!flying) {
+            flying = true;
+            Choreographer.getInstance().postFrameCallback(flyer);
+        }
+    }
+
+    private void stopFlying() {
+        if (!flying) return;
+        flying = false;
+        Choreographer.getInstance().removeFrameCallback(flyer);
+        posX = lp.x;
+        posY = lp.y; // wander goes on from here
+        prefs.place(lp.x, lp.y);
+    }
+
+    private final Choreographer.FrameCallback flyer = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long now) {
+            if (!flying || frame == null) return;
+            if (menuOpen || frame.busy()) { stopFlying(); return; }
+            Choreographer.getInstance().postFrameCallback(this);
+            float dt = flyLast == 0 ? 0 : Math.min(0.05f, (now - flyLast) / 1e9f);
+            flyLast = now;
+            float k = (float) Math.exp(-FLY_FRICTION * dt);
+            flyVx *= k;
+            flyVy *= k;
+            flyX += flyVx * dt;
+            flyY += flyVy * dt;
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            String edge = null;
+            float hit = 0;
+            if (flyX < 0) { flyX = 0; hit = Math.abs(flyVx); flyVx = -flyVx * FLY_BOUNCE; edge = "left"; }
+            if (flyX > sw - lp.width) { flyX = sw - lp.width; hit = Math.abs(flyVx); flyVx = -flyVx * FLY_BOUNCE; edge = "right"; }
+            if (flyY < 0) { flyY = 0; hit = Math.abs(flyVy); flyVy = -flyVy * FLY_BOUNCE; edge = "top"; }
+            if (flyY > sh - lp.height) { flyY = sh - lp.height; hit = Math.abs(flyVy); flyVy = -flyVy * FLY_BOUNCE; edge = "bottom"; }
+            if (edge != null && hit > dp(150) && web != null) {
+                frame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                web.evaluateJavascript("dotface.wall('" + edge + "'," + (hit / shortSide()) + ")", null);
+            }
+            lp.x = Math.round(flyX);
+            lp.y = Math.round(flyY);
+            wm.updateViewLayout(frame, lp);
+            if (Math.hypot(flyVx, flyVy) < dp(30)) stopFlying();
         }
     };
 
@@ -415,7 +486,9 @@ public class OverlayService extends Service {
         running = false;
         if (moving != null) moving.cancel();
         wandering = false;
+        flying = false;
         Choreographer.getInstance().removeFrameCallback(walker);
+        Choreographer.getInstance().removeFrameCallback(flyer);
         main.removeCallbacksAndMessages(null);
         if (frame != null) {
             try { unregisterReceiver(screen); } catch (IllegalArgumentException ignored) { }
@@ -439,6 +512,7 @@ public class OverlayService extends Service {
         private int startX, startY, startW;
         private float startDist;
         private boolean dragging, pinching, held;
+        private VelocityTracker tracker;
         private final Runnable longPress = () -> {
             if (dragging || pinching || menuOpen) return;
             held = true;
@@ -467,11 +541,15 @@ public class OverlayService extends Service {
             if (menuOpen && !held) return false; // the menu is the page's
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    if (flying) stopFlying(); // caught in the air
                     downX = ev.getRawX();
                     downY = ev.getRawY();
                     startX = lp.x;
                     startY = lp.y;
                     dragging = pinching = held = false;
+                    if (tracker != null) tracker.recycle();
+                    tracker = VelocityTracker.obtain();
+                    track(ev);
                     postDelayed(longPress, LONG_PRESS_MS);
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
@@ -479,6 +557,7 @@ public class OverlayService extends Service {
                     startPinch(ev);
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    track(ev);
                     if (!dragging && Math.hypot(ev.getRawX() - downX, ev.getRawY() - downY) > slop) {
                         dragging = true;
                         removeCallbacks(longPress);
@@ -526,6 +605,7 @@ public class OverlayService extends Service {
                         lp.y -= (lp.height - oldH) / 2;
                         wm.updateViewLayout(this, lp);
                     } else if (dragging && !pinching) {
+                        track(ev);
                         lp.x = startX + Math.round(ev.getRawX() - downX);
                         lp.y = startY + Math.round(ev.getRawY() - downY);
                         wm.updateViewLayout(this, lp);
@@ -534,6 +614,17 @@ public class OverlayService extends Service {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     removeCallbacks(longPress);
+                    if (dragging && !pinching && ev.getActionMasked() == MotionEvent.ACTION_UP && tracker != null) {
+                        track(ev);
+                        tracker.computeCurrentVelocity(1000);
+                        float vx = tracker.getXVelocity(), vy = tracker.getYVelocity();
+                        // A flick throws it; a slow let-go just puts it down.
+                        if (Math.hypot(vx, vy) > dp(1000)) {
+                            dragging = false;
+                            fling(vx, vy);
+                            return true;
+                        }
+                    }
                     if (dragging || pinching) {
                         prefs.place(lp.x, lp.y);
                         prefs.widthDp(Math.round(lp.width / getResources().getDisplayMetrics().density));
@@ -544,6 +635,16 @@ public class OverlayService extends Service {
                     break;
             }
             return true;
+        }
+
+        // Velocity in screen pixels: the window moves under the finger, so its
+        // own coordinates would not show the finger's real speed.
+        private void track(MotionEvent ev) {
+            if (tracker == null) return;
+            MotionEvent e = MotionEvent.obtain(ev);
+            e.setLocation(ev.getRawX(), ev.getRawY());
+            tracker.addMovement(e);
+            e.recycle();
         }
 
         private void startPinch(MotionEvent ev) {

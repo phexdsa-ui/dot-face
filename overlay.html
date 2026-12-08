@@ -9,8 +9,10 @@
   mode) and nothing else. Everything around the face is fully transparent,
   so the app below shows through.
 
-  Tap the face: it reacts (surprise, then pain, then anger if you keep
-  tapping). Long press: surprise, and a ring menu opens around the face
+  Tap the face: it is hit there (dent, sparks, wobble, from impact.js) and
+  reacts (surprise, then pain, then anger if you keep tapping). In the app a
+  flick throws the whole floater across the screen: it bounces off the edges
+  and the face takes each bump. Long press: surprise, and a ring menu opens around the face
   (in the app, the face first jumps to the middle of the screen). Tap
   outside the ring to close it. Left alone, the face looks around and drifts
   between moods.
@@ -34,6 +36,8 @@
                   dotface.closing()              the ring goes, the window shrinks back
                   dotface.menu(false)            back to a face filling the window
                   dotface.walk(vx)               while wandering: -1 (going left) .. 1 (right)
+                  dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
+                  dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
                   Android.wander(on), Android.setDarkness(percent)
   In a plain browser the page does all of it itself.
@@ -70,6 +74,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import react from './src/plugins/react.js';
+import impact from './src/plugins/impact.js';
 import colors from './src/plugins/colors.js';
 import camview from './src/plugins/camview.js';
 import lipsync from './src/plugins/lipsync.js';
@@ -89,7 +94,13 @@ const idle = q.get('idle') !== '0';
 const app = globalThis.Android; // the overlay app's bridge, if this runs in it
 const root = document.documentElement;
 
-const config = createConfig({ dots: { count } });
+// The throw code (impact.js) as on Throw the face, but the head itself
+// stays near the middle of its small window: the window is what flies (the
+// app throws it on a flick). Hits still dent, spark, wobble and spin it.
+const config = createConfig({
+  dots: { count },
+  impact: { body: { maxOffset: 0.35, push: 3, tapPush: 2, wallMargin: 0.2 }, camera: { follow: 0.2, shake: 0.02 } },
+});
 config.render.backgroundAlpha = 0;
 config.camview.surface = `rgba(0, 0, 0, ${surface})`;
 
@@ -102,6 +113,7 @@ const dots = createField({ config, rig, rng: core.rng.fork('dots') });
 
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
+core.use(impact);
 core.use(react);
 core.use(colors);
 core.use(dots.system);
@@ -381,6 +393,17 @@ const dotface = {
     }
   },
   closing() { root.classList.remove('open'); },
+  // The app threw the window: vx, vy in screen short sides a second (y down).
+  kick(vx, vy) {
+    if (state.sleeping) sleep(false);
+    const speed = Math.hypot(vx, vy);
+    core.events.emit('touch:kick', { u: 0.5, v: 0.5, vx, vy, strength: Math.min(1, speed / config.impact.touch.fullSpeed) });
+  },
+  // The thrown window hit a screen edge: the face is hit on that side.
+  wall(edge, speed) {
+    const at = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] }[edge] ?? [0.5, 0.5];
+    core.events.emit('touch:kick', { u: at[0], v: at[1], tap: true, strength: Math.min(1, 0.3 + speed / 4) });
+  },
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
 };
@@ -418,7 +441,15 @@ canvas.addEventListener('pointerup', (e) => {
   if (!press) return;
   clearTimeout(press.timer);
   if (press.long) { /* the menu */ } else if (state.sleeping) sleep(false); // a tap wakes it
-  else core.events.emit('impact:hit', { strength: 0.8 });
+  else {
+    // A tap hits the face where it touched (impact.js: dent, sparks, wobble,
+    // and react.js answers). Off the face it does nothing.
+    const box = canvas.getBoundingClientRect();
+    core.events.emit('touch:kick', {
+      u: (press.x - box.left) / box.width, v: (press.y - box.top) / box.height,
+      tap: true, strength: config.impact.touch.tapStrength,
+    });
+  }
   press = null;
 });
 // Anywhere else (off the face and off the buttons) closes the menu.
