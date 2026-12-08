@@ -17,7 +17,7 @@
 // core.events 'voice:status' { state, text, canSplit, saveUrl, saveName }
 // (saveUrl and saveName only when a split made a voice file).
 
-import { splitVocals } from './src/audio/split.js';
+import { splitVocals } from '../src/audio/split.js';
 
 export function createVoiceTrack({ core, audio, bar = document.getElementById('bar') }) {
   const vocals = new Audio();
