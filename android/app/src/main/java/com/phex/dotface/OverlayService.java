@@ -83,7 +83,8 @@ public class OverlayService extends Service {
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
-    private boolean away;            // hidden while the singer (SingActivity) is open
+    private boolean away;            // hidden while the singer (SingActivity or SingerOverlay) is open
+    private SingerOverlay singerOverlay; // the singer over every app (Singer › Over apps)
 
     // Wander: the window strolls around the screen.
     private boolean wandering;
@@ -169,6 +170,13 @@ public class OverlayService extends Service {
     private void show() {
         prefs = new Prefs(this);
         wm = getSystemService(WindowManager.class);
+        singerOverlay = new SingerOverlay(this, wm, new SingerOverlay.Host() {
+            @Override public boolean cameraAllowed() {
+                return OverlayService.this.cameraAllowed() && (Build.VERSION.SDK_INT < 30 || cameraType);
+            }
+            @Override public void singerOverlayClosed() { comeBack(); }
+            @Override public void quit() { stopSelf(); }
+        });
 
         lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -366,11 +374,10 @@ public class OverlayService extends Service {
         moving.start();
     }
 
-    // ---------- the singer (Hook) ----------
+    // ---------- the singer (Singer in the menu) ----------
 
-    /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
-    private void openSinger() {
-        if (frame == null) return;
+    /** Hides the floater while a singer is open. */
+    private void goAway() {
         setWander(false);
         stopFlying();
         away = true;
@@ -379,6 +386,24 @@ public class OverlayService extends Service {
         // A hidden window still takes the touches on its patch of screen: let them through.
         lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         wm.updateViewLayout(frame, lp);
+    }
+
+    /** Singer › Over apps: the singer, see-through, over every app (SingerOverlay). */
+    private void openSingerOverlay() {
+        if (frame == null || singerOverlay == null || singerOverlay.showing()) return;
+        goAway();
+        try {
+            singerOverlay.show();
+        } catch (RuntimeException e) {
+            comeBack();
+            Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Singer in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
+    private void openSinger() {
+        if (frame == null) return;
+        goAway();
         try {
             startActivity(new Intent(this, SingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(SingActivity.EXTRA_LIBRARY, takeLibrary()));
@@ -540,6 +565,7 @@ public class OverlayService extends Service {
         /** The game ended: back to the floater, as when the menu closes. */
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void singer() { main.post(OverlayService.this::openSinger); }
+        @JavascriptInterface public void singerOverlay() { main.post(OverlayService.this::openSingerOverlay); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
         @JavascriptInterface public void setDarkness(int percent) {
             main.post(() -> {
@@ -579,6 +605,10 @@ public class OverlayService extends Service {
         Choreographer.getInstance().removeFrameCallback(walker);
         Choreographer.getInstance().removeFrameCallback(flyer);
         main.removeCallbacksAndMessages(null);
+        if (singerOverlay != null && singerOverlay.showing()) {
+            away = false; // no coming back: the service ends
+            singerOverlay.close();
+        }
         if (frame != null) {
             try { unregisterReceiver(screen); } catch (IllegalArgumentException ignored) { }
             wm.removeView(frame);
