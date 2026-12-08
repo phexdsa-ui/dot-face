@@ -226,6 +226,10 @@ public class OverlayService extends Service {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return loader.shouldInterceptRequest(request.getUrl());
             }
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return WebAssets.openOutside(OverlayService.this, request); // links leave for the browser
+            }
         });
 
         web.addJavascriptInterface(new Bridge(), "Android");
