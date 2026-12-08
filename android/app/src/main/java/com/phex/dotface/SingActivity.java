@@ -244,21 +244,26 @@ public class SingActivity extends Activity {
 
     // ---------- saving (Save voice) ----------
 
-    private void openSave(String name, String mime) throws IOException {
+    private void openSave(String name, String mime) throws IOException { openSave(name, mime, false); }
+
+    /** music: into the phone's Music/Dot face folder (a Library song), else Downloads. */
+    private void openSave(String name, String mime, boolean music) throws IOException {
         closeSave(false);
         String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        savingName = safe;
+        savingName = (music ? "Music/Dot face/" : "Downloads/") + safe;
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
             v.put(MediaStore.Downloads.MIME_TYPE, mime);
             v.put(MediaStore.Downloads.IS_PENDING, 1);
-            savingUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-            if (savingUri == null) throw new IOException("Downloads is not available");
+            if (music) v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Dot face");
+            savingUri = getContentResolver().insert(music ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (savingUri == null) throw new IOException(music ? "Music is not available" : "Downloads is not available");
             saving = getContentResolver().openOutputStream(savingUri);
         } else {
             // Before Android 10, without asking for storage: the app's own Downloads folder.
-            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            File dir = getExternalFilesDir(music ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS);
             if (dir == null) throw new IOException("no storage");
             savingUri = Uri.fromFile(new File(dir, safe));
             saving = new FileOutputStream(new File(dir, safe));
@@ -276,7 +281,7 @@ public class SingActivity extends Activity {
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.Downloads.IS_PENDING, 0);
                 getContentResolver().update(savingUri, v, null, null);
-                where = "Downloads/" + savingName;
+                where = savingName;
             } else {
                 getContentResolver().delete(savingUri, null, null);
             }
@@ -301,6 +306,15 @@ public class SingActivity extends Activity {
         @JavascriptInterface public void close() { main.post(SingActivity.this::finish); }
         @JavascriptInterface public void toast(String text) {
             main.post(() -> Toast.makeText(SingActivity.this, text, Toast.LENGTH_LONG).show());
+        }
+        /** Like saveStart, for a Library song: it goes to Music/Dot face, where music apps and the Phone tab find it. */
+        @JavascriptInterface public synchronized void saveMusicStart(String name, String mime) {
+            try {
+                openSave(name == null || name.isEmpty() ? "dotface-song.mp3" : name, mime == null ? "audio/mpeg" : mime, true);
+            } catch (IOException | RuntimeException e) {
+                closeSave(false);
+                toast("Not saved: " + e.getMessage());
+            }
         }
         // A file in pieces: saveStart, saveChunk (base64) as often as needed, saveEnd.
         @JavascriptInterface public synchronized void saveStart(String name, String mime) {

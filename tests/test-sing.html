@@ -45,7 +45,7 @@ import { createVoiceTrack } from '../ui/voice-track.js';
 import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../ui/dot-slider.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
 import { createCaptureGuide } from '../ui/capture-guide.js';
-import { inSingerApp, useBundledMediaPipe, routeSaves } from '../src/app/android.js';
+import { inSingerApp, useBundledMediaPipe, routeSaves, saveThroughApp } from '../src/app/android.js';
 import { createLibrary } from '../src/audio/library.js';
 import { createLibraryPanel } from '../ui/library-panel.js';
 import { createSpeechBubble } from '../ui/speech-bubble.js';
@@ -455,7 +455,7 @@ const bubble = createSpeechBubble({
 });
 function openLibrary(source) {
   songs ??= createLibrary({ app: appBridge, samples: SAMPLES });
-  library ??= createLibraryPanel({ library: songs, app: appBridge, onPick: playTrack });
+  library ??= createLibraryPanel({ library: songs, onSave: saveTrack, app: appBridge, onPick: playTrack });
   library.open(source);
 }
 // ?library in the address (the floater's Music item): the Library opens at once.
@@ -477,6 +477,20 @@ async function playTrack(track) {
   if (!track.file) libraryUrl = url;
   say(''); // the loading line goes; the credit is the face's to say
   sayCredit(track);
+}
+// ⬇ in the Library: a copy of the song on the phone. In the app it goes to
+// Music/Dot face (the Phone tab and music apps find it there); in a browser
+// to the browser's downloads. The name carries the credit.
+async function saveTrack(track) {
+  const blob = track.source === 'samples' ? await (await fetch(track.url)).blob() : await songs.load(track);
+  const ext = (blob.type.includes('ogg') ? 'ogg' : blob.type.includes('wav') ? 'wav' : 'mp3');
+  const lic = track.licence?.label ? ` (${track.licence.label})` : '';
+  const name = `${track.artist ? `${track.artist} - ` : ''}${track.title}${lic}.${ext}`.replace(/[\\/:*?"<>|]/g, '_');
+  if (appBridge?.saveStart) return saveThroughApp(appBridge, null, name, { music: true, blob });
+  const url = URL.createObjectURL(blob);
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return '';
 }
 function sayCredit(track) {
   const parts = ['Now singing ', track.page ? { text: track.title, href: track.page } : `"${track.title}"`];

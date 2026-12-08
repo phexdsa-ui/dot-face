@@ -186,6 +186,18 @@ function fakeWeb(log) {
   panel.el.querySelector('.lib-close').click();
   check('Close hides the screen', !panel.opened);
 
+  const saved = [];
+  const keeper = createLibraryPanel({ library: lib, onPick: async () => {}, onSave: async (t) => { saved.push(t); return 'Music/Dot face/x.mp3'; } });
+  keeper.open('music');
+  await tick(); await tick();
+  const saveButton = keeper.el.querySelector('.lib-save');
+  saveButton?.click();
+  await tick(); await tick();
+  check('⬇ saves the song, says where, and marks it done', saved.length === 1 && saved[0].title === 'Morning Song'
+    && /saved "Morning Song" to Music\/Dot face/.test(keeper.el.querySelector('.lib-note').textContent) && saveButton.textContent === '✓');
+  check('without onSave there is no ⬇', !panel.el.querySelector('.lib-save'));
+  keeper.dispose();
+
   const failing = createLibraryPanel({ library: { search: async () => { throw new Error('offline'); } }, onPick: async () => {} });
   failing.open('music');
   await tick(); await tick();
