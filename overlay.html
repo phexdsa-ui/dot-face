@@ -27,7 +27,9 @@
   Games (Pool: the table fills the screen and the face is the cue ball;
   Memory: repeat the face's moods in order, games/mood-memory.js;
   Catch: tilt or drag the face to eat falling dots, games/face-catch.js;
-  Sculpt: drag parts of the face to mould it, save a picture, games/dot-sculpt.js),
+  Sculpt: drag parts of the face to mould it, save a picture, games/dot-sculpt.js;
+  Copy me: copy the face's expression on camera, games/copy-me.js;
+  Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -110,6 +112,8 @@ import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
 import { createFaceCatch } from './games/face-catch.js';
 import { createDotSculpt } from './games/dot-sculpt.js';
+import { createCopyMe } from './games/copy-me.js';
+import { createSingOff } from './games/sing-off.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
@@ -343,7 +347,7 @@ function openSinger(overApps = false, what = '') {
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
-const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt };
+const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt, copy: createCopyMe, sing: createSingOff };
 // A game may hold face parameters over the moods (Dot sculpt); hits still show above it.
 const gameLayer = core.layers.add('game', { priority: 24, mode: 'override' });
 let game = null;
@@ -352,9 +356,19 @@ const bump = (side, strength) => {
   const [u, v] = sideAt[side] ?? [0.5, 0.5];
   core.events.emit('touch:kick', { u, v, tap: true, strength: Math.max(0.25, strength) });
 };
+let gameTracking = false; // a game opened the camera face
+const tracking = { found: false, video: null, error: null };
+core.events.on('facetrack:face', ({ found }) => { tracking.found = found; });
+core.events.on('facetrack:status', ({ state: s, video, error }) => {
+  tracking.video = s === 'running' ? video ?? tracking.video : null;
+  tracking.error = s === 'error' ? error?.message ?? String(error) : null;
+  if (s !== 'running') tracking.found = false;
+});
 function startGame(name) {
   sleep(false);
   stopSinging();
+  if (state.mic) mic(false); // games use the microphone their own way
+  if (state.listen) listen(false);
   if (state.wandering) wander(false);
   root.classList.remove('open');
   if (app) app.game(name); else dotface.gameStart(name);
@@ -381,6 +395,18 @@ function gameStart(name) {
       kick: (u, v, strength = 0.6) => core.events.emit('touch:kick', { u, v, tap: true, strength }),
       bump,
       pose: (values) => { gameLayer.clear(); if (values) gameLayer.assign(values); },
+      // The camera face for a game (Copy me): false while the app asks for the camera.
+      track(on) {
+        if (!on) { if (gameTracking && !state.me) core.events.emit('facetrack:stop'); gameTracking = false; return true; }
+        if (app && !app.camera()) return false;
+        gameTracking = true;
+        core.events.emit('facetrack:mouth', { on: true });
+        core.events.emit('facetrack:start');
+        return true;
+      },
+      tracked: () => ({ ...tracking, values: core.layers.get('facetrack')?.values ?? {} }),
+      // The microphone for a game (Sing-off): false while the app asks for it.
+      mic: () => (app?.mic ? !!app.mic() : true),
     },
     app,
   });
@@ -522,6 +548,8 @@ const RINGS = {
     { icon: '🧠', label: 'Memory', act: () => startGame('memory'), keepOpen: true },
     { icon: '🌠', label: 'Catch', act: () => startGame('catch'), keepOpen: true },
     { icon: '🗿', label: 'Sculpt', act: () => startGame('sculpt'), keepOpen: true },
+    { icon: '🪞', label: 'Copy me', act: () => startGame('copy'), keepOpen: true },
+    { icon: '🎶', label: 'Sing-off', act: () => startGame('sing'), keepOpen: true },
     back,
   ],
 };
