@@ -180,6 +180,20 @@ const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
 };
+// My mood: one face moulded in Dot sculpt (⭐ there), kept between starts,
+// picked as ⭐ Mine in the Mood ring. Head turn and gaze stay out (the
+// look-around owns them).
+const MINE_KEY = 'dotface:mood:mine';
+let mine = (() => { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || null; } catch { return null; } })();
+function keepMine(params) {
+  const kept = Object.fromEntries(Object.entries(params ?? {})
+    .filter(([k, v]) => !/^(head|gaze)/.test(k) && Number.isFinite(v)));
+  mine = Object.keys(kept).length ? kept : null;
+  try { mine ? localStorage.setItem(MINE_KEY, JSON.stringify(mine)) : localStorage.removeItem(MINE_KEY); } catch { /* private mode */ }
+  if (mine) core.events.emit('expression:define', { name: 'mine', label: 'Mine', params: mine });
+  return !!mine;
+}
+if (mine) keepMine(mine);
 
 // ---------- sleep ----------
 // Eyes shut, the head sinks, slow breathing, the dots dim. Fades in and out.
@@ -430,6 +444,9 @@ function gameStart(name) {
       bump,
       pose: (values) => { gameLayer.clear(); if (values) gameLayer.assign(values); },
       tint: tintParts, // (regionNames | null, [r, g, b]?)
+      // Keep face parameters as ⭐ Mine in the Mood ring (Dot sculpt); null forgets it.
+      keepMood: keepMine,
+      keptMood: () => (mine ? { ...mine } : null),
       // The camera face for a game (Copy me): false while the app asks for the camera.
       track(on) {
         if (!on) { if (gameTracking && !state.me) core.events.emit('facetrack:stop'); gameTracking = false; return true; }
@@ -545,7 +562,8 @@ const RINGS = {
       act: () => (state.person ? (core.events.emit('person:reset'), closeMenu()) : myFace()), stay: true },
     back,
   ],
-  moods: [
+  moods: () => [
+    ...(mine ? [mood('⭐', 'Mine', 'mine')] : []),
     mood('😊', 'Happy', 'joy'),
     mood('😮', 'Wow', 'surprise'),
     mood('😢', 'Sad', 'sadness'),
