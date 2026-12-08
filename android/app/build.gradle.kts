@@ -25,6 +25,12 @@ val copyWeb by tasks.registering(Sync::class) {
         include("face_landmarker.task")
         into("mediapipe")
     }
+    // The AI voice filter for Listen (VoiceModel.java), fetched by the
+    // workflow into android/models/; without it Listen uses the light filter.
+    from(rootProject.file("models")) {
+        include("vocals.onnx")
+        into("models")
+    }
     into(webDir.map { it.dir("web") })
 }
 
@@ -36,6 +42,8 @@ android {
         applicationId = "com.phex.dotface"
         minSdk = 26
         targetSdk = 35
+        // Phones only: ONNX Runtime's native code for the other ABIs would only add size.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // The repo was re-created on 2026-12-08 and its run numbers restarted,
         // so add 10000: Android refuses an update with a lower versionCode
         // than the installed app (it says the package is invalid).
@@ -55,7 +63,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("wasm", "task", "mp3")
+        noCompress += listOf("wasm", "task", "mp3", "onnx")
     }
 
     sourceSets {
@@ -74,4 +82,6 @@ tasks.named("preBuild") { dependsOn(copyWeb) }
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    // Runs the AI voice filter (VoiceModel.java).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 }

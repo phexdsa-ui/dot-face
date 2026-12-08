@@ -17,6 +17,20 @@ Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 Copyright for MediaPipe: Google LLC. Demucs: Meta Platforms, Inc.
 MIT License: https://opensource.org/license/mit
 
+## In the Android app (APK)
+
+The APK build (`.github/workflows/android-overlay.yml`) also bundles, for
+Listen's AI voice filter (`VoiceModel.java`):
+
+| What | Version | From | License |
+| --- | --- | --- | --- |
+| ONNX Runtime for Android (`onnxruntime-android`) | 1.20.0 | Maven Central | MIT |
+| Spleeter 2-stem vocals model, by Deezer | 2stems | github.com/deezer/spleeter | MIT |
+| Its 8-bit ONNX export (`sherpa-onnx-spleeter-2stems-int8`), by k2-fsa | source-separation-models | github.com/k2-fsa/sherpa-onnx releases | Apache-2.0 |
+
+The build makes the model take short windows (`android/tools/free-frames.py`);
+the weights are not changed.
+
 ## Data taken into the repository
 
 `src/face/person/canonical.js` holds a table of 39 vertex positions taken

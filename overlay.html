@@ -471,10 +471,15 @@ const RINGS = {
     mood('😐', 'Calm', 'neutral'),
     back,
   ],
-  action: [
+  action: () => [
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
     { icon: () => (state.mic ? '🔇' : '🎙️'), label: () => (state.mic ? 'Mic off' : 'Mic'), act: () => mic(!state.mic) },
     { icon: () => (state.listen ? '🔕' : '🎧'), label: () => (state.listen ? 'Stop listening' : 'Listen'), act: () => listen(!state.listen) },
+    // The app's AI voice filter for Listen (on by default): only while listening.
+    ...(state.listen && appAudio.canAi ? [{
+      icon: '🤖', label: () => (appAudio.aiOn ? 'AI filter on' : 'AI filter off'),
+      on: () => appAudio.aiOn, act: () => appAudio.ai(!appAudio.aiOn), stay: true,
+    }] : []),
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
     back,
