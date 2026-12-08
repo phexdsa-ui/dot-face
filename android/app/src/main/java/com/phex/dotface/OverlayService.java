@@ -60,6 +60,7 @@ import androidx.webkit.WebViewAssetLoader;
 public class OverlayService extends Service {
     static final String ACTION_STOP = "com.phex.dotface.STOP";
     static final String ACTION_APPLY = "com.phex.dotface.APPLY"; // settings changed
+    static final String ACTION_SINGER_DONE = "com.phex.dotface.SINGER_DONE"; // the singer closed: show again
     private static final String CHANNEL = "overlay";
     private static final int NOTE_ID = 1;
 
@@ -80,6 +81,7 @@ public class OverlayService extends Service {
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
+    private boolean away;            // hidden while the singer (SingActivity) is open
 
     // Wander: the window strolls around the screen.
     private boolean wandering;
@@ -112,6 +114,12 @@ public class OverlayService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (ACTION_SINGER_DONE.equals(action)) {
+            // Not startInForeground again: the app may be in the background now,
+            // and the camera type may only be started from the front.
+            if (frame != null) comeBack();
+            return START_STICKY;
         }
         startInForeground();
         if (!Settings.canDrawOverlays(this)) {
@@ -346,6 +354,44 @@ public class OverlayService extends Service {
         moving.start();
     }
 
+    // ---------- the singer (Hook) ----------
+
+    /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
+    private void openSinger() {
+        if (frame == null) return;
+        setWander(false);
+        stopFlying();
+        away = true;
+        frame.setVisibility(android.view.View.INVISIBLE);
+        web.onPause();
+        // A hidden window still takes the touches on its patch of screen: let them through.
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        try {
+            startActivity(new Intent(this, SingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            comeBack();
+            Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The singer closed: the floater is back where it was. */
+    private void comeBack() {
+        if (!away || frame == null) return;
+        away = false;
+        if (moving != null) moving.cancel();
+        if (menuOpen && beforeMenu != null) { // the menu's close was cut short: back to the floater's place
+            menuOpen = false;
+            lp.x = beforeMenu[0]; lp.y = beforeMenu[1]; lp.width = beforeMenu[2]; lp.height = beforeMenu[3];
+            web.evaluateJavascript("dotface.menu(false)", null);
+        }
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+        frame.setVisibility(android.view.View.VISIBLE);
+        web.onResume();
+        web.evaluateJavascript("dotface.singerDone && dotface.singerDone()", null);
+    }
+
     // ---------- wander ----------
 
     private void setWander(boolean on) {
@@ -470,6 +516,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public void game(String name) { main.post(() -> startGame(name == null ? "" : name)); }
         /** The game ended: back to the floater, as when the menu closes. */
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
+        @JavascriptInterface public void singer() { main.post(OverlayService.this::openSinger); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
         @JavascriptInterface public void setDarkness(int percent) {
             main.post(() -> {

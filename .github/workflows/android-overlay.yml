@@ -9,10 +9,8 @@ on:
   push:
     paths:
       - 'android/**'
-      - 'overlay.html'
-      - 'test-errors.js'
-      - 'capture-guide.js'
-      - 'games/**'
+      - '**.html'
+      - '**.js'
       - 'src/**'
       - 'media/**'
       - '.github/workflows/android-overlay.yml'

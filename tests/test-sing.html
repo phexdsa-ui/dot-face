@@ -29,7 +29,7 @@ import { PARAMS } from '../src/face/params.js';
 import { createRig } from '../src/face/rig.js';
 import { createField } from '../src/dots/field.js';
 import expression from '../src/plugins/expression.js';
-import facetrack from '../src/plugins/facetrack.js';
+import facetrack, { MEDIAPIPE } from '../src/plugins/facetrack.js';
 import person from '../src/plugins/person.js';
 import lipsync from '../src/plugins/lipsync.js';
 import backdrop from '../src/plugins/backdrop.js';
@@ -46,6 +46,7 @@ import { createVoiceTrack } from '../voice-track.js';
 import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../dot-slider.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
 import { createCaptureGuide } from '../capture-guide.js';
+import { inSingerApp, useBundledMediaPipe, routeSaves } from '../src/app/android.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -160,6 +161,12 @@ function writeOut() {
 const firstText = document.getElementById('out').textContent; // the first block's list
 
 // ---------- live: your face and your music ----------
+// In the Android app (Hook in the floater's menu opens this page with ?app):
+// face tracking from the APK, saves go to the phone's Downloads, and the
+// Fullscreen switch becomes Back to the floater (the app is full screen already).
+const appBridge = inSingerApp ? globalThis.AndroidSing : null;
+if (inSingerApp) useBundledMediaPipe(MEDIAPIPE);
+routeSaves(appBridge);
 const canvas = document.getElementById('c');
 const config = createConfig({ seed: 3, dots: dotOptions() });
 const core = createCore({ config, schema: PARAMS });
@@ -304,6 +311,7 @@ const menu = createLiveMenu({
       core.events.emit('backdrop:clear');
     }),
     fullscreen: toggle('fullscreen', 'Fullscreen', fs.toggle),
+    floater: action('face', 'Back to the floater', () => appBridge?.close()),
     checks: toggle('checks', 'Show the checks', () => showChecks(document.getElementById('out').hidden)),
     // Shown with the list when the live checks did not run: the same page again, with ?checks (the dot count stays).
     rerun: action('checks', 'Run the live checks', () => {
@@ -312,12 +320,12 @@ const menu = createLiveMenu({
       location.href = url;
     }),
   },
-  hot: ['camera', 'me', 'play', 'colour', 'view', 'fullscreen'],
+  hot: ['camera', 'me', 'play', 'colour', 'view', appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
     { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
-    { id: 'screen', icon: 'screen', label: 'Screen', items: ['fullscreen', 'checks', 'rerun'] },
+    { id: 'screen', icon: 'screen', label: 'Screen', items: [appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
   bars: [
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,

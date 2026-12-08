@@ -1,0 +1,271 @@
+package com.phex.dotface;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+
+/**
+ * The singer: the whole Sing along page (tests/test-sing.html, bundled in
+ * the app) on a full screen of its own. Hook in the floater's menu opens it;
+ * the floater hides meanwhile and comes back when this closes (Back, or Back
+ * to the floater in the page's menu).
+ *
+ * The page gets what a phone browser would give it: the front camera (asked
+ * for here), song and picture files from the phone, and saving the split
+ * voice to Downloads. The web (for Split voice's model) is reached as usual.
+ */
+public class SingActivity extends Activity {
+    static final String PAGE = WebAssets.ROOT + "tests/test-sing.html?app";
+    private static final int ASK_CAMERA = 3;
+    private static final int PICK_FILE = 4;
+
+    private WebView web;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private PermissionRequest waiting;            // the page's camera request, while Android asks
+    private ValueCallback<Uri[]> picked;          // the page's file picker, while the phone's is open
+    private OutputStream saving;                  // a file the page is saving
+    private Uri savingUri;
+    private String savingName;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.BLACK);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return WebAssets.respond(SingActivity.this, request);
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                main.post(() -> cameraFor(request));
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (waiting == request) waiting = null;
+            }
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (picked != null) picked.onReceiveValue(null);
+                picked = callback;
+                try {
+                    startActivityForResult(params.createIntent(), PICK_FILE);
+                } catch (ActivityNotFoundException e) {
+                    picked = null;
+                    Toast.makeText(SingActivity.this, "No app to pick files with", Toast.LENGTH_LONG).show();
+                    return false;
+                }
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Bridge(), "AndroidSing");
+        setContentView(web);
+        fullScreen();
+        web.loadUrl(PAGE);
+    }
+
+    /** Edge to edge with the bars hidden; a swipe from an edge shows them for a moment. */
+    private void fullScreen() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) fullScreen();
+    }
+
+    // ---------- camera ----------
+
+    /** Only the camera is given to the page, and only once Android allows it. */
+    private void cameraFor(PermissionRequest request) {
+        for (String r : request.getResources()) {
+            if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) { request.deny(); return; }
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(request.getResources());
+            return;
+        }
+        if (waiting != null) waiting.deny();
+        waiting = request;
+        requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != ASK_CAMERA || waiting == null) return;
+        PermissionRequest r = waiting;
+        waiting = null;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) r.grant(r.getResources());
+        else r.deny();
+    }
+
+    // ---------- files from the phone ----------
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != PICK_FILE || picked == null) return;
+        picked.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+        picked = null;
+    }
+
+    // ---------- leaving ----------
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() { finish(); }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (web != null) web.onPause(); // the song stops when the singer is not on screen
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+    }
+
+    @Override protected void onDestroy() {
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
+        closeSave(false);
+        // The floater comes back.
+        if (OverlayService.running) {
+            startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_SINGER_DONE));
+        }
+        super.onDestroy();
+    }
+
+    // ---------- saving (Save voice) ----------
+
+    private void openSave(String name, String mime) throws IOException {
+        closeSave(false);
+        String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        savingName = safe;
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
+            v.put(MediaStore.Downloads.MIME_TYPE, mime);
+            v.put(MediaStore.Downloads.IS_PENDING, 1);
+            savingUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (savingUri == null) throw new IOException("Downloads is not available");
+            saving = getContentResolver().openOutputStream(savingUri);
+        } else {
+            // Before Android 10, without asking for storage: the app's own Downloads folder.
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) throw new IOException("no storage");
+            savingUri = Uri.fromFile(new File(dir, safe));
+            saving = new FileOutputStream(new File(dir, safe));
+        }
+    }
+
+    /** Ends the file being saved; keep=false throws it away. Says where it went. */
+    private String closeSave(boolean keep) {
+        if (saving == null) return null;
+        try { saving.close(); } catch (IOException ignored) { }
+        saving = null;
+        String where = null;
+        if (Build.VERSION.SDK_INT >= 29 && savingUri != null) {
+            if (keep) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.Downloads.IS_PENDING, 0);
+                getContentResolver().update(savingUri, v, null, null);
+                where = "Downloads/" + savingName;
+            } else {
+                getContentResolver().delete(savingUri, null, null);
+            }
+        } else if (savingUri != null) {
+            File f = new File(savingUri.getPath());
+            if (keep) where = f.getAbsolutePath();
+            else f.delete();
+        }
+        savingUri = null;
+        return where;
+    }
+
+    /** What the page may ask of the app (window.AndroidSing; see src/app/android.js). */
+    private class Bridge {
+        /** Back to the floater. */
+        @JavascriptInterface public void close() { main.post(SingActivity.this::finish); }
+        @JavascriptInterface public void toast(String text) {
+            main.post(() -> Toast.makeText(SingActivity.this, text, Toast.LENGTH_LONG).show());
+        }
+        // A file in pieces: saveStart, saveChunk (base64) as often as needed, saveEnd.
+        @JavascriptInterface public synchronized void saveStart(String name, String mime) {
+            try {
+                openSave(name == null || name.isEmpty() ? "dotface-file" : name, mime == null ? "application/octet-stream" : mime);
+            } catch (IOException e) {
+                closeSave(false);
+                toast("Not saved: " + e.getMessage());
+            }
+        }
+        @JavascriptInterface public synchronized void saveChunk(String base64) {
+            if (saving == null) return;
+            try {
+                saving.write(Base64.decode(base64, Base64.DEFAULT));
+            } catch (IOException | IllegalArgumentException e) {
+                closeSave(false);
+                toast("Not saved: " + e.getMessage());
+            }
+        }
+        @JavascriptInterface public synchronized String saveEnd() {
+            String where = closeSave(true);
+            if (where != null) toast("Saved: " + where);
+            return where == null ? "" : where;
+        }
+    }
+}

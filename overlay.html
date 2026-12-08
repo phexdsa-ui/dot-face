@@ -20,7 +20,8 @@
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Action (Sing the sample song lip
-  synced; Sleep, a tap wakes it; Wander, app only), Hook (the singer, coming later), Look (a button per dot colour, Darkness),
+  synced; Sleep, a tap wakes it; Wander, app only), Hook (the full Sing along page: in the app it opens full screen and the
+  floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
@@ -40,9 +41,10 @@
                   dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
+                  dotface.singerDone()           back from the singer (Hook): the floater shows again
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
                   Android.game(name), Android.gameOver(),
-                  Android.wander(on), Android.setDarkness(percent)
+                  Android.wander(on), Android.setDarkness(percent), Android.singer()
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -94,6 +96,7 @@ import person from './src/plugins/person.js';
 import { createCaptureGuide } from './capture-guide.js';
 import { createPool } from './games/pool.js';
 import { SAMPLES } from './media/samples.js';
+import { useBundledMediaPipe } from './src/app/android.js';
 
 const q = new URLSearchParams(location.search);
 const num = (key, fallback, min, max) => {
@@ -137,12 +140,7 @@ core.use(person);
 
 // The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
 // the camera face works offline there. A plain browser loads them from the web.
-if (app) {
-  const local = (path) => new URL(`mediapipe/${path}`, location.href).href;
-  Object.defineProperty(MEDIAPIPE, 'bundle', { get: () => local('vision_bundle.js') });
-  Object.defineProperty(MEDIAPIPE, 'wasm', { get: () => local('wasm') });
-  MEDIAPIPE.model = local('face_landmarker.task');
-}
+if (app) useBundledMediaPipe(MEDIAPIPE);
 
 // Colours: from the address, else the last one picked.
 const SCHEME_KEY = 'dotface-overlay-scheme';
@@ -264,11 +262,17 @@ async function myFace() {
   closeMenu();
 }
 
-// ---------- hook: the singer, fully inside the floater (to come) ----------
+// ---------- hook: the singer ----------
+// The whole Sing along page (tests/test-sing.html). The app opens it full
+// screen in its own screen (SingActivity) and hides the floater until it is
+// left; the floater lets go of the camera and its song first. A browser
+// just goes to the page.
 function hook() {
-  const say = 'Hook: the singer comes here soon';
-  if (app?.toast) app.toast(say); else console.info(`[dotface] ${say}`);
-  setFace('surprise', 0.6, 3);
+  if (state.me) me(false);
+  stopSinging();
+  sleep(false);
+  if (app?.singer) app.singer();
+  else location.href = new URL('tests/test-sing.html', location.href).href;
 }
 
 // ---------- games ----------
@@ -386,9 +390,8 @@ const RINGS = {
     { icon: '🎬', label: 'Action', ring: 'action' },
     { icon: '🎨', label: 'Look', ring: 'look' },
     { icon: '🎮', label: 'Games', ring: 'games' },
-    // Hook: the singer (Sing along) fully inside the floater. A place holder
-    // for now; the singer comes in a later piece of work.
-    { icon: '🪝', label: 'Hook', act: hook, keepOpen: true },
+    // Hook: the singer (Sing along, everything of tests/test-sing.html).
+    { icon: '🪝', label: 'Hook', act: hook },
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
   ],
@@ -579,6 +582,7 @@ const dotface = {
     const at = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] }[edge] ?? [0.5, 0.5];
     core.events.emit('touch:kick', { u: at[0], v: at[1], tap: true, strength: Math.min(1, 0.3 + speed / 4) });
   },
+  singerDone() { setFace('joy', 0.8, 3); },
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
 };
