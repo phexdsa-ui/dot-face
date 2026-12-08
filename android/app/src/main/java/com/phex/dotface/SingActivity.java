@@ -56,6 +56,8 @@ import java.io.OutputStream;
  */
 public class SingActivity extends Activity {
     static final String PAGE = WebAssets.ROOT + "tests/test-sing.html?app";
+    /** Open with the music Library showing (the floater's Music item). */
+    static final String EXTRA_LIBRARY = "library";
     private static final int ASK_CAMERA = 3;
     private static final int PICK_FILE = 4;
     private static final int ASK_SONGS = 5;
@@ -110,7 +112,15 @@ public class SingActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AndroidSing");
         setContentView(web);
         fullScreen();
-        web.loadUrl(PAGE);
+        web.loadUrl(getIntent().getBooleanExtra(EXTRA_LIBRARY, false) ? PAGE + "&library" : PAGE);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Already open: Music in the floater's menu shows the Library.
+        if (web != null && intent.getBooleanExtra(EXTRA_LIBRARY, false)) {
+            web.evaluateJavascript("window.dotfaceLibrary && dotfaceLibrary()", null);
+        }
     }
 
     /** Edge to edge with the bars hidden; a swipe from an edge shows them for a moment. */

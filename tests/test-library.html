@@ -124,6 +124,12 @@ function fakeWeb(log) {
   let progress = 0;
   const blob = await lib.load(music[0], (p) => { progress = p; });
   check('load: the song\'s bytes, with progress to 100%', blob.size === 1000 && progress === 1);
+  const own = createLibrary({ samples: [{ file: 'a.mp3', vocals: 'a-voice.mp3', title: 'Old Song', artist: 'Coley', licence: 'Public domain (UK and EU)' },
+    { file: 'b.mp3', title: 'Cantate Domino', artist: 'Anonymous Choir', licence: 'https://creativecommons.org/publicdomain/mark/1.0/', page: 'https://fma/x' }] });
+  const built = await own.search('samples');
+  check('built-in songs: listed with their voice file, licence and page', built.length === 2 && built[0].vocals === 'a-voice.mp3'
+    && built[0].licence.kind === 'pd' && built[1].page === 'https://fma/x' && built[1].licence.label === 'Public domain');
+  check('built-in songs: searched by name', (await own.search('samples', 'choir')).length === 1);
   check('phone without the app: nothing (the panel picks files instead)', (await lib.search('phone')).length === 0);
 }
 
@@ -157,7 +163,7 @@ function fakeWeb(log) {
   const lib = createLibrary({ fetch: fakeWeb([]) });
   const picks = [];
   const panel = createLibraryPanel({ library: lib, onPick: async (t) => { picks.push(t); } });
-  check('the screen starts hidden', !panel.opened && panel.el.hidden);
+  check('the screen starts hidden, on Built in', !panel.opened && panel.el.hidden && panel.source === 'samples');
   check('one tab per source', panel.el.querySelectorAll('.lib-tabs button').length === SOURCES.length);
   panel.open('music');
   await tick(); await tick();

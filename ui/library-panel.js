@@ -78,7 +78,7 @@ export function createLibraryPanel({ library, onPick, app = null, parent = docum
   const note = $('.lib-note');
   const more = $('.lib-more');
 
-  let source = 'music';
+  let source = 'samples';
   let page = 1;
   let turn = 0;            // a newer search makes an older answer stale
   let picked = [];         // files picked in a browser (Phone)
@@ -94,7 +94,7 @@ export function createLibraryPanel({ library, onPick, app = null, parent = docum
   function showTabs() {
     for (const [id, b] of tabs) b.setAttribute('aria-selected', String(id === source));
     $('.lib-what').textContent = SOURCES.find((s) => s.id === source).about;
-    free.parentElement.hidden = source === 'phone';
+    free.parentElement.hidden = source === 'phone' || source === 'samples';
   }
 
   function row(track) {
@@ -174,7 +174,7 @@ export function createLibraryPanel({ library, onPick, app = null, parent = docum
       if (mine !== turn) return;
       list.append(...tracks.map(row));
       note.textContent = list.children.length ? '' : 'nothing found';
-      more.hidden = source === 'phone' || tracks.length < 10;
+      more.hidden = source === 'phone' || source === 'samples' || tracks.length < 10;
     } catch (err) {
       if (mine !== turn) return;
       if (err?.ask && app?.askSongs) {

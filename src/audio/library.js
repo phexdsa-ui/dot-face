@@ -13,6 +13,8 @@
 //            follows it without Split voice.
 //   archive  Internet Archive items that carry a Creative Commons licence
 //            or public domain mark.
+//   samples  the songs that come with Dot face (media/samples.js), given
+//            as createLibrary({ samples }); they work offline
 //   phone    the phone's own songs: in the Android app the list Android
 //            keeps (window.AndroidSing.songs()), in a browser picked files.
 //
@@ -30,6 +32,7 @@
 // the app (app.net), which reads any site.
 
 export const SOURCES = [
+  { id: 'samples', label: 'Built in', about: 'Songs that come with Dot face: they play without the internet' },
   { id: 'music', label: 'Free music', about: 'Creative Commons songs from Jamendo, ccMixter, Wikimedia and more (Openverse)' },
   { id: 'vocals', label: 'Vocals', about: 'A cappella singing from ccMixter: the mouth follows it without Split voice' },
   { id: 'archive', label: 'Archive', about: 'Openly licensed and public domain recordings at the Internet Archive' },
@@ -164,6 +167,23 @@ export function fromArchiveItem(item, meta) {
   };
 }
 
+// media/samples.js entries.
+export function fromSamples(list) {
+  return (list ?? []).map((s, i) => ({
+    id: `sample:${i}`,
+    source: 'samples',
+    title: s.title,
+    artist: s.artist ?? '',
+    duration: null,
+    url: s.file,
+    vocals: s.vocals ?? null,
+    page: s.page ?? '',
+    licence: licence(s.licence ?? ''),
+    via: 'Dot face',
+    voiceOnly: false,
+  }));
+}
+
 // The Android app's list of the phone's songs.
 export function fromPhone(list, net) {
   return (list ?? []).map((s) => ({
@@ -196,7 +216,7 @@ export function appNet(root = 'https://appassets.androidplatform.net/') {
   };
 }
 
-export function createLibrary({ fetch: get = globalThis.fetch?.bind(globalThis), app = null, net = app ? appNet() : null } = {}) {
+export function createLibrary({ fetch: get = globalThis.fetch?.bind(globalThis), app = null, net = app ? appNet() : null, samples = [] } = {}) {
   const via = (u) => (net ? net.url(u) : u);
   const json = async (u) => {
     const res = await get(via(u));
@@ -206,6 +226,10 @@ export function createLibrary({ fetch: get = globalThis.fetch?.bind(globalThis),
 
   async function search(source, query = '', { free = true, page = 1 } = {}) {
     const q = query.trim();
+    if (source === 'samples') {
+      const want = q.toLowerCase();
+      return fromSamples(samples).filter((t) => !want || `${t.title} ${t.artist}`.toLowerCase().includes(want));
+    }
     if (source === 'music') {
       const p = new URLSearchParams({ q: q || 'song', page_size: PAGE, page, category: 'music' });
       // commercial + modification: CC0, public domain mark, BY, BY-SA only.
@@ -243,7 +267,7 @@ export function createLibrary({ fetch: get = globalThis.fetch?.bind(globalThis),
 
   // The song's bytes, with progress 0..1 when the size is known.
   async function load(track, onProgress = () => {}) {
-    const res = await get(track.source === 'phone' ? track.url : via(track.url));
+    const res = await get(track.source === 'phone' || track.source === 'samples' ? track.url : via(track.url));
     if (!res.ok) throw new Error(`the song did not load (${res.status})`);
     const size = +res.headers?.get?.('content-length') || 0;
     if (!res.body?.getReader || !size) return res.blob();

@@ -417,11 +417,19 @@ const bubble = createSpeechBubble({
   },
 });
 function openLibrary(source) {
-  songs ??= createLibrary({ app: appBridge });
+  songs ??= createLibrary({ app: appBridge, samples: SAMPLES });
   library ??= createLibraryPanel({ library: songs, app: appBridge, onPick: playTrack });
   library.open(source);
 }
+// ?library in the address (the floater's Music item): the Library opens at once.
+if (new URLSearchParams(location.search).has('library') && !liveChecks) openLibrary();
+globalThis.dotfaceLibrary = () => openLibrary(); // the app, when the singer is already open
 async function playTrack(track) {
+  if (track.source === 'samples') { // our own files: no fetching first, the pre-split voice comes along
+    playSong(track.url, { vocals: track.vocals });
+    sayCredit(track);
+    return;
+  }
   let blob = track.file;
   if (!blob) {
     blob = await songs.load(track, (p) => say(`loading "${track.title}" ${Math.round(p * 100)}%`, { hold: true }));
