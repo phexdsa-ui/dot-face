@@ -149,6 +149,22 @@ export const DEFAULTS = {
       force: 9,         // how hard it presses (the dent is about force / 60 deep)
       refresh: 0.2,     // seconds between gathering the dots near the finger again
     },
+    wobble: {
+      stiffness: 120,   // springs of the face parts that jolt when hit (jaw, lids, brows ...)
+      damping: 0.25,
+      gain: 1,          // how hard they jolt; 0 turns the wobble off
+    },
+    react: {
+      light: 0.5,       // throws weaker than this: a small surprise
+      hard: 0.8,        // throws this strong or more: pain, then sadness while it settles
+      angerHits: 3,     // this many throws ...
+      angerWindow: 2,   // ... within this many seconds make the face angry
+      angerHold: 2,     // seconds without a throw before anger lets go
+      hold: 0.8,        // seconds after settling before the earlier face comes back
+      sad: 1,           // seconds of sadness after pain
+      snap: 0.08,       // seconds to blend into a reaction
+      back: 0.6,        // seconds to blend back to the earlier face
+    },
     camera: {
       follow: 0.5,      // share of the head's movement the camera follows
       stiffness: 15,    // the camera's own, slower spring
