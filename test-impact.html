@@ -422,6 +422,16 @@ const offHome = (f, i) => Math.hypot(
 }
 
 {
+  // React: one tap's emotion stays on the face long enough to see.
+  const f = makeFace({ extra: [expression, react], impact: { sparks: { share: 0 } } });
+  f.run(0.5);
+  f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, tap: true, strength: 0.7 });
+  f.run(1.8);
+  const brow = f.core.ctx.params.browRaise;
+  check(brow > 0.8, `1.8 s after a tap the surprise still shows (brows up ${brow.toFixed(2)})`);
+}
+
+{
   // React: emotions by strength and rhythm, then back to the earlier face.
   const story = (kicks, gap = 0.1) => {
     const f = makeFace({ extra: [expression, react], impact: { sparks: { share: 0 } } });
@@ -443,6 +453,7 @@ const offHome = (f, i) => Math.hypot(
   check(hard[0] === 'fear' && hard.includes('sadness') && hard.at(-1) === 'joy', `a hard throw: ${hard.join(', ')}`);
   const many = story([0.5, 0.5, 0.5]);
   check(many.includes('anger') && many.at(-1) === 'joy', `three quick throws: ${many.join(', ')}`);
+  check(many.slice(0, 3).join(', ') === 'surprise, fear, anger', `quick hits escalate: ${many.slice(0, 3).join(', ')}`);
   const spaced = story([0.5, 0.5, 0.5], 2.5);
   check(!spaced.includes('anger'), 'three throws far apart do not make it angry');
 }
@@ -538,7 +549,9 @@ core.events.on('impact:hit', (e) => { last = `hit ${e.strength.toFixed(2)} ${e.r
 core.events.on('touch:poke', (e) => { last = e.down ? 'pressing' : 'let go'; });
 core.events.on('impact:wall', (e) => { last = `bounce ${e.edge}`; });
 core.events.on('impact:settled', () => { last = 'settled'; });
-core.events.on('react:emotion', (e) => { last += ` -> ${e.name}`; });
+let feeling = '';
+core.events.on('react:emotion', (e) => { feeling = `${e.name} ${e.intensity.toFixed(2)}`; });
+core.events.on('react:done', () => { feeling = ''; });
 core.use({
   name: 'status',
   afterRender() {
@@ -546,7 +559,7 @@ core.use({
     status.textContent =
       `tap hits, fast drag nudges, slow drag turns, hold to press\n` +
       `head ${o.map((v) => v.toFixed(2)).join(' ')}\n` +
-      `${last}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
+      `${last}\n${feeling ? `feels ${feeling}` : ''}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
   },
 });
 core.start();
