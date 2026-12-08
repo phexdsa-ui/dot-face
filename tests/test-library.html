@@ -117,7 +117,9 @@ function fakeWeb(log) {
   check('free: false keeps the NC track', all.length === 2 && !new URL(log[1]).searchParams.has('license_type'));
   const vocals = await lib.search('vocals', 'pell');
   const v = new URL(log[2]).searchParams;
-  check('vocals asks ccMixter for a cappellas', v.get('tags') === 'acappella' && v.get('f') === 'json' && v.get('search') === 'pell' && vocals.length === 1);
+  check('vocals asks Openverse for a cappellas, without ccMixter (its files need a browser visit)', new URL(log[2]).host === 'api.openverse.org'
+    && v.get('q') === 'pell a cappella' && v.get('excluded_source') === 'ccmixter' && vocals.length === 1 && vocals[0].voiceOnly && vocals[0].source === 'vocals');
+  check('music leaves ccMixter out too', new URL(log[0]).searchParams.get('excluded_source') === 'ccmixter');
   log.length = 0;
   const arch = await lib.search('archive', 'field');
   check('archive: a search, then the item\'s file list', arch.length === 1 && log.length === 2 && log[1].includes('/metadata/netlabel-1'));
@@ -179,7 +181,7 @@ function fakeWeb(log) {
   check('tapping a song picks it and closes the screen', picks.length === 1 && picks[0].title === 'Morning Song' && !panel.opened);
   panel.open('vocals');
   await tick(); await tick();
-  check('Vocals lists the a cappella', panel.el.querySelector('.lib-title')?.textContent === 'Pell Song');
+  check('Vocals lists the a cappella', panel.el.querySelector('.lib-title')?.textContent === 'Morning Song');
   panel.open('phone');
   await tick();
   check('Phone in a browser: a button to pick songs', /Pick songs/.test(panel.el.querySelector('.lib-list button')?.textContent ?? ''));
@@ -196,16 +198,45 @@ function fakeWeb(log) {
   check('⬇ saves the song, says where, and marks it done', saved.length === 1 && saved[0].title === 'Morning Song'
     && /saved "Morning Song" to Music\/Dot face/.test(keeper.el.querySelector('.lib-note').textContent) && saveButton.textContent === '✓');
   check('without onSave there is no ⬇', !panel.el.querySelector('.lib-save'));
+  // ✂: a progress bar and ✕ in the row, the row locked, the screen stays open.
   const splits = [];
-  const splitter = createLibraryPanel({ library: lib, onPick: async () => {}, onSplit: async (t) => { splits.push(t); } });
+  let finish, progressOf;
+  const done = new Set();
+  const splitter = createLibraryPanel({ library: lib, onPick: async () => {}, hasVoice: (t) => done.has(t.id),
+    onSplit: (t, { onProgress, signal }) => new Promise((resolve, reject) => {
+      splits.push(t);
+      progressOf = onProgress;
+      finish = () => { done.add(t.id); resolve(); };
+      signal.addEventListener('abort', () => reject(Object.assign(new Error('stopped'), { name: 'AbortError' })));
+    }) });
   splitter.open('music');
   await tick(); await tick();
-  splitter.el.querySelector('.lib-split')?.click();
+  const rowOf = () => splitter.el.querySelector('.lib-list li');
+  rowOf().querySelector('.lib-split').click();
+  await tick();
+  progressOf({ stage: 'split', progress: 0.42 });
+  const bar = rowOf().querySelector('.lib-progress');
+  check('✂ splits in the row: a progress bar with its stage, the screen stays open', splits.length === 1 && splitter.opened && splitter.splitting
+    && bar?.querySelector('progress').value === 0.42 && /splitting 42%/.test(bar.textContent));
+  check('...the song is locked meanwhile (▶ ✂ ⬇ disabled)', [...rowOf().querySelectorAll('.lib-play, .lib-split')].every((b) => b.disabled));
+  splitter.el.querySelector('.lib-tabs button:nth-child(2)').click();
+  check('...and the list stays: no other tab while it runs', splitter.source === 'music' && /split is running/.test(splitter.el.querySelector('.lib-note').textContent));
+  bar.querySelector('button').click(); // ✕
   await tick(); await tick();
-  check('✂ hands the song to onSplit and closes the screen', splits.length === 1 && splits[0].title === 'Morning Song' && !splitter.opened);
+  check('✕ stops it: bar gone, row unlocked, "splitting stopped"', !rowOf().querySelector('.lib-progress') && !splitter.splitting
+    && !rowOf().querySelector('.lib-play').disabled && splitter.el.querySelector('.lib-note').textContent === 'splitting stopped');
+  rowOf().querySelector('.lib-split').click();
+  await tick();
+  finish();
+  await tick(); await tick();
+  check('a finished split marks the song ("voice split"), ✂ done, ▶ free again', /voice split/.test(rowOf().textContent)
+    && rowOf().querySelector('.lib-split').disabled && !rowOf().querySelector('.lib-play').disabled);
+  splitter.close(); splitter.open('music');
+  await tick(); await tick();
+  check('...and it stays marked after a new search', /voice split/.test(rowOf().textContent));
   splitter.open('vocals');
   await tick(); await tick();
-  check('no ✂ on a song that is only a voice already', splitter.el.querySelectorAll('.lib-list li').length === 1 && !splitter.el.querySelector('.lib-split'));
+  check('no ✂ on a song that is only a voice already', splitter.el.querySelectorAll('.lib-list li').length >= 1 && !splitter.el.querySelector('.lib-split'));
   splitter.dispose();
   keeper.dispose();
 

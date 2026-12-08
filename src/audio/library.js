@@ -9,8 +9,9 @@
 // Sources (SOURCES below):
 //   music    Openverse (api.openverse.org): Creative Commons music gathered
 //            from Jamendo, ccMixter, Wikimedia and others. No key needed.
-//   vocals   ccMixter a cappellas: the singing voice alone, so the mouth
-//            follows it without Split voice.
+//   vocals   a cappella songs (Openverse, ccMixter left out: its files only
+//            download in a browser that has visited the site, so they failed
+//            in the app): the singing voice alone, no Split voice needed.
 //   archive  Internet Archive items that carry a Creative Commons licence
 //            or public domain mark.
 //   samples  the songs that come with Dot face (media/samples.js), given
@@ -34,7 +35,7 @@
 export const SOURCES = [
   { id: 'samples', label: 'Built in', about: 'Songs that come with Dot face: they play without the internet' },
   { id: 'music', label: 'Free music', about: 'Creative Commons songs from Jamendo, ccMixter, Wikimedia and more (Openverse)' },
-  { id: 'vocals', label: 'Vocals', about: 'A cappella singing from ccMixter: the mouth follows it without Split voice' },
+  { id: 'vocals', label: 'Vocals', about: 'A cappella singing: the mouth follows it without Split voice' },
   { id: 'archive', label: 'Archive', about: 'Openly licensed and public domain recordings at the Internet Archive' },
   { id: 'phone', label: 'Phone', about: 'Songs on this phone' },
 ];
@@ -90,10 +91,10 @@ const SITE_NAMES = { jamendo: 'Jamendo', ccmixter: 'ccMixter', wikimedia_audio: 
   freesound: 'Freesound', europeana: 'Europeana', smithsonian: 'Smithsonian' };
 const siteName = (id) => SITE_NAMES[id] ?? id;
 
-export function fromOpenverse(json) {
+export function fromOpenverse(json, { source = 'music', voiceOnly = false } = {}) {
   return (json?.results ?? []).filter((r) => r?.url).map((r) => ({
     id: `openverse:${r.id}`,
-    source: 'music',
+    source,
     title: text(r.title) || 'Untitled',
     artist: text(r.creator),
     duration: r.duration ? r.duration / 1000 : null, // Openverse gives milliseconds
@@ -101,7 +102,7 @@ export function fromOpenverse(json) {
     page: r.foreign_landing_url || '',
     licence: { ...licence(r.license_url || `cc-${r.license}`, r.license_version), url: r.license_url || '' },
     via: [siteName(text(r.source || r.provider)), 'Openverse'].filter(Boolean).join(' / '),
-    voiceOnly: false,
+    voiceOnly,
   }));
 }
 
@@ -203,7 +204,6 @@ export function fromPhone(list, net) {
 // ---------- searching and loading ----------
 
 const OPENVERSE = 'https://api.openverse.org/v1/audio/';
-const CCMIXTER = 'https://ccmixter.org/api/query';
 const ARCHIVE = 'https://archive.org/advancedsearch.php';
 const ARCHIVE_META = 'https://archive.org/metadata/';
 
@@ -230,17 +230,16 @@ export function createLibrary({ fetch: get = globalThis.fetch?.bind(globalThis),
       const want = q.toLowerCase();
       return fromSamples(samples).filter((t) => !want || `${t.title} ${t.artist}`.toLowerCase().includes(want));
     }
-    if (source === 'music') {
-      const p = new URLSearchParams({ q: q || 'song', page_size: PAGE, page, category: 'music' });
+    if (source === 'music' || source === 'vocals') {
+      const vocals = source === 'vocals';
+      const words = vocals ? `${q} a cappella`.trim() : q || 'song';
+      const p = new URLSearchParams({ q: words, page_size: PAGE, page });
+      if (!vocals) p.set('category', 'music');
+      // ccMixter's files only download in a browser that has visited ccmixter.org.
+      p.set('excluded_source', 'ccmixter');
       // commercial + modification: CC0, public domain mark, BY, BY-SA only.
       if (free) p.set('license_type', 'commercial,modification');
-      return fromOpenverse(await json(`${OPENVERSE}?${p}`)).filter((t) => !free || t.licence.free);
-    }
-    if (source === 'vocals') {
-      const p = new URLSearchParams({ f: 'json', tags: 'acappella', limit: PAGE, offset: (page - 1) * PAGE, sort: 'rank' });
-      if (q) p.set('search', q);
-      if (free) p.set('lic', 'by'); // ccMixter's own filter: attribution only
-      return fromCcMixter(await json(`${CCMIXTER}?${p}`)).filter((t) => !free || t.licence.free);
+      return fromOpenverse(await json(`${OPENVERSE}?${p}`), { source, voiceOnly: vocals }).filter((t) => !free || t.licence.free);
     }
     if (source === 'archive') {
       const words = q ? `(${q}) AND ` : '';
