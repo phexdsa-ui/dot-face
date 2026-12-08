@@ -68,6 +68,7 @@ public class OverlayService extends Service {
     private static final long LONG_PRESS_MS = 500;
     private static final int MENU_FACE_MAX_DP = 180; // the face's width while the menu is open, at most
     private static final long MOVE_MS = 260;          // the jump to the middle and back
+    private static final long FOLD_MS = 170;          // the ring folding in before the window shrinks
 
     private WindowManager wm;
     private WindowManager.LayoutParams lp;
@@ -77,6 +78,7 @@ public class OverlayService extends Service {
     private String loadedUrl;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean menuOpen;
+    private boolean closing;         // the ring folds in, the window shrinks after
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
@@ -288,13 +290,16 @@ public class OverlayService extends Service {
         int sh = getResources().getDisplayMetrics().heightPixels;
         int side = Math.min(Math.min(sw, sh), dp(ringSide(faceDp)));
         web.evaluateJavascript("dotface.menu(true, " + faceDp + ")", null);
-        moveTo((sw - side) / 2, (sh - side) / 2, side, side, null);
+        // The ring pops out only once the window has grown, so no item is cut by its edge.
+        moveTo((sw - side) / 2, (sh - side) / 2, side, side, () -> {
+            if (web != null && menuOpen && !closing) web.evaluateJavascript("dotface.opened && dotface.opened()", null);
+        });
     }
 
     /** Room for the rings, in dp: as overlay.html places them (radius = face * 0.62 + 34;
      *  the games ring at 1.08 times that, with circles of 68). */
     private static int ringSide(int faceDp) {
-        return Math.round(2 * (1.08f * (faceDp * 0.62f + 34) + 34 + 8));
+        return Math.round(2 * (1.08f * (faceDp * 0.62f + 34) + 34 + 16)); // + room for the pop's overshoot
     }
 
     /** A game from the menu: the window fills the screen, then the page starts it. */
@@ -312,14 +317,21 @@ public class OverlayService extends Service {
 
     /** The page's ring is gone: the window goes back to where it was, then the face fills it again. */
     private void closeMenu() {
-        if (!menuOpen || frame == null) return;
+        if (!menuOpen || frame == null || closing) return;
+        closing = true;
+        // First the ring folds in (0.15 s in overlay.html), then the window
+        // shrinks: shrinking at once would cut the items still on their way.
         web.evaluateJavascript("dotface.closing()", null);
-        int[] b = beforeMenu;
-        moveTo(b[0], b[1], b[2], b[3], () -> {
-            menuOpen = false;
-            if (web != null) web.evaluateJavascript("dotface.menu(false)", null);
-            applySettings(); // in case they changed meanwhile
-        });
+        main.postDelayed(() -> {
+            if (frame == null || !menuOpen) { closing = false; return; }
+            int[] b = beforeMenu;
+            moveTo(b[0], b[1], b[2], b[3], () -> {
+                menuOpen = false;
+                closing = false;
+                if (web != null) web.evaluateJavascript("dotface.menu(false)", null);
+                applySettings(); // in case they changed meanwhile
+            });
+        }, FOLD_MS);
     }
 
     /** Animates the window to a place and size. */
