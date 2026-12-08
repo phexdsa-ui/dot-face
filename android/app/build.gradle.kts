@@ -36,7 +36,10 @@ android {
         applicationId = "com.phex.dotface"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // The repo was re-created on 2026-12-08 and its run numbers restarted,
+        // so add 10000: Android refuses an update with a lower versionCode
+        // than the installed app (it says the package is invalid).
+        versionCode = 10000 + (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
