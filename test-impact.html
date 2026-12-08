@@ -342,6 +342,21 @@ const offHome = (f, i) => Math.hypot(
 }
 
 {
+  // The tracker: a quick still tap hits; a turn, a press or a slow lift does not.
+  const settings = createConfig().impact.touch;
+  const gesture = (moves, liftAt) => {
+    const t = createThrowTracker(settings);
+    t.down(1, 0.5, 0.5, 0);
+    for (const [x, time] of moves) t.move(1, x, 0.5, time);
+    t.hold(liftAt);
+    return t.tap(1, liftAt);
+  };
+  check(gesture([[0.505, 0.05]], 0.12)?.x === 0.5, 'a quick tap is a hit, where the finger touched down');
+  check(gesture([[0.53, 0.1], [0.58, 0.2], [0.62, 0.25]], 0.28) === null, 'a finger that moved to turn the face never hits it');
+  check(gesture([], 0.5) === null, 'a finger held still presses, and does not hit on lifting');
+}
+
+{
   // The tracker: a still finger becomes a press; a throw never does.
   const settings = createConfig().impact.touch;
   const t = createThrowTracker(settings);
@@ -557,7 +572,7 @@ core.use({
   afterRender() {
     const o = rig.body?.offset ?? [0, 0, 0];
     status.textContent =
-      `tap hits, fast drag nudges, slow drag turns, hold to press\n` +
+      `tap hits, drag turns, fast drag nudges, hold to press\n` +
       `head ${o.map((v) => v.toFixed(2)).join(' ')}\n` +
       `${last}\n${feeling ? `feels ${feeling}` : ''}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
   },
