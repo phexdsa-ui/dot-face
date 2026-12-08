@@ -1,6 +1,6 @@
 # Third-party notices
 
-dot-face bundles no third-party code. The webcam plugin
+dot-face bundles no third-party code. It bundles two fonts (see Fonts below). The webcam plugin
 (`src/plugins/facetrack.js`) and the voice splitter (`src/audio/split.js`)
 load these at runtime, from their own hosts:
 
@@ -30,6 +30,17 @@ Listen's AI voice filter (`VoiceModel.java`):
 
 The build makes the model take short windows (`android/tools/free-frames.py`);
 the weights are not changed.
+
+## Fonts
+
+The mini-games (`games/kit.js`) use two fonts kept in `media/fonts/`, each
+with its license file next to it. Both are under the SIL Open Font License 1.1
+(https://openfontlicense.org), from github.com/google/fonts:
+
+| Font | File | Copyright |
+| --- | --- | --- |
+| Bungee | `Bungee-Regular.ttf` | 2023 The Bungee Project Authors |
+| Fredoka | `Fredoka.ttf` (variable) | 2016 The Fredoka Project Authors |
 
 ## Data taken into the repository
 
