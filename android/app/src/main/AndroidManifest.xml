@@ -21,7 +21,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
-        android:label="Dot face"
+        android:label="Pointella"
         android:icon="@drawable/ic_face"
         android:roundIcon="@drawable/ic_face"
         android:hardwareAccelerated="true"
@@ -42,7 +42,7 @@
         <activity
             android:name=".SingActivity"
             android:exported="false"
-            android:label="Dot face singer"
+            android:label="Pointella singer"
             android:taskAffinity="com.phex.dotface.singer"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

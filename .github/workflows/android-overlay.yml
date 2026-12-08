@@ -1,6 +1,6 @@
 # Builds the Android overlay app (android/) and puts the APK where a phone
 # can download it:
-#   main     -> release "overlay" (Dot face overlay)
+#   main     -> release "overlay" (Pointella overlay)
 #   branches -> pre-release "preview-<branch>" (one per branch, replaced on
 #               every build of that branch; claude/ is left out of the name),
 #               so two branches building at once never overwrite each other
@@ -88,11 +88,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            TAG=overlay; TITLE="Dot face overlay"; PRE=""
+            TAG=overlay; TITLE="Pointella overlay"; PRE=""
           else
-            SLUG=$(echo "${GITHUB_REF_NAME#claude/}" | tr -c 'A-Za-z0-9._\n-' '-'); TAG="preview-${SLUG}"; TITLE="Dot face overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
+            SLUG=$(echo "${GITHUB_REF_NAME#claude/}" | tr -c 'A-Za-z0-9._\n-' '-'); TAG="preview-${SLUG}"; TITLE="Pointella overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
           fi
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" dot-face-overlay.apk $PRE --latest=false \
             --target "$GITHUB_SHA" --title "$TITLE" \
-            --notes "Built from ${GITHUB_SHA::7}. On the phone: download dot-face-overlay.apk, open it and allow installing from this source. Then open Dot face, tap Start and allow \"display over other apps\"."
+            --notes "Built from ${GITHUB_SHA::7}. On the phone: download dot-face-overlay.apk, open it and allow installing from this source. Then open Pointella, tap Start and allow \"display over other apps\"."
