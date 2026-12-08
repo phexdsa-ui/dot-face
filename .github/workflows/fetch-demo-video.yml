@@ -1,7 +1,7 @@
 # One-off helper: fetches a demo video shared on Google Drive (anyone with the
 # link), makes a small web version and publishes both sizes as a pre-release
 # "demo-video", so the start page and the projects site can use the small one.
-# Runs on pushes to claude/demo-video only. Delete once done.
+# Runs on pushes to claude/demo-video only (that change this file). Delete once done.
 name: Fetch demo video
 
 on:
