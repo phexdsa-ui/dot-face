@@ -46,7 +46,7 @@ final class SingerOverlay {
     static final long HOLD_MS = 800;   // longer than the page's own press (0.45 s)
 
     interface Host {
-        boolean cameraAllowed();
+        boolean pageMay(String resource); // camera or microphone, as the floater may
         void singerOverlayClosed();
         void quit(); // Close in the floater's ring: the whole app ends
     }
@@ -89,9 +89,11 @@ final class SingerOverlay {
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
                 for (String r : request.getResources()) {
-                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) || !host.cameraAllowed()) {
+                    if (!host.pageMay(r)) {
                         request.deny();
-                        main.post(() -> toast("Allow the camera with Me in the floater's menu first"));
+                        main.post(() -> toast(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
+                                ? "Allow the microphone with Action › Mic in the floater's menu first"
+                                : "Allow the camera with Me in the floater's menu first"));
                         return;
                     }
                 }

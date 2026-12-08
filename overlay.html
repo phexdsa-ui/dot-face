@@ -20,7 +20,7 @@
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Action (Sing the sample song lip
-  synced; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
+  synced; Mic, the mouth follows your own voice; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
   Over apps, see-through above every app; its Float button folds it into a face-only floater, a long press opens it again;
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
@@ -44,7 +44,7 @@
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
-    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
+    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
                   Android.game(name), Android.gameOver(),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music)
@@ -161,7 +161,7 @@ core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHE
 // while after an expression was picked in the menu.
 let menuOpen = false;
 let holdMood = 0; // seconds left before the drift may change the mood again
-const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false };
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false, mic: false };
 const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
@@ -193,6 +193,7 @@ function sleep(on) {
   state.sleeping = on;
   if (on) {
     stopSinging();
+    if (state.mic) mic(false);
     if (state.me) me(false);
     if (state.wandering) wander(false);
     setFace('neutral', 1, 0);
@@ -219,6 +220,22 @@ function sing(on) {
   state.singing = true;
   setFace('joy', 0.5, 1e9); // held while singing
 }
+// ---------- mic: the mouth follows your own voice ----------
+// The app has to own the microphone permission first (Android.mic() opens the
+// app to ask, once). While it listens the camera leaves the mouth to the voice.
+function mic(on) {
+  if (!on) { core.events.emit('lipsync:mic', { on: false }); return; }
+  if (app?.mic && !app.mic()) return; // the app is asking; tap Mic again after
+  sleep(false);
+  stopSinging();
+  core.events.emit('lipsync:mic', { on: true });
+}
+core.events.on('lipsync:status', ({ state: s, source }) => {
+  state.mic = s === 'listening' && source === 'mic';
+  core.events.emit('facetrack:mouth', { on: !state.mic });
+  if (s === 'error' && !state.singing) app?.toast?.('The microphone did not open');
+});
+
 function stopSinging() {
   if (!state.singing) return;
   state.singing = false;
@@ -280,6 +297,7 @@ async function myFace() {
 // from the music library work; until the app has it, the plain singer opens).
 function openSinger(overApps = false, what = '') {
   if (state.me) me(false);
+  if (state.mic) mic(false); // the singer opens its own
   stopSinging();
   sleep(false);
   if (overApps && app?.singerOverlay) app.singerOverlay();
@@ -427,6 +445,7 @@ const RINGS = {
   ],
   action: [
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
+    { icon: () => (state.mic ? '🔇' : '🎙️'), label: () => (state.mic ? 'Mic off' : 'Mic'), act: () => mic(!state.mic) },
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
     back,

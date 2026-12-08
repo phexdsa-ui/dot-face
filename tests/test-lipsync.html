@@ -227,6 +227,7 @@ import { addFullscreenButton } from '../ui/fullscreen-button.js';
       createChannelSplitter: () => node('splitter'),
       createAnalyser: () => node('analyser', { frequencyBinCount: 1024 }),
       createMediaElementSource: () => node('source'),
+      createMediaStreamSource: (stream) => node('mic', { mediaStream: stream }),
     });
     const c4 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
     c4.use(lipsync, { audioContext: fakeContext });
@@ -248,6 +249,39 @@ import { addFullscreenButton } from '../ui/fullscreen-button.js';
     check(`...while both analysers take the song before that gain (${heard.length} reached), so the mouth does not shrink with the volume`,
       heard.length === 2 && afterVolume.length === 0);
     c4.dispose();
+
+    // lipsync:mic: the microphone is analysed (both analysers), never sent to the speakers, and let go again.
+    edges.length = 0;
+    let opened = 0;
+    const tracks = [];
+    const openMic = async () => {
+      opened++;
+      const track = { stopped: false, stop() { this.stopped = true; } };
+      tracks.push(track);
+      return { getTracks: () => [track] };
+    };
+    const c5 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c5.use(lipsync, { audioContext: fakeContext, openMic });
+    const said = [];
+    c5.events.on('lipsync:status', (e) => said.push(e));
+    c5.events.emit('lipsync:mic', { on: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const mic = edges.find(([from]) => from.kind === 'mic')?.[0];
+    const micHeard = mic ? [...reach(mic)] : [];
+    check('mic: lipsync:mic opens the microphone and says listening, source mic',
+      opened === 1 && said.at(-1)?.state === 'listening' && said.at(-1)?.source === 'mic');
+    check('...both analysers hear it and nothing of it reaches the speakers',
+      micHeard.filter((n) => n.kind === 'analyser').length === 2 && !micHeard.includes(fakeContext.destination));
+    c5.events.emit('lipsync:mic', { on: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    check('...a second lipsync:mic opens no second microphone', opened === 1);
+    c5.events.emit('lipsync:mic', { on: false });
+    check('...lipsync:mic off lets the microphone go and says stopped', tracks[0].stopped && said.at(-1)?.state === 'stopped');
+    c5.events.emit('lipsync:mic', { on: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    c5.events.emit('lipsync:play', { element: new Audio() });
+    check('...a song played after it lets the microphone go too', opened === 2 && tracks[1].stopped && said.at(-1)?.source === undefined);
+    c5.dispose();
   }
 
   lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);

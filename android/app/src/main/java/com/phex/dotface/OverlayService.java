@@ -83,6 +83,7 @@ public class OverlayService extends Service {
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
+    private boolean micType;         // ... and with the microphone type
     private boolean away;            // hidden while the singer (SingActivity or SingerOverlay) is open
     private SingerOverlay singerOverlay; // the singer over every app (Singer › Over apps)
 
@@ -150,20 +151,23 @@ public class OverlayService extends Service {
                 .addAction(new Notification.Action.Builder(null, "Close", close).build())
                 .setOngoing(true)
                 .build();
+        // The camera and microphone types only once they are allowed. They count
+        // only when this runs while the app's screen is in front (MainActivity
+        // starts the service again after one was allowed).
+        int media = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (cameraAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            if (micAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
         if (Build.VERSION.SDK_INT >= 34) {
-            // The camera type only once the camera is allowed. It counts only
-            // when this runs while the app's screen is in front (MainActivity
-            // starts the service again after the camera was allowed).
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
-            if (cameraAllowed()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-            startForeground(NOTE_ID, note, types);
-            cameraType = (types & ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0;
-        } else if (Build.VERSION.SDK_INT >= 30 && cameraAllowed()) {
-            startForeground(NOTE_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
-            cameraType = true;
+            startForeground(NOTE_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE | media);
+        } else if (media != 0) {
+            startForeground(NOTE_ID, note, media);
         } else {
             startForeground(NOTE_ID, note);
         }
+        cameraType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0;
+        micType = (media & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0;
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -171,9 +175,7 @@ public class OverlayService extends Service {
         prefs = new Prefs(this);
         wm = getSystemService(WindowManager.class);
         singerOverlay = new SingerOverlay(this, wm, new SingerOverlay.Host() {
-            @Override public boolean cameraAllowed() {
-                return OverlayService.this.cameraAllowed() && (Build.VERSION.SDK_INT < 30 || cameraType);
-            }
+            @Override public boolean pageMay(String resource) { return OverlayService.this.pageMay(resource); }
             @Override public void singerOverlayClosed() { comeBack(); }
             @Override public void quit() { stopSelf(); }
         });
@@ -208,10 +210,10 @@ public class OverlayService extends Service {
                 .addPathHandler("/assets/", this::asset)
                 .build();
         web.setWebChromeClient(new WebChromeClient() {
-            // The page's camera (Me in the menu): only with the app's own permission.
+            // The page's camera (Me) and microphone (Mic): only with the app's own permission.
             @Override public void onPermissionRequest(PermissionRequest request) {
                 for (String r : request.getResources()) {
-                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) || !cameraAllowed()) {
+                    if (!pageMay(r)) {
                         request.deny();
                         return;
                     }
@@ -266,6 +268,18 @@ public class OverlayService extends Service {
 
     private boolean cameraAllowed() {
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean micAllowed() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** May a page here use this WebView resource now (camera or microphone)? */
+    private boolean pageMay(String resource) {
+        boolean old = Build.VERSION.SDK_INT < 30;
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return cameraAllowed() && (old || cameraType);
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return micAllowed() && (old || micType);
+        return false;
     }
 
     private void load() {
@@ -575,13 +589,26 @@ public class OverlayService extends Service {
         }
         /** True if the camera may be used now; else asks for it in the app and says false. */
         @JavascriptInterface public boolean camera() {
-            if (cameraAllowed() && (Build.VERSION.SDK_INT < 30 || cameraType)) return true;
+            if (pageMay(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) return true;
             main.post(() -> {
                 Toast.makeText(OverlayService.this, "Allow the camera, then hold the face and tap Me again",
                         Toast.LENGTH_LONG).show();
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         .putExtra(MainActivity.EXTRA_ASK_CAMERA, true));
+                closeMenu();
+            });
+            return false;
+        }
+        /** True if the microphone may be used now; else asks for it in the app and says false. */
+        @JavascriptInterface public boolean mic() {
+            if (pageMay(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return true;
+            main.post(() -> {
+                Toast.makeText(OverlayService.this, "Allow the microphone, then hold the face and tap Mic again",
+                        Toast.LENGTH_LONG).show();
+                startActivity(new Intent(OverlayService.this, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(MainActivity.EXTRA_ASK_MIC, true));
                 closeMenu();
             });
             return false;
