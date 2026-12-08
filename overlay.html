@@ -17,7 +17,9 @@
   outside the ring to close it. Left alone, the face looks around and drifts
   between moods.
 
-  The menu: Mood (a second ring with every expression), Me (the front
+  The menu: Games (the ring moves one layer in and the games pop out
+  around it; Pool: the table fills the screen and the face is the cue
+  ball), Mood (a second ring with every expression), Me (the front
   camera: the face copies yours, mirrored), My face (the dots take your
   shape and colours from one picture, taken with the capture guide; Plain
   goes back), Sing (the sample
@@ -38,7 +40,9 @@
                   dotface.walk(vx)               while wandering: -1 (going left) .. 1 (right)
                   dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
+                  dotface.gameStart(name)        the window fills the screen: start that game (games/)
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
+                  Android.game(name), Android.gameOver(),
                   Android.wander(on), Android.setDarkness(percent)
   In a plain browser the page does all of it itself.
 -->
@@ -52,13 +56,18 @@
   canvas#c { width: 100%; height: 100%; display: block; }
   #menu { position: fixed; inset: 0; pointer-events: none; }
   #menu button {
-    position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; padding: 0;
+    position: absolute; width: var(--s, 58px); height: var(--s, 58px);
+    margin: calc(var(--s, 58px) / -2) 0 0 calc(var(--s, 58px) / -2); padding: 0;
     border-radius: 50%; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.82);
     color: #cde; font: 10px/1.15 system-ui, sans-serif; pointer-events: none;
     opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2);
     transition: transform 0.28s cubic-bezier(.3, 1.5, .6, 1), opacity 0.2s;
   }
   #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
+  #menu button.small b { font-size: 15px; line-height: 18px; }
+  #menu button:not(.small) b:only-child { font-size: 30px; }
+  html.game #menu { display: none; }
+  html.game #face { pointer-events: none; }
   html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
   #menu button:active { background: #6af; color: #000; }
 </style>
@@ -81,6 +90,7 @@ import lipsync from './src/plugins/lipsync.js';
 import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
 import person from './src/plugins/person.js';
 import { createCaptureGuide } from './capture-guide.js';
+import { createPool } from './games/pool.js';
 import { SAMPLES } from './media/samples.js';
 
 const q = new URLSearchParams(location.search);
@@ -252,6 +262,56 @@ async function myFace() {
   closeMenu();
 }
 
+// ---------- games ----------
+// The app first makes its window fill the screen (Android.game), then calls
+// dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
+const GAMES = { pool: createPool };
+let game = null;
+const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
+const bump = (side, strength) => {
+  const [u, v] = sideAt[side] ?? [0.5, 0.5];
+  core.events.emit('touch:kick', { u, v, tap: true, strength: Math.max(0.25, strength) });
+};
+function startGame(name) {
+  sleep(false);
+  stopSinging();
+  if (state.wandering) wander(false);
+  root.classList.remove('open');
+  if (app) app.game(name); else dotface.gameStart(name);
+}
+function gameStart(name) {
+  const make = GAMES[name];
+  if (!make || game) return;
+  root.classList.remove('menu', 'open');
+  root.classList.add('game');
+  game = make({
+    host: document.body,
+    face: document.getElementById('face'),
+    events: {
+      hit: bump,
+      wall: bump,
+      pocket: (isCue) => (isCue ? core.events.emit('touch:kick', { u: 0.5, v: 0.4, tap: true, strength: 1 }) : setFace('joy', 0.9, 2.5)),
+      won: () => setFace('joy', 1, 8),
+      rolled: (vx) => { state.walkX = vx; },
+      exit: endGame,
+    },
+  });
+}
+function endGame() {
+  if (!game) return;
+  game.stop();
+  game = null;
+  state.walkX = 0;
+  root.classList.remove('game');
+  if (app) {
+    root.classList.add('menu'); // the face back in the middle while the window shrinks
+    closingMenu = false;
+    closeMenu();
+  } else {
+    dotface.menu(false);
+  }
+}
+
 // ---------- wander (the app moves the window) ----------
 function wander(on) {
   state.wandering = on && !!app?.wander;
@@ -310,6 +370,7 @@ const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); s
 const RINGS = {
   main: [
     { icon: '🎭', label: 'Mood', ring: 'moods' },
+    { icon: '🎮', label: 'Games', ring: 'games' },
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
     { icon: () => (state.person ? '😶' : '🙂'), label: () => (state.person ? 'Plain' : 'My face'),
       act: () => (state.person ? (core.events.emit('person:reset'), closeMenu()) : myFace()), stay: true },
@@ -320,6 +381,10 @@ const RINGS = {
     { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true },
+  ],
+  // Games: each starts with act; keepOpen, as the game takes over the window.
+  games: [
+    { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
   ],
   moods: [
     mood('😊', 'Happy', 'joy'),
@@ -337,43 +402,59 @@ const value = (v) => (typeof v === 'function' ? v() : v);
 const menuEl = document.getElementById('menu');
 
 let ringFace = 0;
+// One ring, or two: with Games the main ring moves one layer in, much
+// smaller and icons only, and the games pop out around it as big circles.
+const LAYERS = {
+  games: [
+    { ring: 'main', scale: 0.62, size: 34, small: true },
+    { ring: 'games', scale: 1.08, size: 68 },
+  ],
+};
 function layoutRing(faceWidth, name = 'main') {
   ringFace = faceWidth;
   menuEl.textContent = '';
-  const ITEMS = RINGS[name].filter((item) => !item.app || app);
   const W = innerWidth, H = innerHeight;
   // Just outside the face. The app makes its window big enough for this
   // (OverlayService.ringSide); in a browser it stays inside the window.
   let r = faceWidth * 0.62 + 34;
-  if (!app) r = Math.min(r, Math.min(W, H) / 2 - 32);
-  ITEMS.forEach((item, i) => {
-    const a = -Math.PI / 2 + (i / ITEMS.length) * Math.PI * 2;
-    const x = r * Math.cos(a), y = r * Math.sin(a); // from the middle, which stays put while the app's window grows
-    const b = document.createElement('button');
-    const paint = () => { b.innerHTML = `<b>${value(item.icon)}</b>${value(item.label)}`; };
-    paint();
-    b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
-    b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
-    b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
-    b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
-    b.style.transitionDelay = `${(app ? 180 : 0) + i * 25}ms`; // in the app, once the window has grown
-    b.addEventListener('pointerup', (e) => {
-      e.stopPropagation();
-      if (downOn !== b) return; // the finger that opened the menu lifting over a button
-      if (item.ring) { // swap rings: the buttons fold in and pop out again
-        root.classList.remove('open');
-        setTimeout(() => {
-          layoutRing(ringFace, item.ring);
-          requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
-        }, 120);
-        return;
-      }
-      item.act();
-      if (item.stay) paint();
-      else closeMenu();
+  if (!app) r = Math.min(r, Math.min(W, H) / 2 - 36);
+  const layers = LAYERS[name] ?? [{ ring: name, scale: 1, size: 58 }];
+  let n = 0;
+  for (const layer of layers) {
+    const items = RINGS[layer.ring].filter((item) => !item.app || app);
+    const rr = r * layer.scale;
+    items.forEach((item, i) => {
+      // A lone item sits at the top; more spread around the ring.
+      const a = -Math.PI / 2 + (i / items.length) * Math.PI * 2 + (layer.small ? Math.PI / items.length : 0);
+      const x = rr * Math.cos(a), y = rr * Math.sin(a); // from the middle, which stays put while the app's window grows
+      const b = document.createElement('button');
+      if (layer.small) b.classList.add('small');
+      b.style.setProperty('--s', `${layer.size}px`);
+      const paint = () => { b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`; };
+      paint();
+      b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
+      b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
+      b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
+      b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
+      b.style.transitionDelay = `${(app ? 180 : 0) + n++ * 25}ms`; // in the app, once the window has grown
+      b.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        if (downOn !== b) return; // the finger that opened the menu lifting over a button
+        if (item.ring) { // swap rings: the buttons fold in and pop out again
+          root.classList.remove('open');
+          setTimeout(() => {
+            layoutRing(ringFace, item.ring === name ? 'main' : item.ring); // Games again: back
+            requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+          }, 120);
+          return;
+        }
+        item.act();
+        if (item.stay) paint();
+        else if (!item.keepOpen) closeMenu();
+      });
+      menuEl.append(b);
     });
-    menuEl.append(b);
-  });
+  }
 }
 
 const dotface = {
@@ -393,6 +474,7 @@ const dotface = {
     }
   },
   closing() { root.classList.remove('open'); },
+  gameStart,
   // The app threw the window: vx, vy in screen short sides a second (y down).
   kick(vx, vy) {
     if (state.sleeping) sleep(false);
@@ -414,7 +496,7 @@ function closeMenu() {
   if (!menuOpen || closingMenu) return;
   closingMenu = true;
   if (guide.active) guide.close(); // a tap outside the window
-  if (app) { dotface.closing(); app.closeMenu(); } // the app calls menu(false) once the window is back
+  if (app) { dotface.closing(); (game ? app.gameOver() : app.closeMenu()); } // the app calls menu(false) once the window is back
   else dotface.menu(false);
 }
 
@@ -453,7 +535,7 @@ canvas.addEventListener('pointerup', (e) => {
   press = null;
 });
 // Anywhere else (off the face and off the buttons) closes the menu.
-addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas && !guide.active) closeMenu(); });
+addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas && !guide.active && !game) closeMenu(); });
 
 core.start();
 </script>

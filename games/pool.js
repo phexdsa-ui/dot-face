@@ -1,0 +1,311 @@
+// Pool for the floating face (overlay.html): the table is the whole screen,
+// see-through, and the dot face is the cue ball. Pull back from the face and
+// let go to shoot. Pocket every ball to win. The face feels every bump.
+//
+//   const game = createPool({ host, face, events });
+//   game.stop();
+//
+// host:   element the game fills (it adds its own canvas and buttons)
+// face:   the element holding the dot face; the game moves it with the cue
+//         ball and sizes it (CSS left, top, width, height), so leave its
+//         layout to the game while it runs
+// events: { hit(side, strength), wall(edge, strength), pocket(cue), rolled(vx),
+//           won(), exit() }, all optional. side/edge: 'left' | 'right' | 'top' | 'bottom',
+//         strength 0..1; rolled(vx): the cue ball's sideways speed, -1..1.
+
+const COLORS = ['#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c', '#111',
+  '#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c'];
+const STRIPES = [false, false, false, false, false, false, false, false, true, true, true, true, true, true, true];
+
+export function createPool({ host, face, events = {} }) {
+  const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const canvas = document.createElement('canvas');
+  Object.assign(canvas.style, { position: 'fixed', left: '0', top: '0', width: '100%', height: '100%', touchAction: 'none' });
+  const bar = document.createElement('div');
+  Object.assign(bar.style, { position: 'fixed', right: '10px', top: '10px', display: 'flex', gap: '8px', zIndex: '5' });
+  const button = (text, act) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    Object.assign(b.style, {
+      width: '42px', height: '42px', borderRadius: '50%', border: '1px solid #6af8',
+      background: 'rgba(8, 14, 28, 0.8)', color: '#cde', font: '18px system-ui',
+    });
+    b.addEventListener('pointerup', (e) => { e.stopPropagation(); act(); });
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    return b;
+  };
+  bar.append(button('↺', () => rack()), button('✕', () => events.exit?.()));
+  host.append(canvas, bar);
+  const g = canvas.getContext('2d');
+
+  let W = 0, H = 0, R = 10, RC = 15, POCKET = 20, RAIL = 12;
+  let balls = [];     // { x, y, vx, vy, r, color, stripe, n, cue, sunk, fade }
+  let cue = null;
+  let aim = null;     // { x, y } of the finger while pulling back
+  let shots = 0;
+  let won = false;
+  let lastHit = 0;
+  let raf = 0;
+  let last = performance.now();
+  let scratchAt = 0;
+
+  const pockets = () => {
+    const m = RAIL;
+    return [[m, m], [W - m, m], [m, H / 2], [W - m, H / 2], [m, H - m], [W - m, H - m]];
+  };
+
+  function size() {
+    W = innerWidth; H = innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    R = Math.max(9, Math.min(W, H) * 0.042);
+    RC = R * 1.8; // the face is bigger than the balls
+    POCKET = R * 1.9;
+    RAIL = Math.max(8, R * 0.7);
+  }
+
+  function rack() {
+    size();
+    balls = [];
+    won = false;
+    shots = 0;
+    // A triangle of 15 in the top third, the 8 (black) in the middle.
+    const order = [0, 9, 1, 10, 7, 2, 11, 3, 12, 4, 13, 5, 14, 6, 8];
+    const top = H * 0.33;
+    let k = 0;
+    for (let row = 0; row < 5; row++) {
+      for (let i = 0; i <= row; i++) {
+        const n = order[k++];
+        balls.push({
+          x: W / 2 + (i - row / 2) * R * 2.02, y: top - row * R * 1.75, vx: 0, vy: 0, r: R,
+          color: COLORS[n], stripe: STRIPES[n], n: n + 1, sunk: false, fade: 1,
+        });
+      }
+    }
+    cue = { x: W / 2, y: H * 0.72, vx: 0, vy: 0, r: RC, cue: true, sunk: false, fade: 1 };
+    balls.push(cue);
+    placeFace();
+  }
+
+  function placeFace() {
+    const w = RC * 2.6, h = w * 1.25;
+    const k = cue.sunk ? Math.max(0.2, cue.fade) : 1;
+    Object.assign(face.style, {
+      position: 'fixed', width: `${w}px`, height: `${h}px`,
+      left: `${cue.x - w / 2}px`, top: `${cue.y - h / 2}px`,
+      transform: `scale(${k.toFixed(3)})`, opacity: String(cue.sunk ? cue.fade : 1),
+    });
+  }
+
+  const moving = () => balls.some((b) => !b.sunk && Math.hypot(b.vx, b.vy) > 0);
+
+  // ---------- physics ----------
+  function step(dt) {
+    const sub = 4;
+    const h = dt / sub;
+    for (let s = 0; s < sub; s++) {
+      for (const b of balls) {
+        if (b.sunk) continue;
+        b.x += b.vx * h; b.y += b.vy * h;
+        // Rolling friction: some of the speed, and a little more.
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > 0) {
+          const ns = Math.max(0, sp * Math.exp(-0.55 * h) - R * 3 * h);
+          b.vx *= ns / sp; b.vy *= ns / sp;
+          if (ns < R * 0.15) { b.vx = 0; b.vy = 0; }
+        }
+        // Pockets first, so a ball near one drops instead of bouncing.
+        for (const [px, py] of pockets()) {
+          if (Math.hypot(b.x - px, b.y - py) < POCKET * 0.85) { sink(b, px, py); break; }
+        }
+        if (b.sunk) continue;
+        // Rails.
+        const lo = RAIL + b.r;
+        if (b.x < lo) { b.x = lo; bounce(b, 'x', 'left'); }
+        if (b.x > W - lo) { b.x = W - lo; bounce(b, 'x', 'right'); }
+        if (b.y < lo) { b.y = lo; bounce(b, 'y', 'top'); }
+        if (b.y > H - lo) { b.y = H - lo; bounce(b, 'y', 'bottom'); }
+      }
+      // Ball on ball: elastic, masses as area.
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        if (a.sunk) continue;
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j];
+          if (b.sunk) continue;
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const d = Math.hypot(dx, dy), min = a.r + b.r;
+          if (d >= min || d === 0) continue;
+          const nx = dx / d, ny = dy / d;
+          const ma = a.r * a.r, mb = b.r * b.r;
+          const push = (min - d) / (ma + mb);
+          a.x -= nx * push * mb; a.y -= ny * push * mb;
+          b.x += nx * push * ma; b.y += ny * push * ma;
+          const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+          if (rel <= 0) continue;
+          const imp = (2 * rel) / (ma + mb) * 0.96;
+          a.vx -= imp * mb * nx; a.vy -= imp * mb * ny;
+          b.vx += imp * ma * nx; b.vy += imp * ma * ny;
+          if (a.cue || b.cue) {
+            // The face is hit on the side facing the ball.
+            const [ox, oy] = a.cue ? [nx, ny] : [-nx, -ny];
+            const side = Math.abs(ox) > Math.abs(oy) ? (ox > 0 ? 'right' : 'left') : (oy > 0 ? 'bottom' : 'top');
+            feel(() => events.hit?.(side, Math.min(1, rel / (R * 60))));
+          }
+        }
+      }
+    }
+  }
+
+  function bounce(b, axis, edge) {
+    const v = axis === 'x' ? 'vx' : 'vy';
+    const speed = Math.abs(b[v]);
+    b[v] = -b[v] * 0.78;
+    if (b.cue && speed > R * 6) feel(() => events.wall?.(edge, Math.min(1, speed / (R * 60))));
+  }
+
+  // At most a few reactions a second, so the face is not flooded.
+  function feel(fn) {
+    const now = performance.now();
+    if (now - lastHit < 140) return;
+    lastHit = now;
+    fn();
+  }
+
+  function sink(b, px, py) {
+    b.sunk = true;
+    b.vx = (px - b.x) * 4; b.vy = (py - b.y) * 4; // slides into the hole
+    b.fade = 1;
+    if (b.cue) {
+      events.pocket?.(true);
+      scratchAt = performance.now() + 1200;
+    } else {
+      events.pocket?.(false);
+      if (balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); }
+    }
+  }
+
+  // ---------- touch: pull back from the face, let go to shoot ----------
+  const maxPull = () => Math.min(W, H) * 0.35;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (cue.sunk || moving()) return;
+    if (Math.hypot(e.clientX - cue.x, e.clientY - cue.y) > RC * 3) return;
+    aim = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture?.(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => { if (aim) { aim.x = e.clientX; aim.y = e.clientY; } });
+  const release = (e, shoot) => {
+    if (!aim) return;
+    const dx = cue.x - aim.x, dy = cue.y - aim.y;
+    const pull = Math.min(Math.hypot(dx, dy), maxPull());
+    aim = null;
+    if (!shoot || pull < RC * 0.6) return;
+    const power = pull / maxPull();
+    const speed = power * R * 85;
+    const d = Math.hypot(dx, dy);
+    cue.vx = (dx / d) * speed; cue.vy = (dy / d) * speed;
+    shots++;
+  };
+  canvas.addEventListener('pointerup', (e) => { e.stopPropagation(); release(e, true); });
+  canvas.addEventListener('pointercancel', (e) => release(e, false));
+
+  // ---------- drawing ----------
+  function draw() {
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    // A see-through felt, a rail and the pockets.
+    g.fillStyle = 'rgba(0, 70, 40, 0.28)';
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(120, 220, 160, 0.5)';
+    g.lineWidth = 2;
+    g.strokeRect(RAIL, RAIL, W - 2 * RAIL, H - 2 * RAIL);
+    for (const [px, py] of pockets()) {
+      g.fillStyle = 'rgba(0, 0, 0, 0.85)';
+      g.beginPath(); g.arc(px, py, POCKET, 0, Math.PI * 2); g.fill();
+    }
+    // The aim: a line where the cue ball goes, longer with more pull.
+    if (aim) {
+      const dx = cue.x - aim.x, dy = cue.y - aim.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const pull = Math.min(d, maxPull());
+      const len = RC + pull * 2.2;
+      g.setLineDash([6, 6]);
+      g.strokeStyle = `rgba(255, 255, 255, ${0.4 + 0.5 * pull / maxPull()})`;
+      g.lineWidth = 2;
+      g.beginPath(); g.moveTo(cue.x, cue.y); g.lineTo(cue.x + (dx / d) * len, cue.y + (dy / d) * len); g.stroke();
+      g.setLineDash([]);
+      g.strokeStyle = 'rgba(255, 200, 120, 0.8)';
+      g.lineWidth = 4;
+      g.beginPath(); g.moveTo(cue.x - (dx / d) * RC, cue.y - (dy / d) * RC);
+      g.lineTo(cue.x - (dx / d) * (RC + pull), cue.y - (dy / d) * (RC + pull)); g.stroke();
+    }
+    for (const b of balls) {
+      if (b.cue) continue;
+      if (b.sunk && b.fade <= 0) continue;
+      const r = b.r * (b.sunk ? b.fade : 1);
+      g.globalAlpha = b.sunk ? b.fade : 1;
+      g.fillStyle = b.stripe ? '#f4f1e8' : b.color;
+      g.beginPath(); g.arc(b.x, b.y, r, 0, Math.PI * 2); g.fill();
+      if (b.stripe) {
+        g.save(); g.beginPath(); g.arc(b.x, b.y, r, 0, Math.PI * 2); g.clip();
+        g.fillStyle = b.color; g.fillRect(b.x - r, b.y - r * 0.5, r * 2, r); g.restore();
+      }
+      g.fillStyle = '#fff';
+      g.beginPath(); g.arc(b.x, b.y, r * 0.42, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#111';
+      g.font = `bold ${Math.round(r * 0.55)}px system-ui`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(String(b.n), b.x, b.y + 0.5);
+      g.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      g.beginPath(); g.arc(b.x - r * 0.35, b.y - r * 0.4, r * 0.22, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 1;
+    }
+    // The cue ball's edge, under the face.
+    if (!cue.sunk) {
+      g.strokeStyle = 'rgba(200, 225, 255, 0.35)';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.arc(cue.x, cue.y, RC, 0, Math.PI * 2); g.stroke();
+    }
+    g.fillStyle = 'rgba(205, 221, 238, 0.85)';
+    g.font = '14px system-ui';
+    g.textAlign = 'left'; g.textBaseline = 'top';
+    const left = balls.filter((b) => !b.cue && !b.sunk).length;
+    g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · pull back from the face`, RAIL + 8, RAIL + 8);
+  }
+
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+    if (innerWidth !== W || innerHeight !== H) { const ox = W, oy = H; size(); rescale(ox, oy); }
+    step(dt);
+    for (const b of balls) if (b.sunk && b.fade > 0) b.fade = Math.max(0, b.fade - dt * 2.5);
+    if (cue.sunk && performance.now() > scratchAt) { // back on the table
+      Object.assign(cue, { sunk: false, fade: 1, x: W / 2, y: H * 0.72, vx: 0, vy: 0 });
+      for (const b of balls) if (!b.sunk && !b.cue && Math.hypot(b.x - cue.x, b.y - cue.y) < b.r + RC) b.y -= (b.r + RC) * 2;
+    }
+    events.rolled?.(Math.max(-1, Math.min(1, cue.vx / (R * 40))));
+    placeFace();
+    draw();
+  }
+
+  // The window changed size (e.g. the phone turned): keep everything in place.
+  function rescale(ox, oy) {
+    if (!ox || !oy) return;
+    for (const b of balls) {
+      b.x *= W / ox; b.y *= H / oy;
+      b.r = b.cue ? RC : R;
+    }
+  }
+
+  rack();
+  raf = requestAnimationFrame(frame);
+
+  return {
+    stop() {
+      cancelAnimationFrame(raf);
+      canvas.remove();
+      bar.remove();
+      for (const k of ['position', 'width', 'height', 'left', 'top', 'transform', 'opacity']) face.style[k] = '';
+    },
+  };
+}

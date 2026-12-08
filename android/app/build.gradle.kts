@@ -10,7 +10,7 @@ val webDir = layout.buildDirectory.dir("generated/web")
 // without it still works, only Me then has nothing to load.
 val copyWeb by tasks.registering(Sync::class) {
     from(rootProject.file("..")) {
-        include("overlay.html", "test-errors.js", "capture-guide.js", "src/**", "media/*.mp3", "media/samples.js")
+        include("overlay.html", "test-errors.js", "capture-guide.js", "games/**", "src/**", "media/*.mp3", "media/samples.js")
         exclude("**/.gitkeep")
     }
     from(rootProject.file("mediapipe/package")) {

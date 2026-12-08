@@ -12,6 +12,7 @@ on:
       - 'overlay.html'
       - 'test-errors.js'
       - 'capture-guide.js'
+      - 'games/**'
       - 'src/**'
       - 'media/**'
       - '.github/workflows/android-overlay.yml'

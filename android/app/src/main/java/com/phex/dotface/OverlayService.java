@@ -290,9 +290,23 @@ public class OverlayService extends Service {
         moveTo((sw - side) / 2, (sh - side) / 2, side, side, null);
     }
 
-    /** Room for the ring, in dp: as overlay.html places it (radius = face * 0.62 + 34, buttons 58). */
+    /** Room for the rings, in dp: as overlay.html places them (radius = face * 0.62 + 34;
+     *  the games ring at 1.08 times that, with circles of 68). */
     private static int ringSide(int faceDp) {
-        return Math.round(2 * (faceDp * 0.62f + 34 + 29 + 8));
+        return Math.round(2 * (1.08f * (faceDp * 0.62f + 34) + 34 + 8));
+    }
+
+    /** A game from the menu: the window fills the screen, then the page starts it. */
+    private void startGame(String name) {
+        if (!menuOpen || frame == null) return;
+        setWander(false);
+        stopFlying();
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        String safe = name.replaceAll("[^a-z]", "");
+        moveTo(0, 0, sw, sh, () -> {
+            if (web != null) web.evaluateJavascript("dotface.gameStart('" + safe + "')", null);
+        });
     }
 
     /** The page's ring is gone: the window goes back to where it was, then the face fills it again. */
@@ -452,6 +466,9 @@ public class OverlayService extends Service {
         @JavascriptInterface public void toast(String text) {
             main.post(() -> Toast.makeText(OverlayService.this, text, Toast.LENGTH_LONG).show());
         }
+        @JavascriptInterface public void game(String name) { main.post(() -> startGame(name == null ? "" : name)); }
+        /** The game ended: back to the floater, as when the menu closes. */
+        @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
         @JavascriptInterface public void setDarkness(int percent) {
             main.post(() -> {
