@@ -15,6 +15,12 @@
   outside the ring to close it. Left alone, the face looks around and drifts
   between moods.
 
+  The menu: Mood (a second ring with every expression), Me (the front
+  camera: the face copies yours, mirrored), Sing (the sample
+  song, lip synced), Sleep (eyes shut, dimmed; a tap wakes it), Wander (app
+  only: the window strolls around the screen), Colour, Darkness (steps the
+  patch), Settings and Close (app only).
+
   Settings in the address (all optional):
     ?dots=N       number of dots (default 20000, lighter on a phone)
     ?surface=0.5  darkness of the face surface, 0 (none) to 1
@@ -25,7 +31,9 @@
     app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
                   dotface.closing()              the ring goes, the window shrinks back
                   dotface.menu(false)            back to a face filling the window
-    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit()
+                  dotface.walk(vx)               while wandering: -1 (going left) .. 1 (right)
+    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
+                  Android.wander(on), Android.setDarkness(percent)
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -62,6 +70,9 @@ import expression from './src/plugins/expression.js';
 import react from './src/plugins/react.js';
 import colors from './src/plugins/colors.js';
 import camview from './src/plugins/camview.js';
+import lipsync from './src/plugins/lipsync.js';
+import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
+import { SAMPLES } from './media/samples.js';
 
 const q = new URLSearchParams(location.search);
 const num = (key, fallback, min, max) => {
@@ -91,7 +102,18 @@ core.use(react);
 core.use(colors);
 core.use(dots.system);
 core.use(renderer.system);
-core.use(camview, { canvas, mode: 'dark' });
+core.use(camview, { canvas, mode: 'dark', fit: false });
+core.use(lipsync);
+core.use(facetrack);
+
+// The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
+// the camera face works offline there. A plain browser loads them from the web.
+if (app) {
+  const local = (path) => new URL(`mediapipe/${path}`, location.href).href;
+  Object.defineProperty(MEDIAPIPE, 'bundle', { get: () => local('vision_bundle.js') });
+  Object.defineProperty(MEDIAPIPE, 'wasm', { get: () => local('wasm') });
+  MEDIAPIPE.model = local('face_landmarker.task');
+}
 
 // Colours: from the address, else the last one picked.
 const SCHEME_KEY = 'dotface-overlay-scheme';
@@ -101,29 +123,138 @@ core.events.emit('colors:scheme', { name: q.get('scheme') ?? saved ?? 'blue' });
 core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHEME_KEY, name); } catch { /* no storage */ } });
 
 // ---------- moods ----------
-// The idle drift pauses while the menu is open and for a while after an
-// expression was picked there.
+// The idle drift pauses while the menu is open, while asleep, and for a
+// while after an expression was picked in the menu.
 let menuOpen = false;
 let holdMood = 0; // seconds left before the drift may change the mood again
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false };
 const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
 };
+
+// ---------- sleep ----------
+// Eyes shut, the head sinks, slow breathing, the dots dim. Fades in and out.
+const sleepLayer = core.layers.add('sleep', { priority: 30, mode: 'override', weight: 0 });
+const BRIGHT = config.render.intensity;
+let breath = 0;
+core.use({
+  name: 'sleep',
+  update(dt) {
+    const goal = state.sleeping ? 1 : 0;
+    const k = 1 - Math.exp(-dt / (state.sleeping ? 0.8 : 0.25));
+    sleepLayer.weight += (goal - sleepLayer.weight) * k;
+    if (sleepLayer.weight < 0.001) sleepLayer.weight = 0;
+    breath += dt;
+    const b = Math.sin(breath * 1.3);
+    sleepLayer.assign({
+      eyeClose: 1, eyeWide: 0, browRaise: 0, jawOpen: 0.04 + 0.03 * b,
+      headPitch: 0.24 + 0.03 * b, headRoll: 0.12, smile: 0.1,
+    });
+    config.render.intensity = BRIGHT * (1 - 0.55 * sleepLayer.weight);
+  },
+});
+function sleep(on) {
+  if (on === state.sleeping) return;
+  state.sleeping = on;
+  if (on) {
+    stopSinging();
+    if (state.me) me(false);
+    if (state.wandering) wander(false);
+    setFace('neutral', 1, 0);
+  } else {
+    setFace('surprise', 0.6, 3);
+  }
+}
+
+// ---------- sing ----------
+const sample = SAMPLES[0];
+let song = null;
+function sing(on) {
+  if (!on) return stopSinging();
+  if (state.sleeping) sleep(false);
+  if (state.me) me(false);
+  if (!song) {
+    song = new Audio(sample.file);
+    song.voice = new Audio(sample.vocals);
+    song.addEventListener('ended', () => stopSinging());
+  }
+  core.events.emit('lipsync:play', { element: song, vocals: song.voice });
+  song.currentTime = 0;
+  song.play().catch((err) => console.error('[dotface] the song would not play', err));
+  state.singing = true;
+  setFace('joy', 0.5, 1e9); // held while singing
+}
+function stopSinging() {
+  if (!state.singing) return;
+  state.singing = false;
+  song?.pause();
+  core.events.emit('lipsync:stop');
+  holdMood = 2;
+}
+
+// ---------- me: the front camera, the face copies yours ----------
+// The app has to own the camera permission first (Android.camera() opens
+// the app to ask, once). facetrack's layer then overrides the moods.
+function me(on) {
+  if (!on) {
+    state.me = false;
+    core.events.emit('facetrack:stop');
+    holdMood = 2;
+    return;
+  }
+  if (app && !app.camera()) return; // the app is asking for the camera; tap Me again after
+  sleep(false);
+  stopSinging();
+  state.me = true;
+  core.events.emit('facetrack:start');
+}
+core.events.on('facetrack:status', ({ state: s, error }) => {
+  if (s === 'error') {
+    console.error('[dotface] camera:', error);
+    state.me = false;
+    app?.toast?.(`The camera face did not start: ${error?.message ?? error}`);
+  }
+  if (s === 'stopped') state.me = false;
+});
+
+// ---------- wander (the app moves the window) ----------
+function wander(on) {
+  state.wandering = on && !!app?.wander;
+  app?.wander?.(state.wandering);
+  if (state.wandering && state.sleeping) sleep(false);
+  if (!state.wandering) state.walkX = 0;
+}
+
+// ---------- darkness of the patch ----------
+const DARK_STEPS = [0, 0.25, 0.5, 0.75, 0.9];
+let darkness = surface;
+function nextDarkness() {
+  const i = DARK_STEPS.findIndex((d) => d > darkness + 0.01);
+  darkness = i < 0 ? DARK_STEPS[0] : DARK_STEPS[i];
+  config.camview.surface = `rgba(0, 0, 0, ${darkness})`;
+  app?.setDarkness?.(Math.round(darkness * 100));
+}
 
 if (idle) {
   const look = core.layers.add('idle', { priority: 20, mode: 'add' });
   const rng = core.rng.fork('idle');
   let t = 0;
   let nextMood = 4;
+  let walk = 0;
   core.use({
     name: 'idle',
     update(dt) {
       t += dt;
       holdMood = Math.max(0, holdMood - dt);
-      look.set('headYaw', 0.18 * Math.sin(t * 0.37) + 0.06 * Math.sin(t * 1.1));
-      look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1));
-      look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2));
-      if (t > nextMood && !holdMood && !menuOpen) {
+      // Walking: the head turns where it goes and bobs with the steps.
+      walk += (state.walkX - walk) * (1 - Math.exp(-dt / 0.4));
+      look.weight = state.me ? 0 : 1; // your own head turns instead
+      const step = state.wandering ? 1 : 0;
+      look.set('headYaw', 0.18 * Math.sin(t * 0.37) * (1 - step * 0.7) + 0.06 * Math.sin(t * 1.1) + 0.4 * walk);
+      look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1) + step * 0.04 * Math.abs(Math.sin(t * 5)));
+      look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2) + step * 0.05 * Math.sin(t * 5));
+      if (t > nextMood && !holdMood && !menuOpen && !state.sleeping && !state.singing && !state.me) {
         nextMood = t + 6 + rng.next() * 8;
         const calm = rng.next() < 0.4;
         core.events.emit('expression:mood', {
@@ -138,23 +269,42 @@ if (idle) {
 }
 
 // ---------- the ring menu ----------
-// Add an entry here to grow the menu; the ring spaces them out by itself.
-// stay: the menu stays open after it.
-const ITEMS = [
-  { icon: '😊', label: 'Happy', act: () => setFace('joy') },
-  { icon: '😮', label: 'Wow', act: () => setFace('surprise') },
-  { icon: '😢', label: 'Sad', act: () => setFace('sadness') },
-  { icon: '😠', label: 'Angry', act: () => setFace('anger') },
-  { icon: '😐', label: 'Calm', act: () => setFace('neutral', 1, 8) },
-  { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
-  { icon: '⚙️', label: 'Settings', act: () => app?.openSettings() },
-  { icon: '✕', label: 'Close', act: () => app?.quit() },
-];
+// Add an entry to a ring to grow the menu; the ring spaces them out by itself.
+// icon and label may be functions (for switches). stay: the menu stays open
+// after it. ring: opens that ring instead. app: only in the overlay app.
+const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); stopSinging(); setFace(name); } });
+const RINGS = {
+  main: [
+    { icon: '🎭', label: 'Mood', ring: 'moods' },
+    { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
+    { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
+    { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
+    { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
+    { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
+    { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
+    { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true },
+  ],
+  moods: [
+    mood('😊', 'Happy', 'joy'),
+    mood('😮', 'Wow', 'surprise'),
+    mood('😢', 'Sad', 'sadness'),
+    mood('😠', 'Angry', 'anger'),
+    mood('😨', 'Scared', 'fear'),
+    mood('🤢', 'Yuck', 'disgust'),
+    mood('😐', 'Calm', 'neutral'),
+    { icon: '↩', label: 'Back', ring: 'main' },
+  ],
+};
+const value = (v) => (typeof v === 'function' ? v() : v);
 
 const menuEl = document.getElementById('menu');
 
-function layoutRing(faceWidth) {
+let ringFace = 0;
+function layoutRing(faceWidth, name = 'main') {
+  ringFace = faceWidth;
   menuEl.textContent = '';
+  const ITEMS = RINGS[name].filter((item) => !item.app || app);
   const W = innerWidth, H = innerHeight;
   // Just outside the face. The app makes its window big enough for this
   // (OverlayService.ringSide); in a browser it stays inside the window.
@@ -164,7 +314,8 @@ function layoutRing(faceWidth) {
     const a = -Math.PI / 2 + (i / ITEMS.length) * Math.PI * 2;
     const x = r * Math.cos(a), y = r * Math.sin(a); // from the middle, which stays put while the app's window grows
     const b = document.createElement('button');
-    b.innerHTML = `<b>${item.icon}</b>${item.label}`;
+    const paint = () => { b.innerHTML = `<b>${value(item.icon)}</b>${value(item.label)}`; };
+    paint();
     b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
     b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
     b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
@@ -173,8 +324,17 @@ function layoutRing(faceWidth) {
     b.addEventListener('pointerup', (e) => {
       e.stopPropagation();
       if (downOn !== b) return; // the finger that opened the menu lifting over a button
+      if (item.ring) { // swap rings: the buttons fold in and pop out again
+        root.classList.remove('open');
+        setTimeout(() => {
+          layoutRing(ringFace, item.ring);
+          requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+        }, 120);
+        return;
+      }
       item.act();
-      if (!item.stay) closeMenu();
+      if (item.stay) paint();
+      else closeMenu();
     });
     menuEl.append(b);
   });
@@ -187,7 +347,8 @@ const dotface = {
       const fw = faceWidth ?? Math.min(innerWidth, innerHeight / 1.25) * 0.45;
       root.style.setProperty('--fw', `${fw}px`);
       root.classList.add('menu');
-      setFace('surprise', 1, 4);
+      if (state.sleeping) sleep(false); // a long press wakes it
+      else if (!state.singing) setFace('surprise', 1, 4);
       layoutRing(fw);
       requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
     } else {
@@ -195,6 +356,8 @@ const dotface = {
     }
   },
   closing() { root.classList.remove('open'); },
+  walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
+  wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
 };
 globalThis.dotface = dotface;
 
@@ -226,7 +389,8 @@ canvas.addEventListener('pointerup', (e) => {
   e.stopPropagation();
   if (!press) return;
   clearTimeout(press.timer);
-  if (!press.long) core.events.emit('impact:hit', { strength: 0.8 });
+  if (press.long) { /* the menu */ } else if (state.sleeping) sleep(false); // a tap wakes it
+  else core.events.emit('impact:hit', { strength: 0.8 });
   press = null;
 });
 // Anywhere else (off the face and off the buttons) closes the menu.

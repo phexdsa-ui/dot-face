@@ -21,6 +21,10 @@ import android.widget.TextView;
  * its patch is, how big it is and how many dots it has.
  */
 public class MainActivity extends Activity {
+    /** Set by the overlay (Me in its menu): ask for the camera. */
+    static final String EXTRA_ASK_CAMERA = "askCamera";
+    private static final int ASK_CAMERA = 2;
+
     private Prefs prefs;
     private TextView status;
     private Button toggle;
@@ -60,7 +64,42 @@ public class MainActivity extends Activity {
                 v -> { prefs.dots(v * 1000); apply(); }));
 
         setContentView(col);
+        askCamera(getIntent());
     }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        askCamera(intent);
+    }
+
+    private void askCamera(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)) return;
+        intent.removeExtra(EXTRA_ASK_CAMERA);
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            cameraReady();
+        } else {
+            requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != ASK_CAMERA) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) cameraReady();
+        else status.setText("Without the camera the face can't copy yours. You can allow it later in Android's app settings.");
+    }
+
+    // The floating face may use the camera only if its service (re)starts
+    // while this screen is in front, so start it again now, then step aside.
+    private void cameraReady() {
+        if (OverlayService.running) startForegroundService(new Intent(this, OverlayService.class));
+        status.setText("Camera allowed. Hold the face and tap Me.");
+        status.postDelayed(this::moveTaskToBack, 900);
+    }
+
+    private void moveTaskToBack() { moveTaskToBack(true); }
 
     @Override
     protected void onResume() {

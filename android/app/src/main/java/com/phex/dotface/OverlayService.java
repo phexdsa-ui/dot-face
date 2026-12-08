@@ -1,6 +1,7 @@
 package com.phex.dotface;
 
 import android.animation.ValueAnimator;
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -11,6 +12,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -19,6 +21,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -26,12 +29,19 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Random;
 
 import androidx.webkit.WebViewAssetLoader;
 
@@ -67,6 +77,14 @@ public class OverlayService extends Service {
     private boolean menuOpen;
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
     private ValueAnimator moving;
+    private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
+
+    // Wander: the window strolls around the screen.
+    private boolean wandering;
+    private final Random rng = new Random();
+    private float vx, vy, heading, turn;  // px per second; radians
+    private long lastFrame, lastTold;
+    private float posX, posY;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -112,7 +130,16 @@ public class OverlayService extends Service {
                 .setOngoing(true)
                 .build();
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTE_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            // The camera type only once the camera is allowed. It counts only
+            // when this runs while the app's screen is in front (MainActivity
+            // starts the service again after the camera was allowed).
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            if (cameraAllowed()) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            startForeground(NOTE_ID, note, types);
+            cameraType = (types & ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0;
+        } else if (Build.VERSION.SDK_INT >= 30 && cameraAllowed()) {
+            startForeground(NOTE_ID, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+            cameraType = true;
         } else {
             startForeground(NOTE_ID, note);
         }
@@ -148,9 +175,22 @@ public class OverlayService extends Service {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/assets/", this::asset)
                 .build();
+        web.setWebChromeClient(new WebChromeClient() {
+            // The page's camera (Me in the menu): only with the app's own permission.
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                for (String r : request.getResources()) {
+                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) || !cameraAllowed()) {
+                        request.deny();
+                        return;
+                    }
+                }
+                request.grant(request.getResources());
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -171,6 +211,33 @@ public class OverlayService extends Service {
         f.addAction(Intent.ACTION_SCREEN_ON);
         registerReceiver(screen, f);
         running = true;
+    }
+
+    /** Files in the app's assets, with the types that modules and WebAssembly need. */
+    private WebResourceResponse asset(String path) {
+        try {
+            InputStream in = getAssets().open(path);
+            return new WebResourceResponse(mime(path), null, in);
+        } catch (IOException e) {
+            return new WebResourceResponse("text/plain", null, 404, "Not found", null, null);
+        }
+    }
+
+    private static String mime(String path) {
+        String p = path.toLowerCase();
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js") || p.endsWith(".mjs")) return "text/javascript";
+        if (p.endsWith(".wasm")) return "application/wasm";
+        if (p.endsWith(".mp3")) return "audio/mpeg";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg")) return "image/jpeg";
+        return "application/octet-stream";
+    }
+
+    private boolean cameraAllowed() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void load() {
@@ -255,10 +322,85 @@ public class OverlayService extends Service {
         moving.start();
     }
 
+    // ---------- wander ----------
+
+    private void setWander(boolean on) {
+        if (on == wandering || frame == null) return;
+        wandering = on;
+        if (on) {
+            heading = rng.nextFloat() * 6.283f;
+            turn = 0;
+            posX = lp.x;
+            posY = lp.y;
+            lastFrame = 0;
+            Choreographer.getInstance().postFrameCallback(walker);
+        } else {
+            Choreographer.getInstance().removeFrameCallback(walker);
+            prefs.place(lp.x, lp.y);
+            if (web != null) web.evaluateJavascript("dotface.walk(0)", null);
+        }
+    }
+
+    /** One step of the stroll: a slow, wavering walk that turns away from the screen's edges. */
+    private final Choreographer.FrameCallback walker = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long now) {
+            if (!wandering || frame == null) return;
+            Choreographer.getInstance().postFrameCallback(this);
+            float dt = lastFrame == 0 ? 0 : Math.min(0.05f, (now - lastFrame) / 1e9f);
+            lastFrame = now;
+            if (menuOpen || frame.busy()) { posX = lp.x; posY = lp.y; return; }
+            float speed = dp(55);
+            if (rng.nextFloat() < dt * 0.6f) turn = (rng.nextFloat() - 0.5f) * 1.6f; // a new mind now and then
+            if (rng.nextFloat() < dt * 0.15f) turn = 0;
+            heading += turn * dt;
+            vx = (float) Math.cos(heading) * speed;
+            vy = (float) Math.sin(heading) * speed;
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            posX += vx * dt;
+            posY += vy * dt;
+            // Bounce off the edges, keeping the whole face on screen.
+            if (posX < 0) { posX = 0; heading = (float) Math.PI - heading; }
+            if (posX > sw - lp.width) { posX = sw - lp.width; heading = (float) Math.PI - heading; }
+            if (posY < 0) { posY = 0; heading = -heading; }
+            if (posY > sh - lp.height) { posY = sh - lp.height; heading = -heading; }
+            lp.x = Math.round(posX);
+            lp.y = Math.round(posY);
+            wm.updateViewLayout(frame, lp);
+            if (now - lastTold > 200_000_000L && web != null) { // the head turns where it goes
+                lastTold = now;
+                web.evaluateJavascript("dotface.walk(" + (vx / speed) + ")", null);
+            }
+        }
+    };
+
     /** What the page may ask of the app (window.Android in overlay.html). */
     private class Bridge {
         @JavascriptInterface public void closeMenu() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void quit() { main.post(OverlayService.this::stopSelf); }
+        @JavascriptInterface public void toast(String text) {
+            main.post(() -> Toast.makeText(OverlayService.this, text, Toast.LENGTH_LONG).show());
+        }
+        @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
+        @JavascriptInterface public void setDarkness(int percent) {
+            main.post(() -> {
+                prefs.darkness(percent);
+                loadedUrl = prefs.url(); // the page has it already: no reload
+            });
+        }
+        /** True if the camera may be used now; else asks for it in the app and says false. */
+        @JavascriptInterface public boolean camera() {
+            if (cameraAllowed() && (Build.VERSION.SDK_INT < 30 || cameraType)) return true;
+            main.post(() -> {
+                Toast.makeText(OverlayService.this, "Allow the camera, then hold the face and tap Me again",
+                        Toast.LENGTH_LONG).show();
+                startActivity(new Intent(OverlayService.this, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(MainActivity.EXTRA_ASK_CAMERA, true));
+                closeMenu();
+            });
+            return false;
+        }
         @JavascriptInterface public void openSettings() {
             main.post(() -> {
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
@@ -272,6 +414,8 @@ public class OverlayService extends Service {
     public void onDestroy() {
         running = false;
         if (moving != null) moving.cancel();
+        wandering = false;
+        Choreographer.getInstance().removeFrameCallback(walker);
         main.removeCallbacksAndMessages(null);
         if (frame != null) {
             try { unregisterReceiver(screen); } catch (IllegalArgumentException ignored) { }
@@ -300,6 +444,9 @@ public class OverlayService extends Service {
             held = true;
             openMenu();
         };
+
+        /** A finger is moving or resizing the window. */
+        boolean busy() { return dragging || pinching; }
 
         DragFrame(Context c) {
             super(c);
@@ -332,9 +479,13 @@ public class OverlayService extends Service {
                     startPinch(ev);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    if (Math.hypot(ev.getRawX() - downX, ev.getRawY() - downY) > slop) {
+                    if (!dragging && Math.hypot(ev.getRawX() - downX, ev.getRawY() - downY) > slop) {
                         dragging = true;
                         removeCallbacks(longPress);
+                        if (wandering) { // picked up: it stops strolling
+                            setWander(false);
+                            web.evaluateJavascript("dotface.wandering(false)", null);
+                        }
                     }
                     break;
                 case MotionEvent.ACTION_UP:
