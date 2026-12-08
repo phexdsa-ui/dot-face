@@ -114,9 +114,11 @@ export const DEFAULTS = {
       fullSpeed: 5,     // a drag this fast throws at full strength
       window: 0.06,     // seconds of finger movement the speed is measured over
       repeat: 0.15,     // seconds between throws while the finger keeps going fast
-      tapStrength: 0.7, // how hard a touch hits the face
+      tapStrength: 0.7, // how hard a tap hits the face
       holdTime: 0.2,    // a finger kept this still for this long presses a dent (poke)
       holdSlop: 0.02,   // how far, in short sides, a still finger may wander
+      orbitSlop: 0.06,  // a finger must move this far (short sides) before the camera turns; then it never hits
+      tapTime: 0.3,     // a finger lifted within this many seconds, without moving, is a tap: the hit
     },
     body: {
       stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
