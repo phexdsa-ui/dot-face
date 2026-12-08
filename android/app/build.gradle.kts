@@ -10,8 +10,11 @@ val webDir = layout.buildDirectory.dir("generated/web")
 // without it still works, only Me then has nothing to load.
 val copyWeb by tasks.registering(Sync::class) {
     from(rootProject.file("..")) {
-        include("overlay.html", "test-errors.js", "capture-guide.js", "games/**", "src/**", "media/*.mp3", "media/samples.js")
-        exclude("**/.gitkeep")
+        // Every page and script of the repo, wherever it lives, so moving files
+        // into folders needs no change here: the floater (overlay.html) and the
+        // singer (tests/test-sing.html, opened by Hook) and what they import.
+        include("**/*.html", "**/*.js", "src/**", "media/*.mp3")
+        exclude("**/.gitkeep", "android/**", "docs/**", ".github/**", "node_modules/**")
     }
     from(rootProject.file("mediapipe/package")) {
         include("vision_bundle.mjs", "wasm/vision_wasm_internal.*")
