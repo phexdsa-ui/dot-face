@@ -814,7 +814,22 @@ function layoutRing(faceWidth, name = 'main') {
       b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
       b.style.transitionDelay = `${n++ * 22}ms`; // the app opens the ring once its window has grown (dotface.opened)
       if (item.hold) holdToAct(b, item, layer.small);
+      // item.long: a long press (0.5 s) does that instead of the tap (Tools: move an account to the other page).
+      let longFired = false;
+      if (item.long) {
+        let timer = 0;
+        const cancel = () => clearTimeout(timer);
+        b.addEventListener('pointerdown', () => {
+          longFired = false;
+          cancel();
+          timer = setTimeout(() => { longFired = true; navigator.vibrate?.(20); item.long(); }, 500);
+        });
+        b.addEventListener('pointercancel', cancel);
+        b.addEventListener('pointerleave', cancel);
+        b.addEventListener('pointerup', cancel, true);
+      }
       b.addEventListener('pointerup', (e) => {
+        if (longFired) { longFired = false; e.stopPropagation(); return; }
         e.stopPropagation();
         if (downOn !== b) return; // the finger that opened the menu lifting over a button
         if (item.hold) return; // acts once held long enough (holdToAct)

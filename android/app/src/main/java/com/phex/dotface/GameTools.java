@@ -308,18 +308,21 @@ final class GameTools {
 
     /**
      * Waits for Play Games' account list (read with uiautomator, as ADB can),
-     * scrolls it until the account shows, and taps it. Gives up after 45 s.
+     * scrolls it until the account shows, and taps it. Gives up after 60 s (the game may first need its own sign-in button).
      */
     private void pick(int id, String game, String account) {
         String want = account.toLowerCase(Locale.ROOT);
         long start = System.currentTimeMillis();
-        int swipes = 0;
-        String last = "";
+        int swipes = 0, reads = 0;
+        boolean sawList = false;
+        String last = "", seen = "";
         try {
-            while (id == watchId && System.currentTimeMillis() - start < 45_000) {
+            while (id == watchId && System.currentTimeMillis() - start < 60_000) {
                 String xml = run("uiautomator dump /data/local/tmp/pointella-ui.xml >/dev/null 2>&1; "
                         + "cat /data/local/tmp/pointella-ui.xml; rm -f /data/local/tmp/pointella-ui.xml")[1];
-                if (!xml.contains("<hierarchy")) { Thread.sleep(250); continue; }
+                if (!xml.contains("<hierarchy")) { seen = xml; Thread.sleep(250); continue; }
+                reads++;
+                seen = xml;
                 int[] hit = null, list = null;
                 boolean picker = false;
                 Matcher m = NODE.matcher(xml);
@@ -332,6 +335,7 @@ final class GameTools {
                     boolean ours = node.contains("package=\"" + ctx.getPackageName() + "\"") || node.contains("package=\"" + game + "\"");
                     if (hit == null && !ours && text.contains(want)) hit = bounds(node);
                 }
+                sawList |= picker;
                 if (hit != null) {
                     run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
                     status("done", "");
@@ -353,7 +357,15 @@ final class GameTools {
                 }
                 Thread.sleep(250);
             }
-            if (id == watchId) status("error", "Did not find the account in the list: tap it yourself");
+            if (id != watchId) return;
+            // Why, so it can be fixed: the screen as read last goes to Downloads.
+            run("cat > /sdcard/Download/pointella-ui.txt <<'POINTELLA_EOF'\n" + seen.replace("POINTELLA_EOF", "") + "\nPOINTELLA_EOF");
+            Log.w(TAG, "auto-pick failed: reads=" + reads + " list=" + sawList);
+            status("error", reads == 0
+                    ? "Could not read the screen (uiautomator). Pick the account yourself. Details: Download/pointella-ui.txt"
+                    : !sawList
+                    ? "No account list seen. Pick the account yourself. Details: Download/pointella-ui.txt"
+                    : "The account was not in the list. Pick it yourself. Details: Download/pointella-ui.txt");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {

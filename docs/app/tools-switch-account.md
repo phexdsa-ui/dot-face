@@ -12,7 +12,7 @@ Hold the face, tap 🧰 Tools.
 
 The account buttons need Play Games set to *Ask each time* (see below), so the
 list comes up on every start. The app reads the list with `uiautomator`, as
-ADB can, and taps the account; if it can't find it within 45 s it says so.
+ADB can, and taps the account; if it can't find it within 60 s it says why and leaves what it read in Download/pointella-ui.txt. Hold an account button to move it between page 1 and the later pages.
 
 Closing a game loses what it had not saved yet. No app can switch the account
 silently: you still pick it, the app only does the closing, opening and
