@@ -51,6 +51,10 @@ final class Prefs {
         return list.isEmpty() ? null : list.get(0);
     }
 
+    /** Tools: the Google account picked last ("" = none). */
+    String lastAccount() { return p.getString("lastAccount", ""); }
+    void lastAccount(String email) { p.edit().putString("lastAccount", email).apply(); }
+
     /** Tools: the Play Games account screen that opened last time ("" = not found yet). */
     String accountScreen() { return p.getString("accountScreen", ""); }
     void accountScreen(String component) { p.edit().putString("accountScreen", component).apply(); }

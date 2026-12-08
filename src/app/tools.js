@@ -3,18 +3,23 @@
 // Switch account: a game's Google Play Games account, without closing the
 // game by hand. The app (android/.../GameTools.java) does it through Shizuku,
 // which runs ADB shell commands for it (no root):
-//   🔄 Restart         the game is stopped and started again; with Play Games
-//                      set to "Ask each time" it then asks for the account.
-//   👤 Switch account  the game is stopped, Play Games' "Sign in account"
-//                      screen opens, and once you leave it the game starts again.
-// Both are held for a second (a game loses what was not saved). The game is
-// the app under the floater, or one picked with 🎮. 🔑 Shizuku shows its state
-// and takes the next setup step (install, start, allow).
+//   one button per Google account on the phone: one tap stops the game,
+//                      starts it again, and taps that account in Play Games'
+//                      list (Play Games set to "Ask each time" shows it).
+//   🔄 Restart         the same, but you pick the account yourself.
+// The game is the one picked with 🎮 (kept; pick it again to unpick), else
+// the app under the floater. 🔑 Shizuku
+// shows its state and takes the next setup step (install, start, allow).
+// (GameTools.switchAccount, via Play Games' settings screen, is left out of
+// the ring: too slow, Phex 2026-12-08.)
 //
 // The app answers through dotface.tools(message) (overlay.html passes it to
 // receive): {type: 'state', shizuku}, {type: 'top', app}, {type: 'status', step, text}.
 
 const PAGE = 7; // games per ring in the picker
+const ACCOUNTS = 6; // accounts per page in the Tools ring
+const KEY = 'dotface:tools:accounts'; // the accounts, so the ring has them before the app answers
+const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
 
 const SHIZUKU = {
   ready: { icon: '🔑', label: 'Shizuku ✓' },
@@ -28,15 +33,26 @@ const SHIZUKU = {
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const short = (s, n = 11) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const iconOf = (app) => (app?.icon ? `<img class="ic" src="${app.icon}" alt="">` : '🎮');
+// An account's button: its first letter on a colour of its own.
+function badge(email) {
+  let h = 0;
+  for (const c of email) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `<i class="acc" style="background:hsl(${h},55%,42%)">${esc(email[0].toUpperCase())}</i>`;
+}
 
 /**
  * app: window.Android (or undefined in a browser); say(text): a toast;
  * react(step): the face answers a step (stopping, account, starting, done, error);
  * repaint(): the open ring's buttons show the new labels.
  */
-export function createTools({ app, say, react, repaint }) {
+export function createTools({ app, say, react, repaint, relayout }) {
   const can = !!app?.toolsState;
-  const st = { shizuku: 'missing', top: null, picked: null, games: [], page: 0, onlyGames: true };
+  let kept = [];
+  let keptGame = null;
+  try { kept = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* none yet */ }
+  try { keptGame = JSON.parse(localStorage.getItem(GAME)); } catch { /* none yet */ }
+  const st = { shizuku: 'missing', top: null, picked: keptGame, games: [], page: 0, onlyGames: true,
+    accounts: kept, accountPage: 0, lastAccount: '' };
 
   const target = () => st.picked ?? st.top;
   const ready = () => st.shizuku === 'ready';
@@ -44,7 +60,6 @@ export function createTools({ app, say, react, repaint }) {
   // The menu opened: what state Shizuku is in, and which app is under the floater.
   function refresh() {
     if (!can) return;
-    st.picked = null;
     st.top = null;
     st.shizuku = app.toolsState();
     if (ready()) app.toolsPeek();
@@ -56,6 +71,15 @@ export function createTools({ app, say, react, repaint }) {
       if (ready() && !st.top) app.toolsPeek();
     } else if (msg.type === 'top') {
       st.top = msg.app ?? null;
+      st.lastAccount = msg.lastAccount ?? st.lastAccount;
+      const list = Array.isArray(msg.accounts) ? msg.accounts : st.accounts;
+      if (list.length && JSON.stringify(list) !== JSON.stringify(st.accounts)) {
+        st.accounts = list;
+        st.accountPage = 0;
+        try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* private */ }
+        relayout('tools'); // more or fewer buttons
+        return;
+      }
     } else if (msg.type === 'status') {
       if (msg.text) say(msg.text);
       react(msg.step);
@@ -92,8 +116,17 @@ export function createTools({ app, say, react, repaint }) {
         on: () => !!st.picked,
         ring: 'toolGames', act: loadGames,
       },
-      { icon: '🔄', label: 'Restart', hold: 1, act: whenReady((pkg) => app.toolsRestart(pkg)) },
-      { icon: '👤', label: 'Switch account', hold: 1, act: whenReady((pkg) => app.toolsSwitch(pkg)) },
+      // One tap: restart the game as that account.
+      ...st.accounts.slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
+        icon: badge(email), label: esc(short(email.split('@')[0])), on: () => st.lastAccount === email,
+        act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
+      })),
+      ...(st.accounts.length > ACCOUNTS ? [{
+        icon: '⏭️', label: `More ${st.accountPage + 1}/${Math.ceil(st.accounts.length / ACCOUNTS)}`,
+        act: () => { st.accountPage = (st.accountPage + 1) % Math.ceil(st.accounts.length / ACCOUNTS); },
+        ring: 'tools', again: true,
+      }] : []),
+      { icon: '🔄', label: 'Restart', act: whenReady((pkg) => app.toolsRestart(pkg)) },
       // Closes the menu: Shizuku's own question must not sit under the big window.
       { icon: () => SHIZUKU[st.shizuku]?.icon ?? '🔑', label: () => SHIZUKU[st.shizuku]?.label ?? 'Shizuku', act: () => app.toolsSetup() },
       back('main'),
@@ -105,7 +138,12 @@ export function createTools({ app, say, react, repaint }) {
       return [
         ...shown.map((g) => ({
           icon: iconOf(g), label: esc(short(g.label)), on: () => st.picked?.pkg === g.pkg,
-          act: () => { st.picked = g; }, ring: 'tools',
+          // Picked stays picked (also after a restart of the app); the lit one again unpicks it.
+          act: () => {
+            st.picked = st.picked?.pkg === g.pkg ? null : g;
+            try { st.picked ? localStorage.setItem(GAME, JSON.stringify(st.picked)) : localStorage.removeItem(GAME); } catch { /* private */ }
+          },
+          ring: 'tools',
         })),
         ...(pages > 1 ? [{ icon: '⏭️', label: `More ${st.page + 1}/${pages}`, act: () => { st.page = (st.page + 1) % pages; }, ring: 'toolGames', again: true }] : []),
         ...(!shown.length ? [{ icon: '🤷', label: 'No games', act: () => say('No apps found to pick'), stay: true }] : []),
