@@ -21,7 +21,7 @@ These are **not** covered by the MIT licence. All rights reserved by Phex:
 | --- | --- |
 | The name "Pointella" as the name of an app, site or product | everywhere |
 | The former name "Dot Face" (also written "dot-face" or "Dot face") as the name of an app, site or product | everywhere |
-| The app icons and their generators | `android/app/src/main/res/mipmap-*/ic_launcher.png`, `android/app/src/main/res/drawable/ic_face.xml`, `android/tools/icon.py`, `android/tools/launcher-icon/` |
+| The app icons and their generators | `android/app/src/main/res/mipmap-*/ic_launcher*.png`, `mipmap-anydpi-v26/ic_launcher.xml`, `android/app/src/main/res/drawable/ic_face.xml`, `android/tools/icon.py`, `android/tools/launcher-icon/` |
 | The start page thumbnails | `thumbs/` |
 | Images, screenshots, recordings and clips of the face published by Phex, including the artwork of the site phexdsa-ui.github.io | wherever Phex publishes them |
 
