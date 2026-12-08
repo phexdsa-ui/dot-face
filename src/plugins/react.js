@@ -8,6 +8,11 @@
 // Every emotion shows for at least minShow seconds, at `boost` times the
 // preset's strength. Settled + hold: back to the face from before.
 //
+// Shown over face tracking: this plugin's own layer (priority 17, above
+// facetrack's 15, below lipsync's 20) copies the expression layer's face
+// parameters (not the head pose) while it reacts and fades out after, so
+// a tracked face still shows its emotions and then mirrors again.
+//
 // Listens for: impact:hit, impact:settled, expression:change (to remember
 // the face from before). Sends: expression:set, expression:mix.
 // Announces: react:emotion { name, intensity }, react:done {}.
@@ -18,8 +23,11 @@ const REACT = {
   hold: 0.8, sad: 1.2, snap: 0.08, back: 0.6, minShow: 2, boost: 1.25,
 };
 
+const HEAD = /^head/;
+
 export default {
   name: 'react',
+  layer: { priority: 17, mode: 'override', weight: 0 },
 
   init(ctx) {
     this.ctx = ctx;
@@ -71,8 +79,21 @@ export default {
     }
   },
 
+  // Over a tracked face: copy the emotion (the expression layer) while reacting.
+  params(out) {
+    const expr = this.ctx.layers.get('expression');
+    for (const key in out) delete out[key];
+    if (!expr || !(this.ctx.layer.weight > 0)) return;
+    for (const key in expr.values) if (!HEAD.test(key)) out[key] = expr.values[key];
+  },
+
   update(dt) {
     this.clock += dt;
+    // The layer fades in at once with a reaction, and out as the face goes back.
+    const goal = this.mood ? 1 : 0;
+    const w = this.ctx.layer.weight;
+    const rate = dt / Math.max(1e-3, goal > w ? this.cfg.snap : this.cfg.back);
+    this.ctx.layer.weight = goal > w ? Math.min(goal, w + rate) : Math.max(goal, w - rate);
     if (!this.mood || this.settledAt < 0) return;
     const c = this.cfg;
     const t = this.clock;
