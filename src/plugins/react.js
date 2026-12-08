@@ -1,11 +1,12 @@
 // React plugin: the face answers throws with emotions, through the
 // expression plugin, and goes back to what it showed before.
 //
-//   a light throw         surprise, a little
-//   a medium throw        surprise, fully
-//   a hard throw          pain (fear), then sadness while it settles
-//   angerHits throws in angerWindow seconds: anger, until angerHold seconds pass without one
-//   settled + hold        back to the expression from before the first throw
+// Hits escalate within angerWindow seconds:
+//   first hit             surprise (a light one: half as strong)
+//   second hit, or a hard one   pain (fear), then sadness while it settles
+//   angerHits hits        anger, until angerHold seconds pass without one
+// Every emotion shows for at least minShow seconds, at `boost` times the
+// preset's strength. Settled + hold: back to the face from before.
 //
 // Listens for: impact:hit, impact:settled, expression:change (to remember
 // the face from before). Sends: expression:set, expression:mix.
@@ -13,8 +14,8 @@
 // Settings: config.impact.react.
 
 const REACT = {
-  light: 0.5, hard: 0.8, angerHits: 3, angerWindow: 2, angerHold: 2,
-  hold: 0.8, sad: 1, snap: 0.08, back: 0.6,
+  light: 0.3, hard: 0.8, angerHits: 3, angerWindow: 2, angerHold: 2,
+  hold: 0.8, sad: 1.2, snap: 0.08, back: 0.6, minShow: 2, boost: 1.25,
 };
 
 export default {
@@ -29,6 +30,7 @@ export default {
     this.angerUntil = 0;
     this.settledAt = -1;  // when the head last came to rest, -1 while moving
     this.sadUntil = 0;
+    this.lastHit = -Infinity;
     this.before = { weights: { neutral: 1 }, intensity: 1 }; // the face to go back to
     this.mine = false;    // true while this plugin sends to the expression plugin
 
@@ -51,19 +53,21 @@ export default {
     const c = this.cfg;
     const t = this.clock;
     this.settledAt = -1;
+    this.lastHit = t;
     this.hits.push(t);
     while (this.hits.length && t - this.hits[0] > c.angerWindow) this.hits.shift();
+    const k = c.boost;
 
     if (this.hits.length >= c.angerHits || this.mood === 'anger') {
       this.mood = 'anger';
       this.angerUntil = t + c.angerHold;
-      this.show('anger', 0.6 + 0.4 * Math.min(1, strength), c.snap);
-    } else if (strength >= c.hard) {
+      this.show('anger', k * (0.7 + 0.3 * Math.min(1, strength)), c.snap);
+    } else if (this.hits.length >= 2 || strength >= c.hard) {
       this.mood = 'pain';
-      this.show('fear', 1, c.snap);
+      this.show('fear', k, c.snap);
     } else {
       this.mood = 'surprise';
-      this.show('surprise', strength >= c.light ? 1 : 0.5, c.snap);
+      this.show('surprise', k * (strength >= c.light ? 1 : 0.5), c.snap);
     }
   },
 
@@ -73,7 +77,7 @@ export default {
     const c = this.cfg;
     const t = this.clock;
     if (this.mood === 'anger' && t < this.angerUntil) return;
-    if (t - this.settledAt < c.hold) return;
+    if (t - this.settledAt < c.hold || t - this.lastHit < c.minShow) return;
 
     if (this.mood === 'pain') {
       this.mood = 'sad';

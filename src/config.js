@@ -160,13 +160,15 @@ export const DEFAULTS = {
       gain: 1,          // how hard they jolt; 0 turns the wobble off
     },
     react: {
-      light: 0.5,       // throws weaker than this: a small surprise
-      hard: 0.8,        // throws this strong or more: pain, then sadness while it settles
-      angerHits: 3,     // this many throws ...
+      light: 0.3,       // hits weaker than this: half a surprise
+      hard: 0.8,        // a hit this strong goes straight to pain
+      angerHits: 3,     // the first hit surprises, the second hurts, this many ...
       angerWindow: 2,   // ... within this many seconds make the face angry
-      angerHold: 2,     // seconds without a throw before anger lets go
+      angerHold: 2,     // seconds without a hit before anger lets go
+      minShow: 2,       // every emotion shows at least this many seconds after the last hit
+      boost: 1.25,      // emotions are this much stronger than the presets
       hold: 0.8,        // seconds after settling before the earlier face comes back
-      sad: 1,           // seconds of sadness after pain
+      sad: 1.2,         // seconds of sadness after pain
       snap: 0.08,       // seconds to blend into a reaction
       back: 0.6,        // seconds to blend back to the earlier face
     },
