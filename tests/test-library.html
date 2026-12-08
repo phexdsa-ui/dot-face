@@ -186,6 +186,29 @@ function fakeWeb(log) {
   panel.el.querySelector('.lib-close').click();
   check('Close hides the screen', !panel.opened);
 
+  const saved = [];
+  const keeper = createLibraryPanel({ library: lib, onPick: async () => {}, onSave: async (t) => { saved.push(t); return 'Music/Dot face/x.mp3'; } });
+  keeper.open('music');
+  await tick(); await tick();
+  const saveButton = keeper.el.querySelector('.lib-save');
+  saveButton?.click();
+  await tick(); await tick();
+  check('⬇ saves the song, says where, and marks it done', saved.length === 1 && saved[0].title === 'Morning Song'
+    && /saved "Morning Song" to Music\/Dot face/.test(keeper.el.querySelector('.lib-note').textContent) && saveButton.textContent === '✓');
+  check('without onSave there is no ⬇', !panel.el.querySelector('.lib-save'));
+  const splits = [];
+  const splitter = createLibraryPanel({ library: lib, onPick: async () => {}, onSplit: async (t) => { splits.push(t); } });
+  splitter.open('music');
+  await tick(); await tick();
+  splitter.el.querySelector('.lib-split')?.click();
+  await tick(); await tick();
+  check('✂ hands the song to onSplit and closes the screen', splits.length === 1 && splits[0].title === 'Morning Song' && !splitter.opened);
+  splitter.open('vocals');
+  await tick(); await tick();
+  check('no ✂ on a song that is only a voice already', splitter.el.querySelectorAll('.lib-list li').length === 1 && !splitter.el.querySelector('.lib-split'));
+  splitter.dispose();
+  keeper.dispose();
+
   const failing = createLibraryPanel({ library: { search: async () => { throw new Error('offline'); } }, onPick: async () => {} });
   failing.open('music');
   await tick(); await tick();

@@ -1,13 +1,17 @@
 // The music library screen: pick a source, search, tap a song to sing it.
 // The data comes from src/audio/library.js.
 //
-//   const panel = createLibraryPanel({ library, onPick: async (track) => {}, app });
+//   const panel = createLibraryPanel({ library, onPick, onSave, onSplit, app });
 //   panel.open('vocals'); panel.close(); panel.opened; panel.el; panel.dispose();
 //
 // onPick gets the chosen track (and, for a file picked in a browser,
 // track.file); the panel shows the row busy until onPick settles, and
 // closes when it succeeds. Each row shows the licence and links to the
-// song's page. "Free licences only" (on by default) hides NC and ND songs.
+// song's page. With onSave, each song that is not on the phone already gets
+// a ⬇ button that keeps a copy (the page saves it). With onSplit, each song
+// that is not just a voice already (Vocals, a sample with its voice file)
+// gets a ✂ button: the page sings it with the voice split off; the panel
+// closes like after a tap on ▶. "Free licences only" (on by default) hides NC and ND songs.
 // app: window.AndroidSing in the Android app, for the phone's own songs
 // (songs(), askSongs()); a browser lists picked files under Phone instead.
 
@@ -46,13 +50,14 @@ const STYLE = `
   background: #2a4; color: #fff; }
 .lib-badge.nc, .lib-badge.nd { background: #b82; }
 .lib-list a { color: #8cf; flex: none; padding: 6px; text-decoration: none; }
+.lib-list .lib-save, .lib-list .lib-split { flex: none; width: 36px; height: 36px; border-radius: 50%; padding: 0; }
 .lib-note { min-height: 1.2em; font-size: 12px; margin: 0 2px; }
 .lib-more { align-self: center; }
 `;
 
 const clock = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
 
-export function createLibraryPanel({ library, onPick, app = null, parent = document.body }) {
+export function createLibraryPanel({ library, onPick, onSave = null, onSplit = null, app = null, parent = document.body }) {
   if (!document.getElementById(STYLE_ID)) {
     document.head.append(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: STYLE }));
   }
@@ -113,6 +118,19 @@ export function createLibraryPanel({ library, onPick, app = null, parent = docum
     meta.append([track.artist, clock(track.duration), track.via].filter(Boolean).join(' · '));
     textBox.append(title, meta);
     li.append(play, textBox);
+    if (onSplit && !track.voiceOnly && !track.vocals) {
+      const split = Object.assign(document.createElement('button'), { className: 'lib-split', textContent: '✂', type: 'button' });
+      split.setAttribute('aria-label', `Sing ${track.title} with the voice split off`);
+      split.title = 'Split voice: the mouth follows only the singing';
+      split.onclick = () => pick(track, split, onSplit);
+      li.append(split);
+    }
+    if (onSave && track.source !== 'phone') {
+      const save = Object.assign(document.createElement('button'), { className: 'lib-save', textContent: '⬇', type: 'button' });
+      save.setAttribute('aria-label', `Save ${track.title} to the phone`);
+      save.onclick = () => keep(track, save);
+      li.append(save);
+    }
     if (track.page) {
       const a = Object.assign(document.createElement('a'), { href: track.page, target: '_blank', rel: 'noopener', textContent: '↗' });
       a.title = `Open its page: ${credit(track)}`;
@@ -122,19 +140,36 @@ export function createLibraryPanel({ library, onPick, app = null, parent = docum
     return li;
   }
 
-  async function pick(track, button) {
+  async function pick(track, button, run = onPick) {
     if (busy) return;
     busy = true;
     button.classList.add('lib-busy');
     note.textContent = `loading "${track.title}"`;
     try {
-      await onPick(track);
+      await run(track);
       note.textContent = '';
       close();
     } catch (err) {
       note.textContent = `${err?.message ?? err}`;
     } finally {
       busy = false;
+      button.classList.remove('lib-busy');
+    }
+  }
+
+  async function keep(track, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.classList.add('lib-busy');
+    note.textContent = `saving "${track.title}"`;
+    try {
+      const where = await onSave(track);
+      note.textContent = `saved "${track.title}"${where ? ` to ${where}` : ''}`;
+      button.textContent = '✓';
+    } catch (err) {
+      note.textContent = `not saved: ${err?.message ?? err}`;
+      button.disabled = false;
+    } finally {
       button.classList.remove('lib-busy');
     }
   }

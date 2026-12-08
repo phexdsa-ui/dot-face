@@ -26,9 +26,12 @@ export function useBundledMediaPipe(MEDIAPIPE) {
 // The bytes go over in pieces of base64, so a long song never has to be one huge string.
 const PIECE = 3 * 256 * 1024; // a multiple of 3: every piece's base64 stands alone
 
-export async function saveThroughApp(bridge, href, name) {
-  const blob = await (await fetch(href)).blob();
-  bridge.saveStart(name || 'dotface-file', blob.type || 'application/octet-stream');
+// music: a song for the phone's Music folder (bridge.saveMusicStart), else Downloads.
+// blob: the bytes, when they are at hand already.
+export async function saveThroughApp(bridge, href, name, { music = false, blob = null } = {}) {
+  blob ??= await (await fetch(href)).blob();
+  const start = music && bridge.saveMusicStart ? 'saveMusicStart' : 'saveStart';
+  bridge[start](name || 'dotface-file', blob.type || 'application/octet-stream');
   for (let at = 0; at < blob.size; at += PIECE) {
     const bytes = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer());
     let text = '';
