@@ -202,7 +202,7 @@ if (overApps) {
   core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
   // Float (in the hot row) folds it into a floater: only the face (and what is
   // behind it) stays. A long press on the floater brings it to the middle of
-  // the screen with a ring: Singer (full screen again), Floater (the singer
+  // the screen with a ring: Singer (full screen again), Small (the singer
   // closes, the plain floater comes back), Stay (abort: stays the small singer
   // face, also a tap beside the ring) and Close (held 1 s: the app ends). The app calls
   // singerFloat('full' | 'small' | 'menu') as its window changes.
@@ -223,7 +223,7 @@ if (overApps) {
   // [icon, label, where (fractions of the window), run, held seconds]
   const ITEMS = [
     ['🎤', 'Singer', [0.15, 0.3], () => appBridge?.unfold?.()],
-    ['🙂', 'Floater', [0.5, 0.12], () => appBridge?.close?.()],
+    ['🙂', 'Small', [0.5, 0.12], () => appBridge?.close?.()],
     ['✕', 'Close', [0.85, 0.3], () => appBridge?.quit?.(), 1],
     ['↩', 'Stay', [0.5, 0.88], () => appBridge?.fold?.()],
   ];

@@ -32,7 +32,7 @@ import android.widget.Toast;
  * menus go, only the face stays, in a small window you can drag anywhere
  * while you use your apps. A long press (HOLD_MS) on that floater brings the
  * face to the middle with a ring: Singer (full screen with all its menus
- * again), Floater (the singer closes, the plain floater comes back), Stay
+ * again), Small (the singer closes, the plain floater comes back), Stay
  * (abort: back as it was; a tap beside the ring does the same) and Close
  * (held: the app ends). Back to the floater in the page's menu closes
  * the singer and the plain floater comes back.
@@ -125,7 +125,7 @@ final class SingerOverlay {
     /**
      * FULL: the singer full screen with its menus. SMALL: only the face, in a
      * small floater (drag moves it). MENU: the face in the middle of the
-     * screen with its ring (Singer, Floater, Stay, Close), after a long press on SMALL.
+     * screen with its ring (Singer, Small, Stay, Close), after a long press on SMALL.
      */
     private void setMode(int to) {
         if (web == null || mode == to) return;
