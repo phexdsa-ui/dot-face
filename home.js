@@ -10,7 +10,7 @@
 //
 // The test pages and the visual cards come from tests.js.
 
-export const REPO = 'https://github.com/phexdsa-ui/dot-face';
+export const REPO = 'https://github.com/phexdsa-ui/pointella';
 
 export const FEATURED = [
   {
@@ -27,7 +27,7 @@ export const FEATURED = [
     // GitHub releases, tried in order: the build from main, then the
     // preview build from a branch. The card links the first that exists.
     releases: ['overlay', 'overlay-preview'],
-    asset: 'dot-face-overlay.apk',
+    asset: 'pointella-overlay.apk',
     note: 'Android 8 or newer. Allow installing from your browser when the phone asks.',
   },
   {

@@ -1,6 +1,6 @@
 # Third-party notices
 
-dot-face bundles no third-party code. It bundles two fonts (see Fonts below). The webcam plugin
+Pointella bundles no third-party code. It bundles two fonts (see Fonts below). The webcam plugin
 (`src/plugins/facetrack.js`) and the voice splitter (`src/audio/split.js`)
 load these at runtime, from their own hosts:
 
