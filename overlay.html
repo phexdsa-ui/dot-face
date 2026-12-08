@@ -143,7 +143,7 @@ core.use(renderer.system);
 core.use(camview, { canvas, mode: 'dark', fit: false });
 core.use(lipsync);
 core.use(facetrack);
-core.use(person);
+core.use(person, { keep: true }); // your face stays for the next start
 
 // The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
 // the camera face works offline there. A plain browser loads them from the web.

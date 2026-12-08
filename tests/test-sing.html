@@ -190,7 +190,7 @@ core.use(react);
 core.use(impact);
 core.use(touch, { canvas });
 core.use(dots.system);
-core.use(person);
+core.use(person, { keep: inSingerApp }); // in the app your face stays for the next start (shared with the floater)
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
