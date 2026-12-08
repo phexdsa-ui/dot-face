@@ -1,13 +1,15 @@
 // Dot sculpt: mould the face. Grab a part of it and drag: brows up and down,
 // eyes wide or shut, the nose wrinkled, the mouth corners into a grin or a
 // frown, the jaw open, the head turned. 🎲 makes a random silly face, ↺ a
-// plain one, 📸 saves a picture (Pictures/Pointella in the app).
+// plain one, ⭐ keeps it as your own mood (⭐ Mine in the Mood ring),
+// 📸 saves a picture (Pictures/Pointella in the app).
 //
 //   const game = createDotSculpt({ host, face, events, act, app });
 //   game.stop();
 //
 // face:   the element holding the dot face (the game centres it, big)
-// act:    { pose(values | null), tint(regions | null, rgb, mix), mood(name), kick(u, v, strength) }
+// act:    { pose(values | null), tint(regions | null, rgb, mix), mood(name), kick(u, v, strength),
+//           keepMood(values) -> true if kept }
 //         from overlay.html; pose holds face parameters (src/face/params.js) over the moods,
 //         tint lights the dots of face regions (the part being moulded)
 // app:    window.Android in the overlay app (savePicture), else nothing
@@ -65,7 +67,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   say(HINT);
   const hud = kit.hud({
     icon: '🗿', title: 'Sculpt', stats: [['part', 'Moulding']],
-    buttons: [['🎲', () => silly()], ['↺', () => reset()], ['📸', () => save()], ['✕', () => events.exit?.()]],
+    buttons: [['🎲', () => silly()], ['↺', () => reset()], ['⭐', () => keep()], ['📸', () => save()], ['✕', () => events.exit?.()]],
   });
   hud.set('part', '–');
 
@@ -139,6 +141,13 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     pose = {};
     act.pose?.(null);
     act.mood?.('neutral', 1, 1e9);
+  }
+
+  function keep() {
+    const own = Object.keys(pose).some((k) => !/^(head|gaze)/.test(k) && pose[k] !== PARAMS[k].default);
+    if (!own || !act.keepMood?.(pose)) { say('Mould the face first, then ⭐ keeps it'); return; }
+    kit.tone(660, 0.08, 'triangle'); setTimeout(() => kit.tone(990, 0.12, 'triangle'), 90);
+    say('Kept! Pick it as ⭐ Mine in the Mood ring');
   }
 
   function silly() {

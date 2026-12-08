@@ -5,6 +5,8 @@
 //   expression:set   { name, intensity = 1, duration }
 //   expression:mix   { weights: { name: weight, ... }, intensity = 1, duration }
 //   expression:mood  { x, y, intensity = 1, duration }   point on the mood pad
+//   expression:define { name, label, params }   adds (or replaces) a preset, such as
+//                    a mood moulded in Dot sculpt; no pad point, so drift skips it
 // Announcements (events it emits):
 //   expression:change   { name, intensity, weights, from, to, distance, duration }
 //                       fired before the blend starts; listeners may change `duration`
@@ -42,6 +44,19 @@ export default {
     ctx.events.on('expression:set', (e = {}) => this.set(e.name, e.intensity, e));
     ctx.events.on('expression:mix', (e = {}) => this.mix(e.weights, e.intensity, e));
     ctx.events.on('expression:mood', (e = {}) => this.mood(e.x, e.y, e.intensity, e));
+    ctx.events.on('expression:define', (e = {}) => this.define(e.name, e.params, e.label));
+  },
+
+  // A preset of one's own. Parameters no preset used yet join the layer.
+  define(name, params = {}, label = name) {
+    if (!name) return;
+    if (this.presets === PRESETS) this.presets = { ...PRESETS }; // never the shared table
+    this.presets[name] = { label, params: { ...params } };
+    for (const key of Object.keys(params)) {
+      if (this.owned.includes(key)) continue;
+      this.owned.push(key);
+      this.from[key] = this.to[key] = this.now[key] = 0;
+    }
   },
 
   blank() {
