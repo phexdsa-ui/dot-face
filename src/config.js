@@ -81,6 +81,11 @@ export const DEFAULTS = {
     fov: 35,
   },
 
+  // Built-in faces (face/faces.js, plugins/faces.js).
+  faces: {
+    default: 'male',   // the face the dots take when nothing else was chosen: 'male' or 'female'
+  },
+
   // Person face (face/person/): the dots take a person's colours and shape from one picture.
   person: {
     shape: 1,          // how much of the person's proportions the dots take, 0 to 1
