@@ -1,7 +1,9 @@
 # Builds the Android overlay app (android/) and puts the APK where a phone
 # can download it:
 #   main     -> release "overlay" (Dot face overlay)
-#   branches -> pre-release "overlay-preview" (replaced on every build)
+#   branches -> pre-release "preview-<branch>" (one per branch, replaced on
+#               every build of that branch; claude/ is left out of the name),
+#               so two branches building at once never overwrite each other
 # Every build also keeps the APK as a run artifact.
 name: Android overlay APK
 
@@ -67,7 +69,7 @@ jobs:
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             TAG=overlay; TITLE="Dot face overlay"; PRE=""
           else
-            TAG=overlay-preview; TITLE="Dot face overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
+            SLUG=$(echo "${GITHUB_REF_NAME#claude/}" | tr -c 'A-Za-z0-9._\n-' '-'); TAG="preview-${SLUG}"; TITLE="Dot face overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
           fi
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" dot-face-overlay.apk $PRE --latest=false \
