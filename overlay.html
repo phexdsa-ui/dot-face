@@ -395,7 +395,7 @@ const RINGS = {
     // for now; the singer comes in a later piece of work.
     { icon: '🪝', label: 'Hook', act: hook, keepOpen: true },
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
-    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
   you: [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
@@ -504,12 +504,13 @@ function layoutRing(faceWidth, name = 'main') {
   for (const layer of layers) {
     const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
     const rr = r * layer.scale;
-    // Back always sits at the bottom of its ring; the rest spread over the
+    // Back (Close in the main ring) always sits at the bottom of its ring; the rest spread over the
     // remaining places, starting at the top.
-    const back = items.find((item) => item.back);
-    const others = items.filter((item) => !item.back);
+    const atBottom = (item) => item.back || item.bottom;
+    const back = items.find(atBottom);
+    const others = items.filter((item) => !atBottom(item));
     const angle = (item) => {
-      if (item.back) return Math.PI / 2;
+      if (atBottom(item)) return Math.PI / 2;
       const k = others.indexOf(item);
       if (!back) return -Math.PI / 2 + (k / others.length) * Math.PI * 2 + (layer.small ? Math.PI / others.length : 0);
       const span = Math.PI * 2 / (others.length + 1); // one gap for Back
