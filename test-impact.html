@@ -202,7 +202,8 @@ function makeFace({ withImpact = true, seed = 7, impact: tune = {}, extra = [] }
 
 {
   // Edges: hard throws to the right bounce back before the head leaves the screen.
-  const f = makeFace();
+  // Drags only nudge by default, so this face takes their full push.
+  const f = makeFace({ impact: { body: { drag: 1 } } });
   f.run(0.2);
   let most = 0;
   const p = [0, 0, 0, 0];
@@ -354,6 +355,37 @@ const offHome = (f, i) => Math.hypot(
   u.down(1, 0.5, 0.5, 0);
   for (let i = 1; i <= 6; i++) u.move(1, 0.5 + 0.08 * i, 0.5, i / 60);
   check(!u.hold(1), 'a finger that threw never becomes a press');
+}
+
+// ---------- the touch is the impact ----------
+
+{
+  const tap = (u, v) => {
+    const f = makeFace({ impact: { sparks: { share: 0 } } });
+    f.run(0.5);
+    let hit = null;
+    f.core.events.on('impact:hit', (e) => { hit = e; });
+    f.core.events.emit('touch:kick', { u, v, vx: 0, vy: 0, tap: true, strength: 0.7 });
+    f.run(0.12);
+    return { hit, body: f.rig.body, f };
+  };
+  const mid = tap(0.5, 0.45);
+  check(mid.hit && mid.hit.dented > 50, `a tap on the face hits it there (${mid.hit?.dented} dots dented, ${mid.hit?.region})`);
+  check(mid.body && mid.body.offset[2] < -0.1 && Math.abs(mid.body.offset[0]) < 0.02,
+    `a tap in the middle pushes the face straight back (z ${mid.body?.offset[2].toFixed(2)})`);
+  const side = tap(0.62, 0.45);
+  check(side.body && side.body.matrix[2] > 0.02, `a tap on the right side turns that side away (${side.body?.matrix[2].toFixed(3)})`);
+  const off = tap(0.04, 0.04);
+  check(!off.hit && off.body === null, 'a tap beside the face does nothing');
+  const drag = (() => {
+    const f = makeFace();
+    f.run(0.5);
+    f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, vx: 3, vy: 0, strength: 0.8 });
+    let most = 0;
+    f.run(0.6, () => { most = Math.max(most, f.rig.body?.offset[0] ?? 0); });
+    return most;
+  })();
+  check(drag > 0.03 && drag < 0.4, `a drag only nudges the face along (${drag.toFixed(2)} at most)`);
 }
 
 // ---------- phase 3: parts wobble, the face reacts ----------
@@ -512,7 +544,7 @@ core.use({
   afterRender() {
     const o = rig.body?.offset ?? [0, 0, 0];
     status.textContent =
-      `fast drag throws, slow drag turns, hold still to press\n` +
+      `tap hits, fast drag nudges, slow drag turns, hold to press\n` +
       `head ${o.map((v) => v.toFixed(2)).join(' ')}\n` +
       `${last}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
   },

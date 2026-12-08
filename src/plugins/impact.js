@@ -4,7 +4,8 @@
 // and shakes on hard throws. A finger held still presses a dent in.
 //
 // Commands (events it listens for):
-//   touch:kick  { u, v, vx, vy, strength }   from plugins/touch.js, or any page
+//   touch:kick  { u, v, vx, vy, strength, tap }   from plugins/touch.js, or any page:
+//               a tap hits the face at (u, v); a drag (vx, vy) nudges it along
 //   touch:poke  { u, v, down }
 // Announcements (events it emits):
 //   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z],
@@ -26,6 +27,7 @@ const BODY = {
   stiffness: 40, damping: 0.3, push: 7, depth: 0.6, spin: 0.5,
   spinStiffness: 30, spinDamping: 0.3, squash: 0.25,
   maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6, carry: 1,
+  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 0.35,
 };
 const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
 const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
@@ -123,18 +125,30 @@ export default {
     return { x: this.p[0], y: this.p[1], ppu: cam.focal / this.p[3] };
   },
 
-  kick({ u = 0.5, v = 0.5, vx = 0, vy = 0, strength = 1 } = {}) {
+  // A tap (vx = vy = 0, or tap: true) hits the face where the finger is:
+  // it is pushed back into the screen there and turns away from the finger.
+  // A tap off the face does nothing. A drag (vx, vy) nudges the head along.
+  kick({ u = 0.5, v = 0.5, vx = 0, vy = 0, strength = 1, tap } = {}) {
     const b = this.body;
     const cam = this.ctx.camera;
     const speed = Math.hypot(vx, vy);
-    if (!(speed > 0) || !(strength > 0)) return false;
+    const tapped = tap ?? !(speed > 0);
+    if (!(strength > 0)) return false;
     const [right, up, back] = this.axes();
-    const ux = vx / speed, uy = -vy / speed; // screen y runs down
-    const p = b.push * Math.min(1, strength);
+    const ux = tapped ? 0 : vx / speed, uy = tapped ? 0 : -vy / speed; // screen y runs down
+    const s = Math.min(1, strength);
 
-    // Throw: along the finger, and some of it into the background.
+    if (tapped) {
+      const at = this.screen();
+      if (!at || Math.hypot(u * cam.width - at.x, v * cam.height - at.y) > b.reach * at.ppu) return false;
+    }
+
+    // A tap pushes straight in; a drag pushes along the finger, and a bit in.
     const dir = [0, 0, 0];
-    for (let i = 0; i < 3; i++) dir[i] = (right[i] * ux + up[i] * uy) * p - back[i] * b.depth * p;
+    const p = tapped ? b.tapPush * s : b.push * b.drag * s;
+    for (let i = 0; i < 3; i++) {
+      dir[i] = tapped ? -back[i] * p : (right[i] * ux + up[i] * uy) * p - back[i] * b.depth * p;
+    }
     for (let i = 0; i < 3; i++) this.vel[i] += dir[i];
 
     // Spin: the finger's lever arm about the head's middle (r x J).
@@ -148,10 +162,11 @@ export default {
     }
     const r = [0, 0, 0];
     for (let i = 0; i < 3; i++) r[i] = right[i] * rx + up[i] * ry + back[i] * 0.6;
+    const twist = b.spin * (tapped ? b.tapSpin : 1);
     const spin = [
-      (r[1] * dir[2] - r[2] * dir[1]) * b.spin,
-      (r[2] * dir[0] - r[0] * dir[2]) * b.spin,
-      (r[0] * dir[1] - r[1] * dir[0]) * b.spin,
+      (r[1] * dir[2] - r[2] * dir[1]) * twist,
+      (r[2] * dir[0] - r[0] * dir[2]) * twist,
+      (r[0] * dir[1] - r[1] * dir[0]) * twist,
     ];
     for (let i = 0; i < 3; i++) this.spin[i] += spin[i];
 
