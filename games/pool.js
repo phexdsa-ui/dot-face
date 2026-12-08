@@ -22,6 +22,8 @@
 //           won(), exit() }, all optional. side/edge: 'left' | 'right' | 'top' | 'bottom',
 //         strength 0..1; rolled(vx): the cue ball's sideways speed, -1..1.
 
+import { createKit } from './kit.js';
+
 const COLORS = ['#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c', '#111',
   '#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c'];
 const STRIPES = [false, false, false, false, false, false, false, false, true, true, true, true, true, true, true];
@@ -47,6 +49,28 @@ export function createPool({ host, face, events = {} }) {
   const who = button('👤', () => { players = players === 1 ? 2 : 1; who.textContent = players === 1 ? '👤' : '👥'; rack(); });
   who.setAttribute('aria-label', 'One or two players');
   bar.append(who, button('↺', () => rack()), button('✕', () => events.exit?.()));
+  // The end: a score card and the lasting leaderboard, as in the other games (kit.js).
+  const kit = createKit({ host, face, name: 'pool' });
+  let scratches = 0;
+  // One player: every ball is 100, each shot under 40 is worth 30 more, each
+  // time the face went into a pocket costs 100.
+  const scoreOf = () => Math.max(0, 1500 + Math.max(0, 40 - shots) * 30 - scratches * 100);
+  function finish() {
+    if (kit.screenOpen) return;
+    setTimeout(() => {
+      if (!won) return;
+      if (players === 1) {
+        const score = scoreOf();
+        const result = kit.record(score, `${shots} shots${scratches ? ` · ${scratches}× in a pocket` : ''}`);
+        kit.screen({ icon: '🎱', score, scoreLabel: 'Score', result,
+          sub: `All 15 in with ${shots} shots${scratches ? `, the face in a pocket ${scratches}×` : ''}`,
+          onPlay: () => rack(), onExit: () => events.exit?.() });
+      } else {
+        kit.screen({ icon: '🎱', title: `Player ${winner + 1} wins!`, sub: `${note} · ${shots} shots in all`,
+          play: 'Play again', onPlay: () => rack(), onExit: () => events.exit?.() });
+      }
+    }, 1400); // the last ball drops first
+  }
   // The power scaler: the pull times scale, up to full power.
   let scale = 1;
   const scaler = document.createElement('label');
@@ -104,6 +128,8 @@ export function createPool({ host, face, events = {} }) {
     balls = [];
     won = false;
     shots = 0;
+    scratches = 0;
+    kit.closeScreen();
     turn = 0; groups = [null, null]; winner = -1; shot = null; note = '';
     // A triangle of 15 in the top third, the 8 (black) in the middle.
     const order = [0, 9, 1, 10, 7, 2, 11, 3, 12, 4, 13, 5, 14, 6, 8];
@@ -216,10 +242,11 @@ export function createPool({ host, face, events = {} }) {
       events.pocket?.(true);
       scratchAt = performance.now() + 1200;
       if (shot) shot.scratch = true;
+      scratches++;
     } else {
       events.pocket?.(false);
       if (shot) shot.potted.push(b.n);
-      if (players === 1 && balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); }
+      if (players === 1 && balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); finish(); }
     }
   }
 
@@ -235,6 +262,7 @@ export function createPool({ host, face, events = {} }) {
       won = true;
       note = winner === me ? `${name(me)} sinks the 8!` : `${name(me)} sank the 8 too early`;
       events.won?.();
+      finish();
       return;
     }
     const own = potted.filter((n) => groupOf(n));
@@ -251,22 +279,29 @@ export function createPool({ host, face, events = {} }) {
 
   // ---------- touch: pull back from the face, let go to shoot ----------
   const maxPull = () => Math.min(W, H) * 0.35;
+  // A shot is called off by sliding back into the ring where the drag began
+  // (it shows ✕ and lights up) and lifting there, or by a second finger.
+  const cancelR = () => Math.max(30, RC * 0.9);
+  const inCancel = () => aim && Math.hypot(aim.x - aim.sx, aim.y - aim.sy) < cancelR();
+  let cancelled = -Infinity; // when a shot was last called off, for a short "cancelled" flash
   canvas.addEventListener('pointerdown', (e) => {
+    if (aim && e.pointerId !== aim.id) { aim = null; cancelled = performance.now(); return; } // a second finger
     if (cue.sunk || moving() || shot || (players === 2 && won)) return;
     // Anywhere on the table: the drag itself is the pull (like a slingshot), so a
     // face against the rail is shot by pulling back anywhere there is room.
     // A drag that starts on the face is the same as before: pull back from it.
     const onFace = Math.hypot(e.clientX - cue.x, e.clientY - cue.y) <= RC * 3;
-    aim = { sx: onFace ? cue.x : e.clientX, sy: onFace ? cue.y : e.clientY, x: e.clientX, y: e.clientY };
-    canvas.setPointerCapture?.(e.pointerId);
+    aim = { sx: onFace ? cue.x : e.clientX, sy: onFace ? cue.y : e.clientY, x: e.clientX, y: e.clientY, id: e.pointerId };
+    try { canvas.setPointerCapture?.(e.pointerId); } catch { /* a pointer the browser no longer has */ }
   });
-  canvas.addEventListener('pointermove', (e) => { if (aim) { aim.x = e.clientX; aim.y = e.clientY; } });
+  canvas.addEventListener('pointermove', (e) => { if (aim && e.pointerId === aim.id) { aim.x = e.clientX; aim.y = e.clientY; } });
   const release = (e, shoot) => {
-    if (!aim) return;
+    if (!aim || e.pointerId !== aim.id) return;
     const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
     const raw = Math.hypot(dx, dy);
+    const off = inCancel();
     aim = null;
-    if (!shoot || raw < RC * 0.6) return;
+    if (!shoot || off) { if (off) cancelled = performance.now(); return; }
     const power = Math.min(1, (raw * scale) / maxPull()); // the scaler: a short pull can be a hard shot
     const pull = power * maxPull();
     const speed = power * R * 85;
@@ -294,6 +329,18 @@ export function createPool({ host, face, events = {} }) {
     }
     // The aim: a line where the cue ball goes, longer with more pull.
     if (aim) {
+      // The cancel ring where the drag began: lit while the finger is back in it.
+      const lit = inCancel();
+      g.lineWidth = 2;
+      g.strokeStyle = lit ? 'rgba(255, 110, 110, 0.95)' : 'rgba(255, 255, 255, 0.35)';
+      g.fillStyle = lit ? 'rgba(255, 80, 80, 0.25)' : 'rgba(0, 0, 0, 0)';
+      g.beginPath(); g.arc(aim.sx, aim.sy, cancelR(), 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = lit ? '#fff' : 'rgba(255, 255, 255, 0.55)';
+      g.font = `bold ${lit ? 15 : 12}px system-ui`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(lit ? '✕ cancel' : '✕', aim.sx, aim.sy + cancelR() + 12);
+    }
+    if (aim && !inCancel()) {
       const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
       if (aim.sx !== cue.x || aim.sy !== cue.y) { // pulled away from the face: show the drag too
         g.strokeStyle = 'rgba(255, 200, 120, 0.45)';
@@ -344,6 +391,12 @@ export function createPool({ host, face, events = {} }) {
       g.strokeStyle = 'rgba(200, 225, 255, 0.35)';
       g.lineWidth = 1.5;
       g.beginPath(); g.arc(cue.x, cue.y, RC, 0, Math.PI * 2); g.stroke();
+    }
+    if (performance.now() - cancelled < 900) {
+      g.fillStyle = 'rgba(255, 150, 150, 0.9)';
+      g.font = 'bold 16px system-ui';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('Shot cancelled', W / 2, H * 0.55);
     }
     g.fillStyle = 'rgba(205, 221, 238, 0.85)';
     g.font = '14px system-ui';
@@ -399,6 +452,7 @@ export function createPool({ host, face, events = {} }) {
       canvas.remove();
       bar.remove();
       scaler.remove();
+      kit.stop();
       for (const k of ['position', 'width', 'height', 'left', 'top', 'transform', 'opacity']) face.style[k] = '';
     },
   };

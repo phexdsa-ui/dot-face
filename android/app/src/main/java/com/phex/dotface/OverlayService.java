@@ -30,6 +30,8 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.ViewConfiguration;
+import android.content.res.Configuration;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
@@ -242,6 +244,8 @@ public class OverlayService extends Service {
     private void show() {
         prefs = new Prefs(this);
         wm = getSystemService(WindowManager.class);
+        screenW = getResources().getDisplayMetrics().widthPixels;
+        screenH = getResources().getDisplayMetrics().heightPixels;
         singerOverlay = new SingerOverlay(this, wm, new SingerOverlay.Host() {
             @Override public boolean pageMay(String resource) { return OverlayService.this.pageMay(resource); }
             @Override public void singerOverlayClosed() { comeBack(); }
@@ -439,8 +443,11 @@ public class OverlayService extends Service {
     }
 
     /** A game from the menu: the window fills the screen, then the page starts it. */
+    private boolean gaming; // a game fills the screen: a touch outside (the system bars) must not end it
+
     private void startGame(String name) {
         if (!menuOpen || frame == null) return;
+        gaming = true;
         setWander(false);
         stopFlying();
         int sw = getResources().getDisplayMetrics().widthPixels;
@@ -472,11 +479,15 @@ public class OverlayService extends Service {
 
     /** Animates the window to a place and size. */
     private void moveTo(int x, int y, int w, int h, Runnable done) {
+        moveTo(x, y, w, h, MOVE_MS, new DecelerateInterpolator(), done);
+    }
+
+    private void moveTo(int x, int y, int w, int h, long ms, android.animation.TimeInterpolator how, Runnable done) {
         if (moving != null) moving.cancel();
         int x0 = lp.x, y0 = lp.y, w0 = lp.width, h0 = lp.height;
         moving = ValueAnimator.ofFloat(0f, 1f);
-        moving.setDuration(MOVE_MS);
-        moving.setInterpolator(new DecelerateInterpolator());
+        moving.setDuration(ms);
+        moving.setInterpolator(how);
         moving.addUpdateListener(a -> {
             if (frame == null) return;
             float t = (float) a.getAnimatedValue();
@@ -583,6 +594,56 @@ public class OverlayService extends Service {
         web.onResume();
         web.evaluateJavascript("dotface.singerDone && dotface.singerDone()", null);
     }
+
+    // ---------- the phone turns ----------
+
+    private int screenW, screenH; // the screen the window was last placed on
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        // The new size can lag a moment behind the change.
+        main.postDelayed(this::screenTurned, 120);
+    }
+
+    /** Portrait <-> landscape: the face walks to the same part of the new screen
+     *  (a game or the menu refits at once). */
+    private void screenTurned() {
+        if (frame == null) return;
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int ow = screenW, oh = screenH;
+        if (sw == ow && sh == oh) return;
+        screenW = sw;
+        screenH = sh;
+        if (ow <= 0 || oh <= 0) return;
+        if (gaming) { moveTo(0, 0, sw, sh, null); return; } // the game fills the new screen
+        // Where the face's middle was, as a share of the old screen, on the new one.
+        if (menuOpen) {
+            if (beforeMenu != null) { // where it goes back to after the menu
+                beforeMenu[0] = clamp(Math.round((beforeMenu[0] + beforeMenu[2] / 2f) / ow * sw - beforeMenu[2] / 2f), sw - beforeMenu[2]);
+                beforeMenu[1] = clamp(Math.round((beforeMenu[1] + beforeMenu[3] / 2f) / oh * sh - beforeMenu[3] / 2f), sh - beforeMenu[3]);
+            }
+            moveTo((sw - lp.width) / 2, (sh - lp.height) / 2, lp.width, lp.height, null);
+            return;
+        }
+        int tx = clamp(Math.round((lp.x + lp.width / 2f) / ow * sw - lp.width / 2f), sw - lp.width);
+        int ty = clamp(Math.round((lp.y + lp.height / 2f) / oh * sh - lp.height / 2f), sh - lp.height);
+        if (away) { lp.x = tx; lp.y = ty; wm.updateViewLayout(frame, lp); return; } // hidden: just there when it comes back
+        if (wandering) { posX = tx; posY = ty; lp.x = tx; lp.y = ty; wm.updateViewLayout(frame, lp); return; }
+        if (flying) stopFlying();
+        // A walk, not a jump: at a stroll's pace, the head turned where it goes.
+        float dist = (float) Math.hypot(tx - lp.x, ty - lp.y);
+        long ms = Math.max(500, Math.min(1600, Math.round(dist / dp(260) * 1000)));
+        if (web != null && dist > dp(4)) web.evaluateJavascript("dotface.walk(" + (tx > lp.x ? 1 : -1) + ")", null);
+        moveTo(tx, ty, lp.width, lp.height, ms, new AccelerateDecelerateInterpolator(), () -> {
+            if (web != null) web.evaluateJavascript("dotface.walk(0)", null);
+            prefs.place(lp.x, lp.y);
+        });
+    }
+
+    /** v kept within 0..max (0 if max is below 0). */
+    private static int clamp(int v, int max) { return Math.max(0, Math.min(v, Math.max(0, max))); }
 
     // ---------- wander ----------
 
@@ -733,7 +794,7 @@ public class OverlayService extends Service {
         /** The singer with its music Library open (Music in the menu). */
         @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         /** The game ended: back to the floater, as when the menu closes. */
-        @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
+        @JavascriptInterface public void gameOver() { main.post(() -> { gaming = false; closeMenu(); }); }
         /** A picture from a game (Dot sculpt): a PNG, base64, into Pictures/Pointella. Says where, or "". */
         @JavascriptInterface public String savePicture(String name, String base64) {
             try {
@@ -893,7 +954,10 @@ public class OverlayService extends Service {
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
             if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
-                if (menuOpen) closeMenu();
+                // Outside the ring closes it; outside a game (a swipe from the
+                // system bars to switch apps) does not: that shrank the window
+                // under the running game, which then took no more shots.
+                if (menuOpen && !gaming) closeMenu();
                 return true;
             }
             return super.dispatchTouchEvent(ev);

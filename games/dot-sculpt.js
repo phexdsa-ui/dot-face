@@ -1,42 +1,41 @@
-// Dot sculpt: mould the face. Grab a part of it and drag: brows up and down,
-// eyes wide or shut, the nose wrinkled, the mouth corners into a grin or a
-// frown, the jaw open, the head turned. 🎲 makes a random silly face, ↺ a
-// plain one, ⭐ keeps it as your own mood (⭐ Mine in the Mood ring),
-// 📸 saves a picture (Pictures/Pointella in the app).
+// Dot sculpt: mould the face. Two modes (the first button in the top bar):
+//
+//  🙂 Mood   handles sit on the face's parts (brows, eyes, nose, cheeks,
+//            cheekbones, mouth corners, lips, chin, hairline). The finger
+//            takes the nearest handle (a line shows which), and a drag moves
+//            that part: brows up and down, eyes wide or shut, a grin or a
+//            frown... Away from every handle a drag turns the head.
+//            ⭐ keeps the face as your own mood (⭐ Mine in the Mood ring).
+//  🗿 Shape  about 35 points of the face's shape (face/person/anchors.js):
+//            drag one and the face itself changes, both sides alike.
+//            ⭐ keeps it as your own face (⭐ Mine in the You ring).
+//
+// 🎲 a random face, ↺ back to plain, 📸 saves a picture (Pictures/Pointella).
 //
 //   const game = createDotSculpt({ host, face, events, act, app });
 //   game.stop();
 //
-// face:   the element holding the dot face (the game centres it, big)
-// act:    { pose(values | null), tint(regions | null, rgb, mix), mood(name), kick(u, v, strength),
-//           keepMood(values) -> true if kept }
-//         from overlay.html; pose holds face parameters (src/face/params.js) over the moods,
-//         tint lights the dots of face regions (the part being moulded)
+// act (overlay.html): pose(values | null), tint(regions | null, rgb, mix), mood(name),
+//   kick(u, v, strength), keepMood(values), locate([[u, v]...]) -> [{x, y}] + unit
+//   (CSS px per head unit), shape({ shift, bands } | null, moved uvs?), keepFace(face),
+//   face() -> { name, shift, bands, person }
 // app:    window.Android in the overlay app (savePicture), else nothing
 // events: { exit() }
 
 import { createKit } from './kit.js';
 import { PARAMS } from '../src/face/params.js';
 import { REGIONS, REGION_COLOR } from '../src/face/regions.js';
+import { ANCHORS } from '../src/face/person/anchors.js';
 
-// Cheekbones (cheekbones, cheekboneHeight) where this build of the face has them.
 const BONES = 'cheekbones' in PARAMS && 'cheekboneHeight' in PARAMS;
+const anchor = Object.fromEntries(ANCHORS.map((a) => [a.name, a]));
+const uvOf = (...names) => [
+  names.reduce((s, n) => s + anchor[n].u, 0) / names.length,
+  names.reduce((s, n) => s + anchor[n].v, 0) / names.length,
+];
 
-// Which part of the face is under the finger, from where it touched inside
-// the face's box (u across, v down, 0..1). The head's dots fill about the
-// middle 48% of the box across and 64% down (measured on the overlay).
-export function partAt(u, v) {
-  const cu = (u - 0.5) / 0.24, cv = (v - 0.52) / 0.32; // -1..1 over the head
-  if (Math.hypot(cu, cv) > 1.12) return 'head';
-  if (cv < -0.47) return 'top';
-  if (cv < -0.2) return 'brows';
-  if (cv < 0.14) return 'eyes';
-  if (cv < 0.47) return Math.abs(cu) < 0.28 ? 'nose' : BONES && Math.abs(cu) > 0.62 ? 'bones' : 'cheeks';
-  if (cv < 0.78) return Math.abs(cu) > 0.24 ? 'corners' : 'mouth';
-  return 'jaw';
-}
-
-// What a drag does to each part: dx, dy are in face heights (right, down).
+// ---------- Mood mode ----------
+// What a drag does to each part: dx, dy in face heights (right, down);
 // side is -1 on the viewer's left half of the face, 1 on the right.
 const MOULD = {
   top: (dx, dy) => ({ browRaise: -dy * 2, headRoll: -dx * 1.2 }),
@@ -46,115 +45,277 @@ const MOULD = {
   eyes: (dx, dy) => (dy < 0 ? { eyeWide: -dy * 4, eyeClose: dy * 4, gazeX: dx * 4 } : { eyeClose: dy * 4, eyeWide: -dy * 3, gazeX: dx * 4 }),
   nose: (dx, dy) => ({ noseWrinkle: -dy * 4, upperLipRaise: -dy * 3 }),
   cheeks: (dx, dy) => ({ cheekRaise: -dy * 4, eyeSquint: -dy * 2 }),
-  // The outer cheeks: out = prominent bones, in = soft; up and down moves them.
   bones: (dx, dy, side) => ({ cheekbones: dx * side * 4, cheekboneHeight: -dy * 4 }),
   corners: (dx, dy, side) => ({ smile: -dy * 4, mouthWide: dx * side * 4, mouthRound: -dx * side * 4 }),
   mouth: (dx, dy) => (dy > 0 ? { jawOpen: dy * 4 } : { jawOpen: dy * 4, lipPress: -dy * 4 }),
   jaw: (dx, dy) => ({ jawOpen: dy * 4, headYaw: dx * 0.8 }),
   head: (dx, dy) => ({ headYaw: dx * 1.6, headPitch: dy * 1.2 }),
 };
+// Where each part's handle sits (anchor names; several = their middle).
+export const MOOD_HANDLES = [
+  ['top', 'hairline'],
+  ['brows', 'browPeakL'], ['brows', 'browPeakR'],
+  ['eyes', 'irisL'], ['eyes', 'irisR'],
+  ['nose', 'noseTip'],
+  ['cheeks', 'cheekHollowL'], ['cheeks', 'cheekHollowR'],
+  ...(BONES ? [['bones', 'cheekBoneL'], ['bones', 'cheekBoneR']] : []),
+  ['corners', 'mouthCornerL'], ['corners', 'mouthCornerR'],
+  ['mouth', 'upperLipDip', 'lowerLipEdge'],
+  ['jaw', 'chinBottom'],
+].map(([part, ...names]) => ({ part, uv: uvOf(...names), side: Math.sign(anchor[names[0]].u) || 0 }));
 
-// The face regions (src/face/regions) each part moves, lit while it is held.
 export const PART_REGIONS = {
   top: ['skull'], brows: ['brow'], eyes: ['eye'], nose: ['nose'], cheeks: ['cheek'], bones: ['cheek'],
   corners: ['mouth', 'cheek'], mouth: ['mouth'], jaw: ['jaw', 'mouth'], head: REGIONS,
 };
+const PART_NAME = {
+  top: 'forehead', brows: 'brow', eyes: 'eye', nose: 'nose', cheeks: 'cheek', bones: 'cheekbone',
+  corners: 'mouth corner', mouth: 'lips', jaw: 'chin', head: 'head',
+};
 const PART_COLOR = { ...Object.fromEntries(Object.entries(PART_REGIONS).map(([p, r]) => [p, REGION_COLOR[r[0]]])), head: '#ffffff', bones: '#ffb347' };
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
 const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min, v));
+
+// ---------- Shape mode ----------
+// Every anchor but the iris (the eyes keep their place in the rig). A shift
+// is kept per point without its L or R, for the viewer's right side; the
+// other side is its mirror (face/faces.js).
+const base = (name) => name.replace(/[LR]$/, '');
+export const SHAPE_HANDLES = ANCHORS.filter((a) => !a.name.startsWith('iris'))
+  .map((a) => ({ name: a.name, point: base(a.name), uv: [a.u, a.v], side: Math.sign(a.u) }));
+const REACH = 0.15; // head units a point may move each way
+const pretty = (p) => p.replace(/([A-Z])/g, ' $1').toLowerCase();
+const regionOfPoint = (p) => (/^brow/.test(p) ? 'brow' : /^eye|^iris/.test(p) ? 'eye' : /^nose|^nostril/.test(p) ? 'nose'
+  : /Lip|^mouth/.test(p) ? 'mouth' : /^chin|^jaw/.test(p) ? 'jaw' : /^cheek/.test(p) ? 'cheek' : 'skull');
+
+// The handle nearest to (x, y) among placed ones, within reach px; else null.
+export function nearest(handles, spots, x, y, reach) {
+  let best = null, bestD = reach;
+  handles.forEach((h, i) => {
+    const s = spots[i];
+    if (!s) return;
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
 
 export function createDotSculpt({ host, face, events = {}, act = {}, app = null, rng = Math.random }) {
   const kit = createKit({ host, face, name: 'dot-sculpt' });
   const text = kit.label({ top: 'auto', bottom: '22px' });
   const say = (s) => { text.textContent = s; };
-  const HINT = 'Drag a part of the face to mould it';
-  say(HINT);
+  const HINTS = {
+    mood: 'Drag a handle · drag elsewhere to turn the head',
+    shape: 'Drag a point to reshape the face · both sides follow',
+  };
+  let mode = 'mood';
   const hud = kit.hud({
-    icon: '🗿', title: 'Sculpt', stats: [] /* the ring under the finger names the part */,
-    buttons: [['🎲', () => silly()], ['↺', () => reset()], ['⭐', () => keep()], ['📸', () => save()], ['✕', () => events.exit?.()]],
+    icon: '🗿', title: 'Sculpt', stats: [],
+    buttons: [['🙂', () => setMode(mode === 'mood' ? 'shape' : 'mood')], ['🎲', () => silly()], ['↺', () => reset()],
+      ['⭐', () => keep()], ['📸', () => save()], ['✕', () => events.exit?.()]],
   });
+  const modeButton = hud.buttons[0];
 
+  // The handles, drawn on a canvas under the touch cover.
+  const paint = kit.canvas();
+  paint.style.pointerEvents = 'none';
+  paint.style.zIndex = '2';
+  const g = paint.getContext('2d');
   // Touches land on this see-through cover (the face itself takes none in a game).
   const pad = document.createElement('div');
-  Object.assign(pad.style, { position: 'fixed', inset: '0', touchAction: 'none', zIndex: '2' });
+  Object.assign(pad.style, { position: 'fixed', inset: '0', touchAction: 'none', zIndex: '3' });
   kit.add(pad);
-  const mark = document.createElement('div'); // a ring under the finger, with the part's name
-  Object.assign(mark.style, {
-    position: 'fixed', width: '56px', height: '56px', margin: '-28px 0 0 -28px', borderRadius: '50%',
-    border: '2px solid rgba(140, 200, 255, 0.8)', pointerEvents: 'none', display: 'none', zIndex: '3',
-    color: '#cde', font: '11px system-ui', textAlign: 'center', lineHeight: '96px', textShadow: '0 1px 2px #000',
-  });
-  kit.add(mark);
 
-  let pose = {};      // the moulded face: parameter -> value
-  let grab = null;    // { part, side, x, y, from }
+  let pose = {};                         // Mood: parameter -> value
+  const start = act.face?.() ?? {};      // the face before the game
+  const startShift = () => JSON.parse(JSON.stringify(start.shift ?? {}));
+  let shape = { shift: startShift(), bands: start.bands ?? [] };
+  let shaped = false;                    // Shape changed something
+  let grab = null;   // { handle index or -1 (head), x, y, from, finger: {x, y} }
+  let spots = [];
+
+  const handles = () => (mode === 'mood' ? MOOD_HANDLES : SHAPE_HANDLES);
+  const show = () => act.pose?.({ ...pose });
 
   function layout() {
     const W = innerWidth, H = innerHeight;
-    const fw = Math.min(W * 0.92, (H - 120) / 1.25);
-    kit.placeFace(W / 2, H / 2 + 20, fw);
+    // Big: the head fills only the middle of the face's box, and the
+    // handles need room between them.
+    const fw = Math.min(W * 1.75, ((H - 110) / 1.25) * 1.3);
+    kit.placeFace(W / 2, (H + 52 - 50) / 2, fw);
+    paint.fit();
   }
   addEventListener('resize', layout);
 
-  const show = () => act.pose?.({ ...pose });
+  function setMode(next) {
+    mode = next;
+    modeButton.textContent = mode === 'mood' ? '🙂' : '🗿';
+    grab = null;
+    act.tint?.(null);
+    say(mode === 'shape' && start.person ? 'Shape moulds the built-in face, not your own captured one' : HINTS[mode]);
+    kit.tone(mode === 'mood' ? 520 : 390, 0.08, 'triangle');
+  }
 
+  // ---------- drawing ----------
+  let raf = 0;
+  function draw() {
+    raf = requestAnimationFrame(draw);
+    const list = handles();
+    spots = act.locate ? act.locate(list.map((h) => h.uv)) : [];
+    const d = paint.dpr;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    const held = grab?.index ?? null;
+    const partner = held !== null && mode === 'shape' ? list[held].point : null;
+    const heldPart = held !== null && held >= 0 && mode === 'mood' ? list[held].part : null;
+    list.forEach((h, i) => {
+      const s = spots[i];
+      if (!s) return;
+      const on = i === held, twin = !on && ((partner && h.point === partner) || (heldPart && h.part === heldPart));
+      const color = mode === 'mood' ? PART_COLOR[h.part] : '#8fe3ff';
+      const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 5;
+      g.globalAlpha = held !== null && !on && !twin ? 0.35 : 0.95;
+      g.beginPath();
+      g.arc(s.x, s.y, r, 0, Math.PI * 2);
+      g.fillStyle = color;
+      g.fill();
+      g.lineWidth = on ? 3 : 1.5;
+      g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,0.6)';
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+    if (grab) {
+      // The pick, shown: a line from the finger to what it holds, and its name.
+      const s = grab.index >= 0 ? spots[grab.index] : null;
+      const f = grab.finger;
+      if (s) {
+        g.setLineDash([4, 4]);
+        g.strokeStyle = 'rgba(255,255,255,0.7)';
+        g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(s.x, s.y); g.stroke();
+        g.setLineDash([]);
+      }
+      const name = grab.index < 0 ? 'head' : mode === 'mood' ? PART_NAME[list[grab.index].part] : pretty(list[grab.index].point);
+      const at = s ?? f;
+      g.font = "15px 'Fredoka', system-ui, sans-serif";
+      g.textAlign = 'center';
+      g.lineWidth = 4;
+      g.strokeStyle = 'rgba(0,0,0,0.75)';
+      g.strokeText(name, at.x, at.y - 18);
+      g.fillStyle = '#fff';
+      g.fillText(name, at.x, at.y - 18);
+    }
+  }
+
+  // ---------- touch ----------
+  const reachPx = () => Math.max(34, Math.min(80, (spots.unit || 300) * (mode === 'mood' ? 0.2 : 0.09)));
   pad.addEventListener('pointerdown', (e) => {
+    const list = handles();
+    const i = nearest(list, spots, e.clientX, e.clientY, reachPx());
+    if (i === null && mode === 'shape') { say('Touch one of the points'); return; }
+    const index = i ?? -1;
     const box = face.getBoundingClientRect();
-    const u = (e.clientX - box.left) / box.width, v = (e.clientY - box.top) / box.height;
-    const part = partAt(u, v);
-    grab = { part, side: u < 0.5 ? -1 : 1, x: e.clientX, y: e.clientY, from: { ...pose }, h: box.height };
+    grab = {
+      index, x: e.clientX, y: e.clientY, h: box.height, finger: { x: e.clientX, y: e.clientY },
+      from: mode === 'mood' ? { ...pose } : JSON.parse(JSON.stringify(shape.shift)),
+      unit: spots.unit || box.height / 2,
+    };
     pad.setPointerCapture?.(e.pointerId);
-    Object.assign(mark.style, { display: 'block', left: `${e.clientX}px`, top: `${e.clientY}px` });
-    mark.textContent = part;
-    mark.style.borderColor = PART_COLOR[part];
-    mark.style.color = PART_COLOR[part];
-    act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
+    if (mode === 'mood') {
+      const part = index < 0 ? 'head' : list[index].part;
+      act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
+    } else {
+      act.tint?.([regionOfPoint(list[index].point)], [143, 227, 255], 0.6);
+    }
+    kit.tone(700, 0.04, 'sine', 0.05);
     say('');
   });
+  let pending = false;
   pad.addEventListener('pointermove', (e) => {
     if (!grab) return;
-    const dx = (e.clientX - grab.x) / grab.h, dy = (e.clientY - grab.y) / grab.h;
-    const change = MOULD[grab.part](dx, dy, grab.side);
-    pose = { ...grab.from };
-    for (const [name, d] of Object.entries(change)) {
-      if (!d || !PARAMS[name]) continue;
-      pose[name] = clamp(name, (grab.from[name] ?? PARAMS[name].default) + d);
+    grab.finger = { x: e.clientX, y: e.clientY };
+    if (mode === 'mood') {
+      const h = grab.index >= 0 ? MOOD_HANDLES[grab.index] : null;
+      const dx = (e.clientX - grab.x) / grab.h, dy = (e.clientY - grab.y) / grab.h;
+      const change = MOULD[h ? h.part : 'head'](dx, dy, h ? (h.side || 1) : 1);
+      pose = { ...grab.from };
+      for (const [name, d] of Object.entries(change)) {
+        if (!d || !PARAMS[name]) continue;
+        pose[name] = clamp(name, (grab.from[name] ?? PARAMS[name].default) + d);
+      }
+      show();
+      return;
     }
-    Object.assign(mark.style, { left: `${e.clientX}px`, top: `${e.clientY}px` });
-    show();
+    // Shape: the point follows the finger, in head units (+x away from the
+    // midline, +y up); a midline point only moves up and down.
+    const h = SHAPE_HANDLES[grab.index];
+    const was = grab.from[h.point] ?? [0, 0, 0];
+    const dx = (e.clientX - grab.x) / grab.unit, dy = -(e.clientY - grab.y) / grab.unit;
+    const lim = (v) => Math.max(-REACH, Math.min(REACH, v));
+    shape.shift[h.point] = [h.side ? lim(was[0] + dx * h.side) : 0, lim(was[1] + dy), was[2]];
+    shaped = true;
+    if (!pending) { // at most once a frame: every dot is bound again
+      pending = true;
+      const moved = SHAPE_HANDLES.filter((x) => x.point === h.point).map((x) => x.uv);
+      requestAnimationFrame(() => { pending = false; act.shape?.(shape, moved); });
+    }
   });
   const lift = (e) => {
     e.stopPropagation();
     if (!grab) return;
-    // A tap without a drag pokes the face instead.
-    if (Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 6) {
+    // A tap without a drag (Mood) pokes the face instead.
+    if (mode === 'mood' && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 6) {
       const box = face.getBoundingClientRect();
       act.kick?.((e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height, 0.35);
     }
     grab = null;
-    mark.style.display = 'none';
     act.tint?.(null);
-    say(HINT);
+    say(HINTS[mode]);
   };
   pad.addEventListener('pointerup', lift);
   pad.addEventListener('pointercancel', lift);
 
   function reset() {
-    pose = {};
-    act.pose?.(null);
-    act.mood?.('neutral', 1, 1e9);
+    if (mode === 'mood') {
+      pose = {};
+      act.pose?.(null);
+      act.mood?.('neutral', 1, 1e9);
+      return;
+    }
+    shape = { shift: startShift(), bands: start.bands ?? [] };
+    shaped = false;
+    act.shape?.(null);
   }
 
   function keep() {
+    const chime = () => { kit.tone(660, 0.08, 'triangle'); setTimeout(() => kit.tone(990, 0.12, 'triangle'), 90); };
+    if (mode === 'shape') {
+      if (!shaped || !act.keepFace?.(shape)) { say('Move a point first, then ⭐ keeps the shape'); return; }
+      shaped = false;
+      chime();
+      say('Kept! Your face is ⭐ Mine in the You ring');
+      return;
+    }
     const own = Object.keys(pose).some((k) => !/^(head|gaze)/.test(k) && pose[k] !== PARAMS[k].default);
     if (!own || !act.keepMood?.(pose)) { say('Mould the face first, then ⭐ keeps it'); return; }
-    kit.tone(660, 0.08, 'triangle'); setTimeout(() => kit.tone(990, 0.12, 'triangle'), 90);
+    chime();
     say('Kept! Pick it as ⭐ Mine in the Mood ring');
   }
 
   function silly() {
     const r = (a, b) => a + rng() * (b - a);
+    if (mode === 'shape') {
+      shape = { shift: startShift(), bands: start.bands ?? [] };
+      for (const h of SHAPE_HANDLES) {
+        if (h.side < 0 || rng() < 0.4) continue; // the right side carries the pair
+        const was = shape.shift[h.point] ?? [0, 0, 0];
+        shape.shift[h.point] = [h.side ? r(-0.04, 0.04) + was[0] : 0, r(-0.04, 0.04) + was[1], was[2]];
+      }
+      shaped = true;
+      act.shape?.(shape);
+      kit.tone(200 + rng() * 300, 0.12, 'triangle');
+      return;
+    }
     pose = {
       browRaise: r(0, 1), browInnerUp: r(0, 1), browFurrow: rng() < 0.4 ? r(0, 1) : 0,
       eyeWide: r(0, 1), eyeClose: rng() < 0.25 ? r(0.3, 1) : 0, eyeSquint: r(0, 0.6),
@@ -216,13 +377,17 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   layout();
   reset();
+  setMode('mood');
+  draw();
 
   return {
     stop() {
+      cancelAnimationFrame(raf);
       removeEventListener('resize', layout);
       act.pose?.(null);
+      if (shaped) act.shape?.(null); // a shape not kept goes back
       kit.stop();
     },
-    get state() { return { pose: { ...pose }, lastPicture }; },
+    get state() { return { mode, pose: { ...pose }, shape, lastPicture }; },
   };
 }
