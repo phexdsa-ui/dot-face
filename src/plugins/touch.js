@@ -1,112 +1,89 @@
-// Touch plugin: a fast drag throws the face, a slow drag still turns the
-// camera (camera.attachPointer), two fingers still zoom.
+// Touch plugin: one finger, one meaning. Each touch is decided once, then
+// stays what it is until the finger lifts:
+//
+//   moves farther than slop          a drag: turns the view (camera.attachPointer), never hits
+//   lifts within tapTime, unmoved    a tap: hits the face where it touched down
+//   stays put for holdTime           a press: dents the face, can drag the dent, never hits
+//   a second finger                  the camera's (pinch zoom); the first finger's gesture ends
+//
+// Until a touch is decided the camera does not turn, so a tap never turns
+// the view; once it is a drag the camera turns from there on.
 //
 // Announcements (events it emits):
-//   touch:kick  { u, v, tap: true, strength }   a quick tap hits the face (on lifting)
-//   touch:kick  { u, v, vx, vy, strength, first }
+//   touch:kick  { u, v, tap: true, strength }   a tap, on lifting
+//   touch:poke  { u, v, down }                   a press, its moves, and its end
 //               u, v: finger on the canvas, 0..1 from the top left
-//               vx, vy: finger speed in screen short sides per second (+y down)
-//               strength: 0.35 .. 1; first: the first throw of this drag
-//   touch:poke  { u, v, down }
-//               a finger kept still presses the face (down: true), may then
-//               move the dent around, and lets go on lifting (down: false)
 //
 // Options: canvas (the element to listen on; default ctx.renderer?.canvas).
 // Settings: config.impact.touch.
-//
-// One finger, by what it does:
-//   lifts within tapTime, having moved less than orbitSlop   a tap: hits the face
-//   moves more than orbitSlop                                turns the camera (never a hit)
-//   stays still for holdTime                                 presses a dent (never a hit)
-//   moves fast                                               nudges the face (a throw)
-// The camera only turns once the finger has moved orbitSlop, so a tap never
-// turns the view. When a drag turns fast,
-// the camera turn it made so far is taken back and the camera stops turning
-// until the finger lifts.
 
-const DEFAULTS = {
-  throwSpeed: 1.2, fullSpeed: 5, window: 0.06, repeat: 0.15,
-  holdTime: 0.2, holdSlop: 0.02, orbitSlop: 0.06, tapTime: 0.3,
-};
+const DEFAULTS = { slop: 0.04, tapTime: 0.35, holdTime: 0.45, tapStrength: 0.7 };
 
-// Gesture maths without the DOM, so tests can feed it exact times.
+// Gesture logic without the DOM, so tests can feed it exact times.
 // Positions in screen short sides, times in seconds.
-export function createThrowTracker(settings = {}) {
+// state: 'idle' | 'pending' (not decided yet) | 'drag' | 'press' | 'multi'
+export function createGesture(settings = {}) {
   const cfg = { ...DEFAULTS, ...settings };
-  const samples = []; // { x, y, t } of the one finger, oldest first
+  let state = 'idle';
   let id = null;
   let fingers = 0;
-  let lastKick = -Infinity;
-  let thrown = false;
-  let poking = false;
-  const still = { x: 0, y: 0, t: 0 }; // where and since when the finger is still
-  const at = { x: 0, y: 0 };          // the finger now
-  const start = { x: 0, y: 0, t: 0 }; // where and when it touched down
-  let moved = false;                  // it went farther than orbitSlop: a turn
+  const start = { x: 0, y: 0, t: 0 };
+  const at = { x: 0, y: 0 };
+
+  // Each call returns what was decided or changed: null, { drag },
+  // { tap: { x, y } }, { press: { x, y } }, { release } (a press ended).
 
   function down(pointerId, x, y, t) {
     fingers++;
-    if (fingers > 1) { id = null; samples.length = 0; poking = false; return; } // pinch: no throws, no poke
+    if (fingers > 1) {
+      const was = state;
+      state = 'multi';
+      id = null;
+      return was === 'press' ? { release: true } : null;
+    }
     id = pointerId;
-    samples.length = 0;
-    samples.push({ x, y, t });
-    thrown = false;
-    poking = false;
-    lastKick = -Infinity;
-    still.x = at.x = start.x = x; still.y = at.y = start.y = y; still.t = start.t = t;
-    moved = false;
+    state = 'pending';
+    start.x = at.x = x; start.y = at.y = y; start.t = t;
+    return null;
   }
 
-  // True once the one finger has been still for holdTime (and has not thrown).
-  // Stays true until the finger lifts.
-  function hold(t) {
-    if (poking) return true;
-    if (id === null || thrown || moved || t - still.t < cfg.holdTime) return false;
-    poking = true;
-    return true;
-  }
-
-  // Returns a throw { x, y, vx, vy, speed, strength, first } or null.
-  function move(pointerId, x, y, t) {
+  function move(pointerId, x, y) {
     if (pointerId !== id) return null;
     at.x = x; at.y = y;
-    if (!moved && Math.hypot(x - start.x, y - start.y) > cfg.orbitSlop) moved = true;
-    if (Math.hypot(x - still.x, y - still.y) > cfg.holdSlop) { still.x = x; still.y = y; still.t = t; }
-    if (poking) return null; // a pressing finger drags its dent, it does not throw
-    samples.push({ x, y, t });
-    while (samples.length > 2 && t - samples[1].t >= cfg.window) samples.shift();
-    const old = samples[0];
-    const span = t - old.t;
-    if (span < 0.008) return null;
-    const vx = (x - old.x) / span;
-    const vy = (y - old.y) / span;
-    const speed = Math.hypot(vx, vy);
-    if (speed < cfg.throwSpeed || t - lastKick < cfg.repeat) return null;
-    lastKick = t;
-    const first = !thrown;
-    thrown = true;
-    const k = Math.min(1, (speed - cfg.throwSpeed) / Math.max(1e-6, cfg.fullSpeed - cfg.throwSpeed));
-    return { x, y, vx, vy, speed, strength: 0.35 + 0.65 * k, first };
+    if (state === 'pending' && Math.hypot(x - start.x, y - start.y) > cfg.slop) {
+      state = 'drag';
+      return { drag: true };
+    }
+    if (state === 'press') return { press: { x, y } };
+    return null;
   }
 
-  // Call before up(): the tap { x, y } (where it touched down) if the finger
-  // lifting now made one, else null.
-  function tap(pointerId, t) {
-    if (pointerId !== id || fingers !== 1 || moved || thrown || poking) return null;
-    if (t - start.t > cfg.tapTime) return null;
-    return { x: start.x, y: start.y };
+  // Call every frame: a finger that stays put sends no events.
+  function tick(t) {
+    if (state === 'pending' && t - start.t >= cfg.holdTime) {
+      state = 'press';
+      return { press: { x: at.x, y: at.y } };
+    }
+    return null;
   }
 
-  function up(pointerId) {
+  function up(pointerId, t) {
     fingers = Math.max(0, fingers - 1);
-    if (pointerId === id) { id = null; samples.length = 0; poking = false; }
+    let result = null;
+    if (pointerId === id) {
+      if (state === 'pending' && t - start.t <= cfg.tapTime) result = { tap: { x: start.x, y: start.y } };
+      else if (state === 'press') result = { release: true };
+      id = null;
+      state = fingers > 0 ? 'multi' : 'idle';
+    } else if (fingers === 0) {
+      state = 'idle';
+    }
+    return result;
   }
 
   return {
-    down, move, up, hold, tap, settings: cfg, at,
-    get moved() { return moved; },
-    get thrown() { return thrown; },
-    get poking() { return poking; },
+    down, move, tick, up, settings: cfg, at,
+    get state() { return state; },
     get fingers() { return fingers; },
   };
 }
@@ -119,65 +96,38 @@ export default {
     const el = ctx.options.canvas ?? ctx.renderer?.canvas;
     if (!el) throw new Error('[dotface] touch needs a canvas');
     this.el = el;
-    this.tracker = createThrowTracker(ctx.config.impact?.touch);
-    this.goal = null; // camera turn when the finger went down
+    this.gesture = createGesture(ctx.config.impact?.touch);
+    this.pressed = false;
 
     const unit = () => Math.max(1, Math.min(el.clientWidth, el.clientHeight));
-    this.unit = unit;
-    this.pressed = false; // a touch:poke { down: true } is out
     const place = (e) => {
       const r = el.getBoundingClientRect();
       return [(e.clientX - r.left) / unit(), (e.clientY - r.top) / unit()];
     };
-
+    // Canvas shares from short-side units.
+    this.share = (x, y) => ({
+      u: (x * unit()) / Math.max(1, el.clientWidth),
+      v: (y * unit()) / Math.max(1, el.clientHeight),
+    });
     // One clock for pointer events and frames (event timeStamps may use another).
     const now = () => performance.now() / 1000;
 
     this.down = (e) => {
       const [x, y] = place(e);
-      this.tracker.down(e.pointerId, x, y, now());
-      const cam = ctx.camera;
-      if (this.tracker.fingers === 1 && cam) {
-        this.goal = { yaw: cam.goal.yaw, pitch: cam.goal.pitch };
-        this.free = false;     // the camera may turn once the finger has moved far enough
-        cam.holdOrbit?.(true);
-      }
+      const r = this.gesture.down(e.pointerId, x, y, now());
+      // Undecided: the camera waits. Two fingers: the camera's.
+      ctx.camera?.holdOrbit?.(this.gesture.state === 'pending');
+      this.handle(r);
     };
     this.move = (e) => {
       const [x, y] = place(e);
-      const hit = this.tracker.move(e.pointerId, x, y, now());
-      if (!this.free && this.tracker.moved && !this.tracker.thrown && !this.tracker.poking) {
-        this.free = true;
-        ctx.camera?.holdOrbit?.(false);
-      }
-      if (this.pressed && this.tracker.poking) this.poke(true);
-      if (!hit) return;
-      const cam = ctx.camera;
-      if (hit.first && cam) {
-        // A throw, not a turn: undo this drag's turn and hold the camera.
-        if (this.goal) { cam.goal.yaw = this.goal.yaw; cam.goal.pitch = this.goal.pitch; }
-        cam.holdOrbit?.(true);
-      }
-      const s = unit();
-      ctx.events.emit('touch:kick', {
-        u: (hit.x * s) / Math.max(1, el.clientWidth),
-        v: (hit.y * s) / Math.max(1, el.clientHeight),
-        vx: hit.vx, vy: hit.vy, strength: hit.strength, first: hit.first,
-      });
+      this.handle(this.gesture.move(e.pointerId, x, y));
     };
     this.up = (e) => {
-      const tap = e.type === 'pointerup' ? this.tracker.tap(e.pointerId, now()) : null;
-      if (tap) {
-        ctx.events.emit('touch:kick', {
-          u: (tap.x * unit()) / Math.max(1, el.clientWidth),
-          v: (tap.y * unit()) / Math.max(1, el.clientHeight),
-          vx: 0, vy: 0, tap: true, strength: ctx.config.impact?.touch?.tapStrength ?? 0.7,
-        });
-      }
-      this.tracker.up(e.pointerId);
-      if (this.pressed && !this.tracker.poking) this.poke(false);
-      if (this.tracker.fingers === 0) ctx.camera?.holdOrbit?.(false);
+      this.handle(this.gesture.up(e.pointerId, now()));
+      if (this.gesture.state !== 'press') ctx.camera?.holdOrbit?.(false);
     };
+    this.tick = () => this.handle(this.gesture.tick(now()));
 
     el.addEventListener('pointerdown', this.down);
     el.addEventListener('pointermove', this.move);
@@ -185,29 +135,31 @@ export default {
     el.addEventListener('pointercancel', this.up);
   },
 
-  // Announces the pressing finger, in canvas shares like touch:kick.
-  poke(down) {
-    const el = this.el;
-    const s = this.unit();
-    this.pressed = down;
-    this.ctx.events.emit('touch:poke', {
-      u: (this.tracker.at.x * s) / Math.max(1, el.clientWidth),
-      v: (this.tracker.at.y * s) / Math.max(1, el.clientHeight),
-      down,
-    });
+  handle(r) {
+    if (!r) return;
+    const { ctx } = this;
+    if (r.drag) ctx.camera?.holdOrbit?.(false); // a drag: the camera turns from here
+    if (r.tap) {
+      ctx.events.emit('touch:kick', {
+        ...this.share(r.tap.x, r.tap.y), vx: 0, vy: 0, tap: true,
+        strength: this.gesture.settings.tapStrength,
+      });
+    }
+    if (r.press) this.poke(true, r.press.x, r.press.y);
+    if (r.release && this.pressed) this.poke(false, this.gesture.at.x, this.gesture.at.y);
   },
 
-  // A finger that stays still never sends events, so the hold is checked here.
+  poke(down, x, y) {
+    this.pressed = down;
+    this.ctx.events.emit('touch:poke', { ...this.share(x, y), down });
+  },
+
   update() {
-    if (this.pressed || this.tracker.fingers !== 1) return;
-    if (this.tracker.hold(performance.now() / 1000)) {
-      this.ctx.camera?.holdOrbit?.(true);
-      this.poke(true);
-    }
+    this.tick();
   },
 
   dispose() {
-    if (this.pressed) this.poke(false);
+    if (this.pressed) this.poke(false, this.gesture.at.x, this.gesture.at.y);
     const el = this.el;
     el.removeEventListener('pointerdown', this.down);
     el.removeEventListener('pointermove', this.move);
