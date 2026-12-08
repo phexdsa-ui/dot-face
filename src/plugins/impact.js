@@ -5,8 +5,9 @@
 //
 // Commands (events it listens for):
 //   touch:kick  { u, v, vx, vy, strength, tap }   from plugins/touch.js, or any page:
-//               a tap hits the face at (u, v); a drag (vx, vy) nudges it along
+//               a tap hits the face at (u, v); a drag (vx, vy) kicks it along
 //   touch:poke  { u, v, down }
+//   touch:wobble { dx, dy }   a finger dragging on the face (short sides): pulls the head along
 // Announcements (events it emits):
 //   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z],
 //                     region (name of the face part hit, or null), dented, sparks }
@@ -27,7 +28,7 @@ const BODY = {
   stiffness: 40, damping: 0.3, push: 7, depth: 0.6, spin: 0.5,
   spinStiffness: 30, spinDamping: 0.3, squash: 0.25,
   maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6, carry: 1,
-  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 0.35,
+  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 1, follow: 6,
 };
 const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
 const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
@@ -105,6 +106,7 @@ export default {
     this.springs = new Map(); // parameter -> { x, v }
 
     ctx.events.on('touch:kick', (e = {}) => this.kick(e));
+    ctx.events.on('touch:wobble', (e = {}) => this.pull(e.dx ?? 0, e.dy ?? 0));
     ctx.events.on('touch:poke', (e = {}) => {
       this.poking = e.down ? { u: e.u ?? 0.5, v: e.v ?? 0.5 } : null;
       this.gathered = Infinity; // gather again at the new place
@@ -198,6 +200,21 @@ export default {
   params(out) {
     for (const key in out) if (!this.springs.has(key)) delete out[key];
     for (const [name, sp] of this.springs) out[name] = sp.x;
+  },
+
+  // A finger dragging on the face pulls the head along a little; the body
+  // spring makes it wobble back. dx, dy: finger movement in screen short sides.
+  pull(dx, dy) {
+    const at = this.screen();
+    if (!at || !(dx || dy)) return false;
+    const cam = this.ctx.camera;
+    const [right, up] = this.axes();
+    const world = Math.min(cam.width, cam.height) / at.ppu; // world units per short side, at the head
+    const k = this.body.follow * world;
+    for (let i = 0; i < 3; i++) this.vel[i] += (right[i] * dx - up[i] * dy) * k;
+    if (this.resting) this.carry(true);
+    this.resting = false;
+    return true;
   },
 
   // Is dot i on the face (not unborn, arriving or holding)?

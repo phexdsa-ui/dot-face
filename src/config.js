@@ -110,10 +110,16 @@ export const DEFAULTS = {
   // units (the face fits radius 1), finger speeds in screen short sides per second.
   impact: {
     touch: {
-      slop: 0.04,       // a finger that moves this far (screen short sides) is a drag: it turns the view, never hits
+      slop: 0.04,       // a finger that moves this far (screen short sides) is a drag
       tapTime: 0.35,    // lifted within this many seconds without moving: a tap, the hit
-      holdTime: 0.45,   // kept still this long: a press, which dents the face
+      holdTime: 0.45,   // kept still this long on the face: a press, which dents the face
       tapStrength: 0.7, // how hard a tap hits the face
+      faceReach: 1.1,   // a touch this close to the head's middle (head radii) belongs to the face
+      kickLength: 0.25, // a drag on the face this long (short sides) ...
+      kickSpeed: 1.5,   // ... and this fast at the end (short sides a second) kicks it on release
+      fullSpeed: 5,     // a drag this fast kicks at full strength
+      window: 0.08,     // seconds the release speed is measured over
+      dragGrace: 0.8,   // a touch this soon after turning the view turns it again, never hits
     },
     body: {
       stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
@@ -122,7 +128,8 @@ export const DEFAULTS = {
       tapSpin: 3,       // a tap off the middle turns the face this much more than a drag would
       reach: 1.1,       // a tap counts within this many head radii of the head's middle
       push: 7,          // speed of a full-strength drag throw, before drag
-      drag: 0.35,       // share of push a drag gives: drags only nudge, the tap is the hit
+      drag: 1,          // share of push a kick by drag gives
+      follow: 6,        // how strongly a finger dragging on the face pulls the head along
       depth: 0.6,       // how much of a throw goes into the background, against sideways
       spin: 0.5,        // how much a throw off the centre of the face spins it
       spinStiffness: 30, // spring that turns the head back upright

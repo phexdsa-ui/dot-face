@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="test-errors.js"></script>
 <title>dotface throw test</title>
 <style>
@@ -50,29 +51,58 @@ const check = (ok, label) => {
 };
 const info = (text) => lines.push(`     ${text}`);
 
-// Gesture: each touch is decided once: drag, tap or press.
+// Gesture: where a touch lands decides whose it is; each touch is decided once.
 {
   const settings = createConfig().impact.touch;
-  const play = (steps) => {
-    const g = createGesture(settings);
+  const play = (steps, g = createGesture(settings)) => {
     const seen = [];
     for (const [kind, ...args] of steps) {
       const r = g[kind](...args);
-      if (r) seen.push(Object.keys(r)[0]);
+      if (r) seen.push(Object.keys(r).join('+'));
     }
     return seen.join(',');
   };
-  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.51, 0.5], ['up', 1, 0.15]]) === 'tap',
-    'a quick touch that barely moves is a tap');
-  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.6, 0.5], ['move', 1, 0.7, 0.5], ['up', 1, 0.2]]) === 'drag',
-    'a touch that moves is a drag, and lifting it is no tap');
-  check(play([['down', 1, 0.5, 0.5, 0], ['tick', 0.3], ['move', 1, 0.6, 0.5], ['tick', 0.6], ['up', 1, 0.7]]) === 'drag',
-    'a slow start that then moves is still a drag, never a press');
-  check(play([['down', 1, 0.5, 0.5, 0], ['tick', 0.5], ['move', 1, 0.6, 0.5], ['up', 1, 0.8]]) === 'press,press,release',
-    'a finger kept still presses, drags its dent, and lets go without a hit');
+  const OFF = false;
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.51, 0.5, 0.05], ['up', 1, 0.15]]) === 'tap',
+    'a quick touch on the face that barely moves is a tap');
+  check(play([['down', 1, 0.5, 0.5, 0, OFF], ['move', 1, 0.6, 0.5, 0.1], ['move', 1, 0.9, 0.5, 0.15], ['up', 1, 0.16]]) === 'drag',
+    'a drag beside the face turns the view and never hits, however fast');
+  check(play([['down', 1, 0.5, 0.5, 0, OFF], ['up', 1, 0.1]]) === '', 'a tap beside the face is nothing');
+  check(play([['down', 1, 0.5, 0.5, 0, OFF], ['tick', 0.6], ['up', 1, 0.7]]) === '', 'a press beside the face is nothing');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.56, 0.5, 0.1], ['move', 1, 0.6, 0.5, 0.2], ['up', 1, 0.3]]) === 'stroke,stroke,release',
+    'a short drag on the face strokes it (wobble) and lets go without a kick');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.6, 0.5, 0.3], ['move', 1, 0.7, 0.5, 0.6], ['move', 1, 0.8, 0.5, 0.9], ['up', 1, 1.0]]) === 'stroke,stroke,stroke,release',
+    'a long slow drag on the face strokes it without a kick');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.6, 0.5, 0.05], ['move', 1, 0.75, 0.5, 0.1], ['move', 1, 0.9, 0.5, 0.15], ['up', 1, 0.16]]) === 'stroke,stroke,stroke,release+kick',
+    'a fast long drag on the face kicks it on lifting');
+  check(play([['down', 1, 0.5, 0.5, 0], ['move', 1, 0.7, 0.5, 0.05], ['move', 1, 0.9, 0.5, 0.1], ['up', 1, 0.6]]) === 'stroke,stroke,release',
+    'a fast drag that stops before lifting does not kick');
+  {
+    const g = createGesture(settings);
+    let kick = null;
+    for (const [kind, ...args] of [['down', 1, 0.5, 0.5, 0], ['move', 1, 0.6, 0.45, 0.04], ['move', 1, 0.8, 0.35, 0.08], ['up', 1, 0.09]]) {
+      const r = g[kind](...args);
+      if (r?.kick) kick = r.kick;
+    }
+    check(kick && kick.vx > 0 && kick.vy < 0 && kick.strength > 0.6 && kick.strength <= 1,
+      `a kick goes where the finger went, harder the faster (${kick?.vx.toFixed(1)}, ${kick?.vy.toFixed(1)}, strength ${kick?.strength.toFixed(2)})`);
+  }
+  check(play([['down', 1, 0.5, 0.5, 0], ['tick', 0.5], ['move', 1, 0.6, 0.5, 0.6], ['up', 1, 0.8]]) === 'press,press,release',
+    'a finger kept still on the face presses, drags its dent, and lets go without a hit');
   check(play([['down', 1, 0.5, 0.5, 0], ['up', 1, 0.4]]) === '', 'a slow lift without moving is neither tap nor press');
   check(play([['down', 1, 0.5, 0.5, 0], ['down', 2, 0.7, 0.5, 0.05], ['up', 1, 0.1], ['up', 2, 0.12]]) === '',
     'two fingers (pinch) never tap');
+  {
+    const g = createGesture(settings);
+    const turn = [['down', 1, 0.1, 0.5, 0, OFF], ['move', 1, 0.3, 0.5, 0.1], ['up', 1, 0.2]];
+    play(turn, g);
+    check(play([['down', 2, 0.5, 0.5, 0.5], ['up', 2, 0.6]], g) === '',
+      'right after turning the view, a touch on the face does not hit');
+    check(play([['down', 3, 0.5, 0.5, 0.7], ['move', 3, 0.7, 0.5, 0.75], ['up', 3, 0.8]], g) === 'drag',
+      'and it keeps turning the view');
+    check(play([['down', 4, 0.5, 0.5, 2], ['up', 4, 2.1]], g) === 'tap',
+      'a moment later a tap hits again');
+  }
 }
 
 // Rig body: null leaves homes as they were; a body moves them as one.
@@ -370,7 +400,17 @@ const offHome = (f, i) => Math.hypot(
     f.run(0.6, () => { most = Math.max(most, f.rig.body?.offset[0] ?? 0); });
     return most;
   })();
-  check(drag > 0.03 && drag < 0.4, `a drag only nudges the face along (${drag.toFixed(2)} at most)`);
+  check(drag > 0.3, `a kick by drag throws the face along (${drag.toFixed(2)} at most)`);
+  {
+    const f = makeFace({ impact: { sparks: { share: 0 } } });
+    f.run(0.5);
+    for (let i = 0; i < 5; i++) { f.core.events.emit('touch:wobble', { dx: 0.02, dy: 0 }); f.run(1 / 30); }
+    const pulled = f.rig.body?.offset[0] ?? 0;
+    f.run(3);
+    const back = Math.hypot(...(f.rig.body?.offset ?? [0, 0, 0]));
+    check(pulled > 0.03 && pulled < 0.6, `stroking the face pulls the head along a little (${pulled.toFixed(2)})`);
+    check(back < 0.01, `and it wobbles back (${back.toFixed(3)} left)`);
+  }
 }
 
 // ---------- phase 3: parts wobble, the face reacts ----------
@@ -542,7 +582,7 @@ core.use({
   afterRender() {
     const o = rig.body?.offset ?? [0, 0, 0];
     status.textContent =
-      `tap hits, drag turns, hold presses\n` +
+      `on the face: tap hits, drag wobbles, fast long drag kicks, hold presses; beside it: drag turns\n` +
       `head ${o.map((v) => v.toFixed(2)).join(' ')}\n` +
       `${last}\n${feeling ? `feels ${feeling}` : ''}\nfield step ${dots.stats.stepMs.toFixed(2)} ms`;
   },
