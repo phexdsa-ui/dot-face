@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<script src="test-errors.js"></script>
+<title>dotface overlay</title>
+<!--
+  Only the dot face, for the Android overlay app (android/): no buttons, no
+  text, a dark see-through surface in the shape of the face (camview 'dark'
+  mode) and nothing else. Everything around the face is fully transparent,
+  so the app below shows through.
+
+  Tap the face: it reacts (surprise, then pain, then anger if you keep
+  tapping). Left alone, it looks around and drifts between moods.
+
+  Settings in the address (all optional):
+    ?dots=N       number of dots (default 20000, lighter on a phone)
+    ?surface=0.5  darkness of the face surface, 0 (none) to 1
+    ?scheme=blue  dot colours: blue, amber, green, rose, white
+    ?idle=0       no looking around and no mood drift
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+               touch-action: none; user-select: none; -webkit-user-select: none;
+               -webkit-tap-highlight-color: transparent; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+<canvas id="c"></canvas>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import react from './src/plugins/react.js';
+import camview from './src/plugins/camview.js';
+
+const q = new URLSearchParams(location.search);
+const num = (key, fallback, min, max) => {
+  const v = Number(q.get(key));
+  return q.has(key) && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+};
+const count = Math.round(num('dots', 20000, 1000, 200000));
+const surface = num('surface', 0.5, 0, 1);
+const idle = q.get('idle') !== '0';
+
+const config = createConfig({ dots: { count } });
+config.render.backgroundAlpha = 0;
+config.camview.surface = `rgba(0, 0, 0, ${surface})`;
+const scheme = config.render.schemes[q.get('scheme')];
+if (scheme?.color) config.render.color = scheme.color;
+
+const canvas = document.getElementById('c');
+const rig = createRig();
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(react);
+core.use(dots.system);
+core.use(renderer.system);
+core.use(camview, { canvas, mode: 'dark' });
+
+// A tap hits the face: react.js answers with emotions. The overlay app moves
+// the window on a drag, so only taps arrive here.
+canvas.addEventListener('pointerup', () => core.events.emit('impact:hit', { strength: 0.8 }));
+
+// Idle life: the head looks around slowly, and the mood drifts now and then
+// (react.js goes back to the latest mood after a reaction).
+if (idle) {
+  const look = core.layers.add('idle', { priority: 20, mode: 'add' });
+  const rng = core.rng.fork('idle');
+  let t = 0;
+  let nextMood = 4;
+  core.use({
+    name: 'idle',
+    update(dt) {
+      t += dt;
+      look.set('headYaw', 0.18 * Math.sin(t * 0.37) + 0.06 * Math.sin(t * 1.1));
+      look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1));
+      look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2));
+      if (t > nextMood) {
+        nextMood = t + 6 + rng.next() * 8;
+        const calm = rng.next() < 0.4;
+        core.events.emit('expression:mood', {
+          x: calm ? 0 : rng.next() * 1.4 - 0.5, // leans happy
+          y: calm ? 0 : rng.next() * 1.2 - 0.6,
+          intensity: 0.5 + rng.next() * 0.3,
+          duration: 1.5,
+        });
+      }
+    },
+  });
+}
+
+core.start();
+</script>

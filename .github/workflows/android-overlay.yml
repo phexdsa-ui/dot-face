@@ -1,0 +1,65 @@
+# Builds the Android overlay app (android/) and puts the APK where a phone
+# can download it:
+#   main     -> release "overlay" (Dot face overlay)
+#   branches -> pre-release "overlay-preview" (replaced on every build)
+# Every build also keeps the APK as a run artifact.
+name: Android overlay APK
+
+on:
+  push:
+    paths:
+      - 'android/**'
+      - 'overlay.html'
+      - 'test-errors.js'
+      - 'src/**'
+      - '.github/workflows/android-overlay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-overlay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build APK
+        run: gradle -p android assembleDebug --no-daemon
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk dot-face-overlay.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot-face-overlay
+          path: dot-face-overlay.apk
+
+      - name: Publish for download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            TAG=overlay; TITLE="Dot face overlay"; PRE=""
+          else
+            TAG=overlay-preview; TITLE="Dot face overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
+          fi
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" dot-face-overlay.apk $PRE --latest=false \
+            --target "$GITHUB_SHA" --title "$TITLE" \
+            --notes "Built from ${GITHUB_SHA::7}. On the phone: download dot-face-overlay.apk, open it and allow installing from this source. Then open Dot face, tap Start and allow \"display over other apps\"."
