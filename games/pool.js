@@ -22,6 +22,8 @@
 //           won(), exit() }, all optional. side/edge: 'left' | 'right' | 'top' | 'bottom',
 //         strength 0..1; rolled(vx): the cue ball's sideways speed, -1..1.
 
+import { createKit } from './kit.js';
+
 const COLORS = ['#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c', '#111',
   '#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c'];
 const STRIPES = [false, false, false, false, false, false, false, false, true, true, true, true, true, true, true];
@@ -47,6 +49,28 @@ export function createPool({ host, face, events = {} }) {
   const who = button('👤', () => { players = players === 1 ? 2 : 1; who.textContent = players === 1 ? '👤' : '👥'; rack(); });
   who.setAttribute('aria-label', 'One or two players');
   bar.append(who, button('↺', () => rack()), button('✕', () => events.exit?.()));
+  // The end: a score card and the lasting leaderboard, as in the other games (kit.js).
+  const kit = createKit({ host, face, name: 'pool' });
+  let scratches = 0;
+  // One player: every ball is 100, each shot under 40 is worth 30 more, each
+  // time the face went into a pocket costs 100.
+  const scoreOf = () => Math.max(0, 1500 + Math.max(0, 40 - shots) * 30 - scratches * 100);
+  function finish() {
+    if (kit.screenOpen) return;
+    setTimeout(() => {
+      if (!won) return;
+      if (players === 1) {
+        const score = scoreOf();
+        const result = kit.record(score, `${shots} shots${scratches ? ` · ${scratches}× in a pocket` : ''}`);
+        kit.screen({ icon: '🎱', score, scoreLabel: 'Score', result,
+          sub: `All 15 in with ${shots} shots${scratches ? `, the face in a pocket ${scratches}×` : ''}`,
+          onPlay: () => rack(), onExit: () => events.exit?.() });
+      } else {
+        kit.screen({ icon: '🎱', title: `Player ${winner + 1} wins!`, sub: `${note} · ${shots} shots in all`,
+          play: 'Play again', onPlay: () => rack(), onExit: () => events.exit?.() });
+      }
+    }, 1400); // the last ball drops first
+  }
   // The power scaler: the pull times scale, up to full power.
   let scale = 1;
   const scaler = document.createElement('label');
@@ -104,6 +128,8 @@ export function createPool({ host, face, events = {} }) {
     balls = [];
     won = false;
     shots = 0;
+    scratches = 0;
+    kit.closeScreen();
     turn = 0; groups = [null, null]; winner = -1; shot = null; note = '';
     // A triangle of 15 in the top third, the 8 (black) in the middle.
     const order = [0, 9, 1, 10, 7, 2, 11, 3, 12, 4, 13, 5, 14, 6, 8];
@@ -216,10 +242,11 @@ export function createPool({ host, face, events = {} }) {
       events.pocket?.(true);
       scratchAt = performance.now() + 1200;
       if (shot) shot.scratch = true;
+      scratches++;
     } else {
       events.pocket?.(false);
       if (shot) shot.potted.push(b.n);
-      if (players === 1 && balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); }
+      if (players === 1 && balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); finish(); }
     }
   }
 
@@ -235,6 +262,7 @@ export function createPool({ host, face, events = {} }) {
       won = true;
       note = winner === me ? `${name(me)} sinks the 8!` : `${name(me)} sank the 8 too early`;
       events.won?.();
+      finish();
       return;
     }
     const own = potted.filter((n) => groupOf(n));
@@ -399,6 +427,7 @@ export function createPool({ host, face, events = {} }) {
       canvas.remove();
       bar.remove();
       scaler.remove();
+      kit.stop();
       for (const k of ['position', 'width', 'height', 'left', 'top', 'transform', 'opacity']) face.style[k] = '';
     },
   };

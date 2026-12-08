@@ -435,8 +435,11 @@ public class OverlayService extends Service {
     }
 
     /** A game from the menu: the window fills the screen, then the page starts it. */
+    private boolean gaming; // a game fills the screen: a touch outside (the system bars) must not end it
+
     private void startGame(String name) {
         if (!menuOpen || frame == null) return;
+        gaming = true;
         setWander(false);
         stopFlying();
         int sw = getResources().getDisplayMetrics().widthPixels;
@@ -729,7 +732,7 @@ public class OverlayService extends Service {
         /** The singer with its music Library open (Music in the menu). */
         @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         /** The game ended: back to the floater, as when the menu closes. */
-        @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
+        @JavascriptInterface public void gameOver() { main.post(() -> { gaming = false; closeMenu(); }); }
         /** A picture from a game (Dot sculpt): a PNG, base64, into Pictures/Pointella. Says where, or "". */
         @JavascriptInterface public String savePicture(String name, String base64) {
             try {
@@ -880,7 +883,10 @@ public class OverlayService extends Service {
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
             if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
-                if (menuOpen) closeMenu();
+                // Outside the ring closes it; outside a game (a swipe from the
+                // system bars to switch apps) does not: that shrank the window
+                // under the running game, which then took no more shots.
+                if (menuOpen && !gaming) closeMenu();
                 return true;
             }
             return super.dispatchTouchEvent(ev);
