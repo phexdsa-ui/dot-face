@@ -23,6 +23,7 @@ These are **not** covered by the MIT licence. All rights reserved by Phex:
 | The former name "Dot Face" (also written "dot-face" or "Dot face") as the name of an app, site or product | everywhere |
 | The app icons and their generators | `android/app/src/main/res/mipmap-*/ic_launcher*.png`, `mipmap-anydpi-v26/ic_launcher.xml`, `android/app/src/main/res/drawable/ic_face.xml`, `android/tools/icon.py`, `android/tools/launcher-icon/` |
 | The start page thumbnails | `thumbs/` |
+| The look of the Herd Guard characters: the dotted cows and lumberjacks, and the start screen's scene (the drawings, not the code that draws them) | `drawCow`, `drawJack`, `drawAxe`, `drawDotFace` and the start scene in `games/herd-guard.js` |
 | Images, screenshots, recordings and clips of the face published by Phex, including the artwork of the site phexdsa-ui.github.io | wherever Phex publishes them |
 
 Without Phex's written permission you may not copy, change or share these

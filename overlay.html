@@ -30,7 +30,8 @@
   Catch: tilt or drag the face to eat falling dots, games/face-catch.js;
   Sculpt: drag parts of the face to mould it, save a picture, games/dot-sculpt.js;
   Copy me: copy the face's expression on camera, games/copy-me.js;
-  Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js),
+  Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js;
+  Herd Guard: fling the face to bowl over lumberjacks and knock their axes away from the cows, games/herd-guard.js),
   Tools (app only, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
   floater and taps that account in Play Games' list; Restart leaves the pick to you),
@@ -127,6 +128,7 @@ import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
 import { createFaceCatch } from './games/face-catch.js';
+import { createHerdGuard } from './games/herd-guard.js';
 import { createDotSculpt } from './games/dot-sculpt.js';
 import { createCopyMe } from './games/copy-me.js';
 import { createSingOff } from './games/sing-off.js';
@@ -394,7 +396,7 @@ function openSinger(overApps = false, what = '') {
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
-const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt, copy: createCopyMe, sing: createSingOff };
+const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt, copy: createCopyMe, sing: createSingOff, herd: createHerdGuard };
 // Where points of the face map are on screen now (Dot sculpt's handles):
 // uvs [[u, v], ...] -> [{ x, y, depth }] in CSS px of the page, plus unit:
 // CSS px per head unit near the face. Placed by the rig like a dot there.
@@ -703,6 +705,7 @@ const RINGS = {
     { icon: '🗿', label: 'Sculpt', act: () => startGame('sculpt'), keepOpen: true },
     { icon: '🪞', label: 'Copy me', act: () => startGame('copy'), keepOpen: true },
     { icon: '🎶', label: 'Sing-off', act: () => startGame('sing'), keepOpen: true },
+    { icon: '🐄', label: 'Herd Guard', act: () => startGame('herd'), keepOpen: true },
     back,
   ],
   // Tools (src/app/tools.js): Pick game, Restart, Switch account, Shizuku; its game picker.
