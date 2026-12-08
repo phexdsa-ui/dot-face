@@ -28,6 +28,12 @@ Listen's AI voice filter (`VoiceModel.java`):
 | Spleeter 2-stem vocals model, by Deezer | 2stems | github.com/deezer/spleeter | MIT |
 | Its 8-bit ONNX export (`sherpa-onnx-spleeter-2stems-int8`), by k2-fsa | source-separation-models | github.com/k2-fsa/sherpa-onnx releases | Apache-2.0 |
 
+For Tools › Switch account (`GameTools.java`):
+
+| What | Version | From | License |
+| --- | --- | --- | --- |
+| Shizuku API (`dev.rikka.shizuku:api`, `:provider`), by RikkaApps | 13.1.5 | Maven Central | Apache-2.0 |
+
 The build makes the model take short windows (`android/tools/free-frames.py`);
 the weights are not changed.
 

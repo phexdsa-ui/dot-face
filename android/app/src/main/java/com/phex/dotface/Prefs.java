@@ -31,6 +31,30 @@ final class Prefs {
     boolean aiVoice() { return p.getBoolean("aiVoice", true); }
     void aiVoice(boolean on) { p.edit().putBoolean("aiVoice", on).apply(); }
 
+    /** Tools: games picked or restarted, latest first (at most 8). */
+    java.util.List<String> recentGames() {
+        String s = p.getString("recentGames", "");
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String g : s.split(",")) if (!g.isEmpty()) out.add(g);
+        return out;
+    }
+    void usedGame(String pkg) {
+        java.util.List<String> list = recentGames();
+        list.remove(pkg);
+        list.add(0, pkg);
+        while (list.size() > 8) list.remove(list.size() - 1);
+        p.edit().putString("recentGames", String.join(",", list)).apply();
+    }
+    /** The last game Tools worked on, or null. */
+    String lastGame() {
+        java.util.List<String> list = recentGames();
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    /** Tools: the Play Games account screen that opened last time ("" = not found yet). */
+    String accountScreen() { return p.getString("accountScreen", ""); }
+    void accountScreen(String component) { p.edit().putString("accountScreen", component).apply(); }
+
     /** Window position in pixels; -1 = not placed yet. */
     int x() { return p.getInt("x", -1); }
     int y() { return p.getInt("y", -1); }

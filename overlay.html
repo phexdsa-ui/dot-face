@@ -31,6 +31,9 @@
   Sculpt: drag parts of the face to mould it, save a picture, games/dot-sculpt.js;
   Copy me: copy the face's expression on camera, games/copy-me.js;
   Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js),
+  Tools (app only, src/app/tools.js: switch a game's Google Play Games account
+  through Shizuku: Restart the game under the floater, or Switch account =
+  stop it, open Play Games' Sign in account screen, start it again after),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -51,11 +54,13 @@
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
+                  dotface.tools(message)         Tools: Shizuku's state, the app under the floater, steps (src/app/tools.js)
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
                   Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
                   Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
-                  Android.singerOverlay(), Android.singerLibrary() (Music)
+                  Android.singerOverlay(), Android.singerLibrary() (Music),
+                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsSwitch(pkg) (Tools)
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -83,6 +88,8 @@
   #menu button.small b { font-size: 15px; line-height: 18px; }
   #menu button .sw { display: block; width: 24px; height: 24px; margin: 1px auto 2px; border-radius: 50%;
                      box-shadow: 0 0 8px rgba(255, 255, 255, 0.35); }
+  #menu button img.ic { display: block; width: 28px; height: 28px; margin: 0 auto 1px; border-radius: 7px; }
+  #menu button.small img.ic { width: 20px; height: 20px; }
   #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
@@ -121,6 +128,7 @@ import { createSingOff } from './games/sing-off.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
+import { createTools } from './src/app/tools.js';
 
 const q = new URLSearchParams(location.search);
 const num = (key, fallback, min, max) => {
@@ -281,6 +289,18 @@ core.events.on('appaudio:status', ({ state: s, error }) => {
   if (s === 'silent') say('Nothing heard yet. Play music in another app. Some apps keep their sound from being recorded.');
   if (s === 'error') say(`Listen stopped: ${error?.message ?? error}`);
 });
+// ---------- tools: switch a game's Play Games account (app only) ----------
+const tools = createTools({
+  app, say,
+  react(step) {
+    if (step === 'stopping') setFace('surprise', 0.7, 4);
+    else if (step === 'account' || step === 'starting') setFace('joy', 0.4, 6);
+    else if (step === 'done') setFace('joy', 1, 4);
+    else if (step === 'error') setFace('sadness', 0.8, 4);
+  },
+  repaint: () => painters.forEach((p) => p()),
+});
+
 async function listen(on) {
   if (!on) { appAudio.stop(); return; }
   sleep(false);
@@ -558,6 +578,7 @@ const RINGS = {
     // Singer: Sing along, everything of tests/test-sing.html.
     { icon: '🎤', label: 'Singer', ring: 'singer' },
     { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library') }, // the singer's song Library
+    { icon: '🧰', label: 'Tools', ring: 'tools', app: true }, // switch a game's Play Games account
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
@@ -619,6 +640,8 @@ const RINGS = {
     { icon: '🎶', label: 'Sing-off', act: () => startGame('sing'), keepOpen: true },
     back,
   ],
+  // Tools (src/app/tools.js): Pick game, Restart, Switch account, Shizuku; its game picker.
+  ...tools.rings,
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
 
@@ -673,7 +696,7 @@ let ringFace = 0;
 // group lit) and the group pops out around it. Games get bigger circles.
 const layersOf = (name) => (name === 'main'
   ? [{ ring: 'main', scale: 1, size: 58 }]
-  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name },
+  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name === 'toolGames' ? 'tools' : name },
      { ring: name, scale: 1.08, size: name === 'games' ? 68 : 58 }]);
 let painters = [];
 function layoutRing(faceWidth, name = 'main') {
@@ -726,9 +749,10 @@ function layoutRing(faceWidth, name = 'main') {
         if (downOn !== b) return; // the finger that opened the menu lifting over a button
         if (item.hold) return; // acts once held long enough (holdToAct)
         if (item.ring) { // swap rings: the buttons fold in and pop out again
+          item.act?.(); // a ring can need something first (the Tools game picker)
           root.classList.remove('open');
           setTimeout(() => {
-            layoutRing(ringFace, item.ring === name ? 'main' : item.ring); // Games again: back
+            layoutRing(ringFace, item.ring === name && !item.again ? 'main' : item.ring); // Games again: back
             requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
           }, 120);
           return;
@@ -752,6 +776,7 @@ const dotface = {
       root.classList.add('menu');
       if (state.sleeping) sleep(false); // a long press wakes it
       else if (!state.singing) setFace('surprise', 1, 4);
+      tools.refresh(); // Shizuku's state, the game under the floater
       layoutRing(fw);
       // In the app the window grows first; the ring pops out when it is done
       // (dotface.opened), else items would be cut by the growing edge.
@@ -777,6 +802,7 @@ const dotface = {
     core.events.emit('touch:kick', { u: at[0], v: at[1], tap: true, strength: Math.min(1, 0.3 + speed / 4) });
   },
   singerDone() { setFace('joy', 0.8, 3); },
+  tools: (message) => tools.receive(message),
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
 };
