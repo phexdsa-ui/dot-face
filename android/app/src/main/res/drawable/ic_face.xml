@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A dark round tile with a face drawn in dots. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF0B1220" android:pathData="M24,2a22,22 0 1,0 0.01,0z" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M17,18m-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M31,18m-2.5,0a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M24,25m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M16,31m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M20,34m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M24,35m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M28,34m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+    <path android:fillColor="#FF4C8CFF" android:pathData="M32,31m-1.5,0a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0" />
+</vector>

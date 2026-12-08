@@ -28,6 +28,8 @@
 //
 //   core.use(camview, { canvas: renderer.canvas, mode: 'small' })
 //   core.use(camview, { canvas, mode: 'mask', small: { top: '68px' } })  // small: CSS over the preview's default place
+//   core.use(camview, { canvas, mode: 'dark', fit: false })  // never moves the dot face onto the real one
+//                                                            // (the overlay app: the face stays in its window)
 //
 // Colour of the dark surface: config.camview.surface (any CSS colour).
 //
@@ -98,6 +100,7 @@ export default {
     if (!this.canvas) throw new Error('[dotface] camview needs { canvas }');
     this.mode = MODES.includes(ctx.options.mode) ? ctx.options.mode : 'small';
     this.smoothing = ctx.options.smoothing ?? 0.06; // seconds
+    this.fitOn = ctx.options.fit ?? true;
     this.smallStyle = { ...SMALL_STYLE, ...ctx.options.small }; // a page can move the preview, e.g. below its menu
     this.video = null;
     this.running = false; // facetrack's camera; the fit and the lock need it
@@ -211,7 +214,7 @@ export default {
   // Where the real eyes are on screen, from the latest landmarks.
   place({ landmarks, pose, mirror, video }) {
     const mode = this.shownMode();
-    if (!fitted(mode) || !landmarks || !video?.videoWidth) return;
+    if (!this.fitOn || !fitted(mode) || !landmarks || !video?.videoWidth) return;
     this.landmarks = landmarks;
     // The box the picture really fills. On phones 100vh and innerHeight can
     // differ from it (address bar), so measure instead of assuming.
