@@ -12,6 +12,11 @@
 //   impact:wall     { edge: 'left' | 'right' | 'top' | 'bottom', speed }
 //   impact:settled  {}   once everything is back at rest
 //
+// Part wobble: the face part that is hit jolts (jaw drops, lids slam, brows
+// jump) on small springs, written into this plugin's additive layer
+// (priority 25, above expression, tracking and voice). The eyes flinch on
+// every hit and glance against the throw.
+//
 // Needs ctx.camera and ctx.rig; dents, sparks and pokes also ctx.dots.
 // Settings: config.impact.body, .dent, .sparks, .poke and .camera.
 // At rest it hands the rig no body and the camera a zero offset, so the
@@ -25,6 +30,22 @@ const BODY = {
 const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
 const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
 const POKE = { radius: 0.12, force: 9, refresh: 0.2 };
+const WOBBLE = { stiffness: 120, damping: 0.25, gain: 1 };
+
+// Speed (parameter units per second, at full strength) given to each
+// parameter when a region is hit. 'any' applies to every hit.
+export const JOLTS = {
+  mouth: { jawOpen: 6, mouthWide: 3 },
+  jaw: { jawOpen: 7 },
+  eye: { eyeClose: 10, eyeSquint: 4 },
+  brow: { browRaise: 6, browInnerUp: 3 },
+  skull: { browRaise: 4 },
+  cheek: { cheekRaise: 6, eyeSquint: 3 },
+  nose: { noseWrinkle: 7, upperLipRaise: 3 },
+  any: { eyeClose: 4 },
+};
+const GLANCE = 4; // gaze speed against the throw, at full strength
+
 const CAMERA = { follow: 0.5, stiffness: 15, damping: 0.6, shake: 0.04, shakeDecay: 1.5, roll: 0.3 };
 const MAX_STEP = 1 / 120;
 const REST = 2e-3;      // below this (and speeds below 10x) the head snaps to rest, under a pixel
@@ -48,6 +69,7 @@ function rotation(out, r) {
 
 export default {
   name: 'impact',
+  layer: { priority: 25, mode: 'add' },
 
   init(ctx) {
     if (!ctx.camera || !ctx.rig) throw new Error('[dotface] impact needs ctx.camera and ctx.rig');
@@ -76,6 +98,9 @@ export default {
     this.R = new Float64Array(9);
     this.state = { matrix: new Float64Array(9), offset: this.pos };
     this.p = [0, 0, 0, 0];     // projection scratch
+
+    this.wobble = { ...WOBBLE, ...ctx.config.impact?.wobble };
+    this.springs = new Map(); // parameter -> { x, v }
 
     ctx.events.on('touch:kick', (e = {}) => this.kick(e));
     ctx.events.on('touch:poke', (e = {}) => {
@@ -134,8 +159,30 @@ export default {
     if (this.resting) this.carry(true);
     this.resting = false;
     const local = this.hit(u, v, dir, strength);
+    this.jolt(local.region, strength, ux, uy);
     this.ctx.events.emit('impact:hit', { strength, u, v, dir, spin, ...local });
     return true;
+  },
+
+  // Kicks the springs of the face part that was hit.
+  jolt(region, strength, ux, uy) {
+    const gain = this.wobble.gain * strength;
+    const push = (name, speed) => {
+      if (!(name in this.ctx.layers.defs)) return;
+      let sp = this.springs.get(name);
+      if (!sp) this.springs.set(name, (sp = { x: 0, v: 0 }));
+      sp.v += speed * gain;
+    };
+    for (const [name, speed] of Object.entries(JOLTS.any)) push(name, speed);
+    for (const [name, speed] of Object.entries(JOLTS[region] ?? {})) push(name, speed);
+    push('gazeX', -ux * GLANCE);
+    push('gazeY', -uy * GLANCE);
+  },
+
+  // Writes the wobble into the layer; nothing at all at rest.
+  params(out) {
+    for (const key in out) if (!this.springs.has(key)) delete out[key];
+    for (const [name, sp] of this.springs) out[name] = sp.x;
   },
 
   // Is dot i on the face (not unborn, arriving or holding)?
@@ -275,6 +322,11 @@ export default {
   },
 
   step(h) {
+    const kw = this.wobble.stiffness, dw = 2 * this.wobble.damping * Math.sqrt(kw);
+    for (const sp of this.springs.values()) {
+      sp.v += (-kw * sp.x - dw * sp.v) * h;
+      sp.x += sp.v * h;
+    }
     const b = this.body;
     const c = this.cam;
     const k = b.stiffness, d = 2 * b.damping * Math.sqrt(k);
@@ -302,7 +354,9 @@ export default {
     const small = (a, limit) => Math.abs(a[0]) < limit && Math.abs(a[1]) < limit && Math.abs(a[2]) < limit;
     const still = small(this.pos, REST) && small(this.turn, REST) && small(this.camPos, REST)
       && small(this.vel, REST * 10) && small(this.spin, REST * 10) && small(this.camVel, REST * 10);
-    if (still && this.trauma === 0) {
+    let calm = true;
+    for (const sp of this.springs.values()) if (Math.abs(sp.x) >= REST || Math.abs(sp.v) >= REST * 10) calm = false;
+    if (still && calm && this.trauma === 0) {
       this.rest();
       this.ctx.events.emit('impact:settled', {});
       return;
@@ -363,6 +417,7 @@ export default {
   // Everything back to exactly zero.
   rest() {
     this.carry(false);
+    this.springs.clear();
     for (const a of [this.pos, this.vel, this.turn, this.spin, this.camPos, this.camVel]) a.fill(0);
     this.trauma = 0;
     this.resting = true;

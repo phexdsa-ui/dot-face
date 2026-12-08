@@ -34,6 +34,8 @@ import { createField } from './src/dots/field.js';
 import { REGIONS } from './src/face/regions.js';
 import touch, { createThrowTracker } from './src/plugins/touch.js';
 import impact from './src/plugins/impact.js';
+import react from './src/plugins/react.js';
+import expression from './src/plugins/expression.js';
 import { dotOptions, addDotSlider } from './dot-slider.js';
 import backdrop from './src/plugins/backdrop.js';
 import { addBackdropButton } from './backdrop-button.js';
@@ -102,7 +104,7 @@ const info = (text) => lines.push(`     ${text}`);
 }
 
 // The plugin on a small headless face.
-function makeFace({ withImpact = true, seed = 7, impact: tune = {} } = {}) {
+function makeFace({ withImpact = true, seed = 7, impact: tune = {}, extra = [] } = {}) {
   const config = createConfig({ seed, dots: { count: 4000, intro: 'instant' }, impact: tune });
   const core = createCore({ config, schema: PARAMS });
   const camera = createCamera({ fov: config.render.fov });
@@ -112,6 +114,7 @@ function makeFace({ withImpact = true, seed = 7, impact: tune = {} } = {}) {
   const rig = createRig();
   const dots = createField({ config, rig, rng: core.rng.fork('dots') });
   core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+  for (const plugin of extra) core.use(plugin);
   if (withImpact) core.use(impact);
   core.use(dots.system);
   core.use({ name: 'view', render(dt) { camera.update(dt); } });
@@ -353,6 +356,65 @@ const offHome = (f, i) => Math.hypot(
   check(!u.hold(1), 'a finger that threw never becomes a press');
 }
 
+// ---------- phase 3: parts wobble, the face reacts ----------
+
+{
+  // Wobble: the part that is hit jolts and springs back to exactly where it was.
+  const peak = (part, param) => {
+    const f = makeFace({ impact: { sparks: { share: 0 } } });
+    f.run(0.5);
+    const spot = regionSpot(f, part);
+    f.core.events.emit('touch:kick', { ...spot, vx: 2, vy: 0, strength: 0.8 });
+    let most = 0;
+    f.run(0.3, () => { most = Math.max(most, f.core.ctx.params[param]); });
+    f.run(5);
+    return { most, after: f.core.ctx.params[param], f };
+  };
+  const jaw = peak('mouth', 'jawOpen');
+  check(jaw.most > 0.25, `a hit on the mouth drops the jaw (${jaw.most.toFixed(2)})`);
+  check(jaw.after === 0, 'and it comes back to exactly 0');
+  check(Object.keys(jaw.f.core.layers.get('impact').values).length === 0, 'at rest the wobble layer is empty');
+  const lid = peak('eye', 'eyeClose');
+  check(lid.most > 0.6, `a hit on an eye slams the lids (${lid.most.toFixed(2)})`);
+  const brow = peak('brow', 'browRaise');
+  check(brow.most > 0.25, `a hit on a brow makes it jump (${brow.most.toFixed(2)})`);
+  const glance = (() => {
+    const f = makeFace({ impact: { sparks: { share: 0 } } });
+    f.run(0.5);
+    f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, vx: 3, vy: 0, strength: 0.8 });
+    let least = 0;
+    f.run(0.3, () => { least = Math.min(least, f.core.ctx.params.gazeX); });
+    return least;
+  })();
+  check(glance < -0.15, `the eyes glance against a throw to the right (${glance.toFixed(2)})`);
+}
+
+{
+  // React: emotions by strength and rhythm, then back to the earlier face.
+  const story = (kicks, gap = 0.1) => {
+    const f = makeFace({ extra: [expression, react], impact: { sparks: { share: 0 } } });
+    const names = [];
+    f.core.events.on('expression:change', (e) => names.push(e.name));
+    f.core.events.emit('expression:set', { name: 'joy', duration: 0 });
+    f.run(0.5);
+    names.length = 0;
+    for (const strength of kicks) {
+      f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, vx: 3, vy: 0, strength });
+      f.run(gap);
+    }
+    f.run(12);
+    return names;
+  };
+  const light = story([0.4]);
+  check(light[0] === 'surprise' && light.at(-1) === 'joy', `a light throw: ${light.join(', ')}`);
+  const hard = story([0.9]);
+  check(hard[0] === 'fear' && hard.includes('sadness') && hard.at(-1) === 'joy', `a hard throw: ${hard.join(', ')}`);
+  const many = story([0.5, 0.5, 0.5]);
+  check(many.includes('anger') && many.at(-1) === 'joy', `three quick throws: ${many.join(', ')}`);
+  const spaced = story([0.5, 0.5, 0.5], 2.5);
+  check(!spaced.includes('anger'), 'three throws far apart do not make it angry');
+}
+
 {
   // Cost of the body in the per-dot loop.
   const config = createConfig({ seed: 5, dots: { count: 50000, intro: 'instant' } });
@@ -417,8 +479,10 @@ camera.attachPointer(canvas);
 const rig = createRig();
 const dots = createField({ config, rig, rng: core.rng.fork('dots') });
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
 core.use(touch, { canvas });
 core.use(impact);
+core.use(react);
 core.use(dots.system);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
@@ -442,6 +506,7 @@ core.events.on('impact:hit', (e) => { last = `hit ${e.strength.toFixed(2)} ${e.r
 core.events.on('touch:poke', (e) => { last = e.down ? 'pressing' : 'let go'; });
 core.events.on('impact:wall', (e) => { last = `bounce ${e.edge}`; });
 core.events.on('impact:settled', () => { last = 'settled'; });
+core.events.on('react:emotion', (e) => { last += ` -> ${e.name}`; });
 core.use({
   name: 'status',
   afterRender() {
