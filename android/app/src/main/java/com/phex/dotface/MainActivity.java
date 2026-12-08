@@ -17,22 +17,55 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
- * The app's one screen: start or stop the floating face, and set how dark
- * its patch is, how big it is and how many dots it has.
+ * Opening the app starts the floating face straight away and steps aside
+ * (see-through, no screen of its own). Only the first time, Android's
+ * "display over other apps" switch is shown first.
+ *
+ * The settings screen (start or stop, darkness, size, dots) only shows when
+ * Settings is picked in the face's menu, or when the switch was left off.
  */
 public class MainActivity extends Activity {
     /** Set by the overlay (Me in its menu): ask for the camera. */
     static final String EXTRA_ASK_CAMERA = "askCamera";
+    /** Set by the overlay (Settings in its menu): show the settings screen. */
+    static final String EXTRA_SETTINGS = "settings";
     private static final int ASK_CAMERA = 2;
 
     private Prefs prefs;
     private TextView status;
     private Button toggle;
 
+    private boolean launching;   // opened from the launcher: start the face and go
+    private boolean askedOverlay; // sent to Android's switch once already
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         prefs = new Prefs(this);
+        Intent in = getIntent();
+        boolean settings = in != null && in.getBooleanExtra(EXTRA_SETTINGS, false);
+        boolean camera = in != null && in.getBooleanExtra(EXTRA_ASK_CAMERA, false);
+        if (settings || camera) {
+            showSettings();
+            askCamera(in);
+            return;
+        }
+        launching = true; // onResume starts the face
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_SETTINGS, false) || intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)) {
+            launching = false;
+            showSettings();
+            askCamera(intent);
+        }
+    }
+
+    private void showSettings() {
+        if (status != null) return;
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -64,13 +97,7 @@ public class MainActivity extends Activity {
                 v -> { prefs.dots(v * 1000); apply(); }));
 
         setContentView(col);
-        askCamera(getIntent());
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        askCamera(intent);
+        refresh();
     }
 
     private void askCamera(Intent intent) {
@@ -96,14 +123,26 @@ public class MainActivity extends Activity {
     private void cameraReady() {
         if (OverlayService.running) startForegroundService(new Intent(this, OverlayService.class));
         status.setText("Camera allowed. Hold the face and tap Me.");
-        status.postDelayed(this::moveTaskToBack, 900);
+        status.postDelayed(this::finish, 900);
     }
-
-    private void moveTaskToBack() { moveTaskToBack(true); }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (launching) {
+            if (Settings.canDrawOverlays(this)) {
+                start();
+                finish(); // the face floats; nothing to show here
+                return;
+            }
+            if (!askedOverlay) { // first run: Android's switch, then back here
+                askedOverlay = true;
+                start();
+                return;
+            }
+            launching = false; // came back without the switch: explain on the settings screen
+            showSettings();
+        }
         refresh();
     }
 
@@ -119,7 +158,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
         }
         startForegroundService(new Intent(this, OverlayService.class));
-        status.postDelayed(this::refresh, 300);
+        if (status != null) status.postDelayed(this::refresh, 300);
     }
 
     private void stop() {
@@ -135,6 +174,7 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
+        if (status == null) return;
         boolean allowed = Settings.canDrawOverlays(this);
         if (OverlayService.running) {
             status.setText("The face is floating.");

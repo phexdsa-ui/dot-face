@@ -127,7 +127,8 @@ public class OverlayService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Floating face", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+                new Intent(this, MainActivity.class).putExtra(MainActivity.EXTRA_SETTINGS, true),
+                PendingIntent.FLAG_IMMUTABLE);
         PendingIntent close = PendingIntent.getService(this, 1,
                 new Intent(this, OverlayService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification note = new Notification.Builder(this, CHANNEL)
@@ -492,7 +493,8 @@ public class OverlayService extends Service {
         @JavascriptInterface public void openSettings() {
             main.post(() -> {
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(MainActivity.EXTRA_SETTINGS, true));
                 closeMenu();
             });
         }

@@ -19,8 +19,8 @@
 
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
-  Plain goes back), Mood (every expression), Do (Sing the sample song lip
-  synced; Sleep, a tap wakes it; Wander, app only), Look (a button per dot colour, Darkness),
+  Plain goes back), Mood (every expression), Action (Sing the sample song lip
+  synced; Sleep, a tap wakes it; Wander, app only), Hook (the singer, coming later), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
@@ -264,6 +264,13 @@ async function myFace() {
   closeMenu();
 }
 
+// ---------- hook: the singer, fully inside the floater (to come) ----------
+function hook() {
+  const say = 'Hook: the singer comes here soon';
+  if (app?.toast) app.toast(say); else console.info(`[dotface] ${say}`);
+  setFace('surprise', 0.6, 3);
+}
+
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
@@ -376,9 +383,12 @@ const RINGS = {
   main: [
     { icon: '🙋', label: 'You', ring: 'you' },
     { icon: '🎭', label: 'Mood', ring: 'moods' },
-    { icon: '🎬', label: 'Do', ring: 'do' },
+    { icon: '🎬', label: 'Action', ring: 'action' },
     { icon: '🎨', label: 'Look', ring: 'look' },
     { icon: '🎮', label: 'Games', ring: 'games' },
+    // Hook: the singer (Sing along) fully inside the floater. A place holder
+    // for now; the singer comes in a later piece of work.
+    { icon: '🪝', label: 'Hook', act: hook, keepOpen: true },
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
   ],
@@ -398,7 +408,7 @@ const RINGS = {
     mood('😐', 'Calm', 'neutral'),
     back,
   ],
-  do: [
+  action: [
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },
