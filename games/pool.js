@@ -1,6 +1,9 @@
 // Pool for the floating face (overlay.html): the table is the whole screen,
 // see-through, and the dot face is the cue ball. Pull back from the face and
 // let go to shoot. Pocket every ball to win. The face feels every bump.
+// The power scaler at the bottom (×1 to ×4) multiplies the pull, so a short
+// pull is a hard shot too: for a cue ball close to the border, where there is
+// no room to pull back far.
 //
 //   const game = createPool({ host, face, events });
 //   game.stop();
@@ -35,7 +38,26 @@ export function createPool({ host, face, events = {} }) {
     return b;
   };
   bar.append(button('↺', () => rack()), button('✕', () => events.exit?.()));
-  host.append(canvas, bar);
+  // The power scaler: the pull times scale, up to full power.
+  let scale = 1;
+  const scaler = document.createElement('label');
+  Object.assign(scaler.style, {
+    position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', zIndex: '5',
+    display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 14px', borderRadius: '22px',
+    background: 'rgba(8, 14, 28, 0.8)', border: '1px solid #6af8', color: '#cde', font: '14px system-ui',
+    touchAction: 'none', whiteSpace: 'nowrap',
+  });
+  const scaleText = document.createElement('span');
+  const slider = document.createElement('input');
+  Object.assign(slider, { type: 'range', min: '1', max: '4', step: '0.25', value: '1' });
+  slider.style.width = 'min(42vw, 220px)';
+  slider.setAttribute('aria-label', 'Power scaler');
+  const showScale = () => { scale = Number(slider.value); scaleText.textContent = `Power ×${scale % 1 ? scale.toFixed(2).replace(/0$/, '') : scale}`; };
+  slider.addEventListener('input', showScale);
+  for (const type of ['pointerdown', 'pointerup']) scaler.addEventListener(type, (e) => e.stopPropagation());
+  showScale();
+  scaler.append(scaleText, slider);
+  host.append(canvas, bar, scaler);
   const g = canvas.getContext('2d');
 
   let W = 0, H = 0, R = 10, RC = 15, POCKET = 20, RAIL = 12;
@@ -196,10 +218,11 @@ export function createPool({ host, face, events = {} }) {
   const release = (e, shoot) => {
     if (!aim) return;
     const dx = cue.x - aim.x, dy = cue.y - aim.y;
-    const pull = Math.min(Math.hypot(dx, dy), maxPull());
+    const raw = Math.hypot(dx, dy);
     aim = null;
-    if (!shoot || pull < RC * 0.6) return;
-    const power = pull / maxPull();
+    if (!shoot || raw < RC * 0.6) return;
+    const power = Math.min(1, (raw * scale) / maxPull()); // the scaler: a short pull can be a hard shot
+    const pull = power * maxPull();
     const speed = power * R * 85;
     const d = Math.hypot(dx, dy);
     cue.vx = (dx / d) * speed; cue.vy = (dy / d) * speed;
@@ -226,7 +249,7 @@ export function createPool({ host, face, events = {} }) {
     if (aim) {
       const dx = cue.x - aim.x, dy = cue.y - aim.y;
       const d = Math.hypot(dx, dy) || 1;
-      const pull = Math.min(d, maxPull());
+      const pull = Math.min(d * scale, maxPull()); // as hard as the shot will be
       const len = RC + pull * 2.2;
       g.setLineDash([6, 6]);
       g.strokeStyle = `rgba(255, 255, 255, ${0.4 + 0.5 * pull / maxPull()})`;
@@ -235,8 +258,13 @@ export function createPool({ host, face, events = {} }) {
       g.setLineDash([]);
       g.strokeStyle = 'rgba(255, 200, 120, 0.8)';
       g.lineWidth = 4;
+      const back = Math.min(d, pull); // the cue stick stays under the finger
       g.beginPath(); g.moveTo(cue.x - (dx / d) * RC, cue.y - (dy / d) * RC);
-      g.lineTo(cue.x - (dx / d) * (RC + pull), cue.y - (dy / d) * (RC + pull)); g.stroke();
+      g.lineTo(cue.x - (dx / d) * (RC + back), cue.y - (dy / d) * (RC + back)); g.stroke();
+      g.fillStyle = 'rgba(255, 220, 160, 0.95)';
+      g.font = 'bold 13px system-ui';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(`${Math.round((pull / maxPull()) * 100)}%`, cue.x + (dx / d) * (RC + 18), cue.y + (dy / d) * (RC + 18) - RC - 6);
     }
     for (const b of balls) {
       if (b.cue) continue;
@@ -305,6 +333,7 @@ export function createPool({ host, face, events = {} }) {
       cancelAnimationFrame(raf);
       canvas.remove();
       bar.remove();
+      scaler.remove();
       for (const k of ['position', 'width', 'height', 'left', 'top', 'transform', 'opacity']) face.style[k] = '';
     },
   };
