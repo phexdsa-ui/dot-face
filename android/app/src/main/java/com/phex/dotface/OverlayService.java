@@ -368,14 +368,6 @@ public class OverlayService extends Service {
 
     // ---------- the singer (Hook) ----------
 
-    private boolean libraryNext; // the singer opens with its music Library showing (Music in the menu)
-
-    private boolean takeLibrary() {
-        boolean was = libraryNext;
-        libraryNext = false;
-        return was;
-    }
-
     /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
     private void openSinger() {
         if (frame == null) return;
@@ -394,6 +386,14 @@ public class OverlayService extends Service {
             comeBack();
             Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    private boolean libraryNext; // the singer opens with its music Library showing (Music in the menu)
+
+    private boolean takeLibrary() {
+        boolean was = libraryNext;
+        libraryNext = false;
+        return was;
     }
 
     /** The singer closed: the floater is back where it was. */
