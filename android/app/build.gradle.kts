@@ -72,6 +72,9 @@ android {
         }
     }
 
+    // IShell.aidl: the shell helper the Tools ring runs through Shizuku.
+    buildFeatures { aidl = true }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -84,4 +87,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     // Runs the AI voice filter (VoiceModel.java).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // Tools › Switch account: ADB shell commands through Shizuku (no root).
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

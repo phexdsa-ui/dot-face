@@ -96,6 +96,7 @@ public class OverlayService extends Service {
     private boolean micType;         // ... and with the microphone type
     private boolean projecting;      // ... and with the media projection type (Listen)
     private AppAudio appAudio; // Listen: other apps' sound (made in onCreate: it needs the context)
+    private GameTools tools;   // Tools ring: switch a game's Play Games account (Shizuku)
     private boolean away;            // hidden while the singer (SingActivity or SingerOverlay) is open
     private SingerOverlay singerOverlay; // the singer over every app (Singer › Over apps)
 
@@ -128,6 +129,9 @@ public class OverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         appAudio = new AppAudio(this, new Prefs(this).aiVoice());
+        tools = new GameTools(this, json -> main.post(() -> {
+            if (web != null) web.evaluateJavascript("window.dotface && dotface.tools && dotface.tools(" + json + ")", null);
+        }));
     }
 
     @Override
@@ -877,6 +881,14 @@ public class OverlayService extends Service {
             });
             return false;
         }
+        // Tools (GameTools): Shizuku's state, its next setup step, the app under
+        // the floater (answer via dotface.tools), the games, Restart and Switch account.
+        @JavascriptInterface public String toolsState() { return tools.state(); }
+        @JavascriptInterface public void toolsSetup() { tools.setup(); }
+        @JavascriptInterface public void toolsPeek() { tools.peek(); }
+        @JavascriptInterface public String toolsGames() { return tools.games(); }
+        @JavascriptInterface public void toolsRestart(String pkg) { tools.restart(pkg); }
+        @JavascriptInterface public void toolsSwitch(String pkg) { tools.switchAccount(pkg); }
         @JavascriptInterface public void openSettings() {
             main.post(() -> {
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
@@ -891,6 +903,7 @@ public class OverlayService extends Service {
     public void onDestroy() {
         running = false;
         appAudio.stop();
+        tools.close();
         if (moving != null) moving.cancel();
         wandering = false;
         flying = false;

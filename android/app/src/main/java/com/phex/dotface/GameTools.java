@@ -1,0 +1,449 @@
+package com.phex.dotface;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.Base64;
+import android.util.Log;
+import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import rikka.shizuku.Shizuku;
+
+/**
+ * The floater's Tools ring (overlay.html, src/app/tools.js): switch the Google
+ * Play Games account of a game without the dance of closing it by hand.
+ *
+ * Through Shizuku (the user starts it once per reboot with Wireless debugging,
+ * no root) the app runs ADB shell commands in ShellService:
+ *   Restart         am force-stop the game, start it again: with Play Games set
+ *                   to "Ask each time", the account picker comes up.
+ *   Switch account  stop the game, open Play Games' "Sign in account" screen,
+ *                   and start the game again once you leave that screen.
+ * The game is the app under the floater (dumpsys), or one picked in the ring.
+ * Nothing switches accounts silently: Android lets no app do that.
+ *
+ * Talks to the page with JSON through dotface.tools(...): {type: 'state'},
+ * {type: 'top'}, {type: 'status', step, text}.
+ */
+final class GameTools {
+    static final String SHIZUKU = "moe.shizuku.privileged.api";
+    private static final String GMS = "com.google.android.gms";
+    private static final String SETTINGS = "com.android.settings";
+    private static final int ASK_CODE = 4711;
+    private static final String TAG = "PointellaTools";
+    private static final Pattern PKG = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+");
+    private static final Pattern RESUMED = Pattern.compile("(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\\n]*? u\\d+ ([A-Za-z0-9_.]+)/");
+
+    interface Page { void send(String json); }
+
+    private final Context ctx;
+    private final Page page;
+    private final Prefs prefs;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private final ExecutorService watcher = Executors.newSingleThreadExecutor();
+    private volatile IShell shell;
+    private volatile CountDownLatch binding;
+    private volatile int watchId; // a new command stops an older watch
+    private boolean bound;
+
+    private final Shizuku.UserServiceArgs args;
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (binder != null && binder.pingBinder()) shell = IShell.Stub.asInterface(binder);
+            CountDownLatch l = binding;
+            if (l != null) l.countDown();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) { shell = null; }
+    };
+    private final Shizuku.OnRequestPermissionResultListener permitted = (code, result) -> {
+        if (code == ASK_CODE) sendState();
+    };
+    private final Shizuku.OnBinderReceivedListener arrived = this::sendState;
+    private final Shizuku.OnBinderDeadListener died = () -> { shell = null; bound = false; sendState(); };
+
+    GameTools(Context ctx, Page page) {
+        this.ctx = ctx;
+        this.page = page;
+        this.prefs = new Prefs(ctx);
+        args = new Shizuku.UserServiceArgs(new ComponentName(ctx.getPackageName(), ShellService.class.getName()))
+                .daemon(false).processNameSuffix("shell").debuggable(false).version(1);
+        Shizuku.addRequestPermissionResultListener(permitted);
+        Shizuku.addBinderReceivedListenerSticky(arrived);
+        Shizuku.addBinderDeadListener(died);
+    }
+
+    void close() {
+        watchId++;
+        Shizuku.removeRequestPermissionResultListener(permitted);
+        Shizuku.removeBinderReceivedListener(arrived);
+        Shizuku.removeBinderDeadListener(died);
+        if (bound) {
+            try { Shizuku.unbindUserService(args, conn, true); } catch (Throwable ignored) { }
+        }
+        work.shutdownNow();
+        watcher.shutdownNow();
+    }
+
+    // ---------- Shizuku ----------
+
+    /** missing (not installed), stopped (not started), old, ask, denied or ready. */
+    String state() {
+        try { ctx.getPackageManager().getPackageInfo(SHIZUKU, 0); }
+        catch (PackageManager.NameNotFoundException e) { return "missing"; }
+        try {
+            if (!Shizuku.pingBinder()) return "stopped";
+            if (Shizuku.isPreV11()) return "old";
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) return "ready";
+            return Shizuku.shouldShowRequestPermissionRationale() ? "denied" : "ask";
+        } catch (Throwable t) {
+            return "stopped";
+        }
+    }
+
+    private void sendState() {
+        try { page.send(new JSONObject().put("type", "state").put("shizuku", state()).toString()); }
+        catch (JSONException ignored) { }
+    }
+
+    /** The next step to get Shizuku ready, whatever is missing. */
+    void setup() {
+        main.post(() -> {
+            switch (state()) {
+                case "missing":
+                    toast("Install Shizuku, start it with Wireless debugging, then tap Shizuku here again");
+                    open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + SHIZUKU)),
+                            new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + SHIZUKU)));
+                    break;
+                case "stopped":
+                    toast("In Shizuku tap Start (Wireless debugging must be on; once per restart of the phone)");
+                    open(ctx.getPackageManager().getLaunchIntentForPackage(SHIZUKU));
+                    break;
+                case "old":
+                    toast("This Shizuku is too old: update it");
+                    open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + SHIZUKU)));
+                    break;
+                case "ask":
+                    try { Shizuku.requestPermission(ASK_CODE); }
+                    catch (Throwable t) { toast("Shizuku did not answer: " + t.getMessage()); }
+                    break;
+                case "denied":
+                    toast("Pointella was refused: in Shizuku, Authorized applications, switch Pointella on");
+                    open(ctx.getPackageManager().getLaunchIntentForPackage(SHIZUKU));
+                    break;
+                default:
+                    toast("Shizuku is ready");
+            }
+            sendState();
+        });
+    }
+
+    private IShell shell() throws Exception {
+        IShell s = shell;
+        if (s != null && s.asBinder().pingBinder()) return s;
+        String st = state();
+        if (!"ready".equals(st)) throw new IllegalStateException(why(st));
+        CountDownLatch l = new CountDownLatch(1);
+        binding = l;
+        main.post(() -> {
+            try { Shizuku.bindUserService(args, conn); bound = true; }
+            catch (Throwable t) { Log.w(TAG, "bindUserService", t); l.countDown(); }
+        });
+        if (!l.await(10, TimeUnit.SECONDS) || shell == null) throw new IOException("Shizuku did not start its helper");
+        return shell;
+    }
+
+    private static String why(String state) {
+        switch (state) {
+            case "missing": return "Shizuku is not installed: tap Shizuku in Tools";
+            case "stopped": return "Shizuku is not running: tap Shizuku in Tools";
+            case "ask": return "Pointella may not use Shizuku yet: tap Shizuku in Tools";
+            case "denied": return "Shizuku refused Pointella: allow it in Shizuku";
+            case "old": return "Shizuku is too old: update it";
+            default: return "Shizuku is not ready";
+        }
+    }
+
+    /** Exit code and output of a shell command (see IShell). */
+    private String[] run(String command) throws Exception {
+        String r = shell().run(command);
+        int nl = r.indexOf('\n');
+        return nl < 0 ? new String[] { r, "" } : new String[] { r.substring(0, nl), r.substring(nl + 1) };
+    }
+
+    // ---------- the game ----------
+
+    /** The app on screen under the floater (not this one), or null. */
+    private String topApp() throws Exception {
+        String out = run("dumpsys activity activities | grep -E 'ResumedActivity'")[1];
+        Matcher m = RESUMED.matcher(out);
+        while (m.find()) {
+            String pkg = m.group(1);
+            if (!pkg.equals(ctx.getPackageName())) return pkg;
+        }
+        return null;
+    }
+
+    /** Asks for the app under the floater; the answer comes as {type: 'top', app}. */
+    void peek() {
+        if (!"ready".equals(state())) { sendState(); return; }
+        work.execute(() -> {
+            try {
+                String pkg = topApp();
+                JSONObject o = new JSONObject().put("type", "top");
+                if (pkg != null && isUsable(pkg)) o.put("app", describe(pkg, 72));
+                page.send(o.toString());
+            } catch (Exception e) {
+                Log.w(TAG, "peek", e);
+            }
+        });
+    }
+
+    /** Launchable games (else all launchable apps), recent picks first, as JSON. */
+    String games() {
+        PackageManager pm = ctx.getPackageManager();
+        List<ResolveInfo> all = pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        List<String> games = new ArrayList<>(), apps = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo r : all) {
+            ApplicationInfo ai = r.activityInfo.applicationInfo;
+            if (ai.packageName.equals(ctx.getPackageName()) || !seen.add(ai.packageName)) continue;
+            @SuppressWarnings("deprecation")
+            boolean game = ai.category == ApplicationInfo.CATEGORY_GAME || (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+            (game ? games : apps).add(ai.packageName);
+        }
+        List<String> list = games.isEmpty() ? apps : games;
+        List<String> recent = prefs.recentGames();
+        Collections.sort(list, (a, b) -> {
+            int ra = recent.indexOf(a), rb = recent.indexOf(b);
+            if (ra >= 0 || rb >= 0) return (ra < 0 ? 999 : ra) - (rb < 0 ? 999 : rb);
+            return label(a).compareToIgnoreCase(label(b));
+        });
+        JSONArray out = new JSONArray();
+        try {
+            for (String pkg : list.subList(0, Math.min(40, list.size()))) out.put(describe(pkg, 72));
+            return new JSONObject().put("onlyGames", !games.isEmpty()).put("list", out).toString();
+        } catch (JSONException e) {
+            return "{\"list\":[]}";
+        }
+    }
+
+    /** Stop the game and start it again (with Ask each time, Play Games then asks for the account). */
+    void restart(String wanted) {
+        int id = ++watchId;
+        work.execute(() -> {
+            try {
+                String pkg = target(wanted);
+                String name = label(pkg);
+                status("stopping", "Closing " + name + "…");
+                run("am force-stop " + pkg);
+                Thread.sleep(700);
+                if (id != watchId) return;
+                status("starting", "Starting " + name + " again");
+                launch(pkg);
+                status("done", name + " started again: pick the account if it asks");
+            } catch (Exception e) {
+                fail(e);
+            }
+        });
+    }
+
+    /** Stop the game, open Play Games' account choice, start the game once that screen is left. */
+    void switchAccount(String wanted) {
+        int id = ++watchId;
+        work.execute(() -> {
+            try {
+                String pkg = target(wanted);
+                String name = label(pkg);
+                status("stopping", "Closing " + name + "…");
+                run("am force-stop " + pkg);
+                Thread.sleep(400);
+                String how = openAccountScreen();
+                status("account", how.isEmpty()
+                        ? "Change the account for " + name + ", then go back: it starts again"
+                        : how);
+                watcher.execute(() -> waitAndLaunch(id, pkg, name));
+            } catch (Exception e) {
+                fail(e);
+            }
+        });
+    }
+
+    /** Waits until the settings screens are left (Back or Home), then starts the game. */
+    private void waitAndLaunch(int id, String pkg, String name) {
+        long start = System.currentTimeMillis();
+        boolean seen = false;
+        try {
+            while (id == watchId && System.currentTimeMillis() - start < 10 * 60_000) {
+                Thread.sleep(800);
+                String top = topApp();
+                if (top == null) continue;
+                boolean inSettings = top.equals(GMS) || top.equals(SETTINGS) || top.startsWith("com.samsung.android.settings")
+                        || top.equals(ctx.getPackageName());
+                if (inSettings) { seen = true; continue; }
+                if (!seen && System.currentTimeMillis() - start < 6000) continue; // still opening
+                break;
+            }
+            if (id != watchId) return;
+            status("starting", "Starting " + name + " again");
+            launch(pkg);
+            status("done", name + " started with the new account");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            fail(e);
+        }
+    }
+
+    /**
+     * Play Games' "Sign in account" screen (Settings › Google › All services ›
+     * Play Games). Google gives it no public address, so: the one that worked
+     * before, else Play Games settings screens found in Play services, else
+     * Android's Settings. Says what the person has to do, or "".
+     */
+    private String openAccountScreen() throws Exception {
+        String saved = prefs.accountScreen();
+        if (!saved.isEmpty() && start(saved)) return "";
+        List<String> found = new ArrayList<>();
+        String out = run("dumpsys package " + GMS
+                + " | grep -oiE 'com\\.google\\.android\\.gms/[A-Za-z0-9_.$]*games[A-Za-z0-9_.$]*' | sort -u")[1];
+        for (String line : out.split("\n")) {
+            String c = line.trim();
+            String lc = c.toLowerCase(Locale.ROOT);
+            if (c.isEmpty() || !lc.contains("setting") && !lc.contains("signin") && !lc.contains("account")) continue;
+            if (lc.contains("service") || lc.contains("receiver") || lc.contains("provider")) continue;
+            found.add(c);
+        }
+        Collections.sort(found, (a, b) -> score(b) - score(a));
+        Log.i(TAG, "Play Games screens found: " + found);
+        for (String c : found.subList(0, Math.min(4, found.size()))) {
+            if (start(c)) {
+                prefs.accountScreen(c);
+                Log.i(TAG, "opened " + c);
+                return "";
+            }
+        }
+        run("am start -a android.settings.SETTINGS");
+        return "In Settings: Google › All services › Play Games › Sign in account. Change it, then go back";
+    }
+
+    private static int score(String component) {
+        String lc = component.toLowerCase(Locale.ROOT);
+        int s = 0;
+        if (lc.contains("signin") || lc.contains("account")) s += 2;
+        if (lc.contains("setting")) s += 1;
+        return s;
+    }
+
+    /** am start -n; true if Android started it. */
+    private boolean start(String component) throws Exception {
+        if (!component.matches("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")) return false;
+        String[] r = run("am start -n '" + component + "'");
+        String out = r[1];
+        return "0".equals(r[0].trim()) && !out.contains("Error") && !out.contains("Exception");
+    }
+
+    /** Starts the app's launcher screen, as from its icon. */
+    private void launch(String pkg) throws Exception {
+        Intent i = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+        ComponentName c = i == null ? null : i.getComponent();
+        if (c != null && start(c.flattenToString())) return;
+        String[] r = run("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1");
+        if (!"0".equals(r[0].trim())) throw new IOException("Could not start " + label(pkg));
+    }
+
+    /** The picked game, else the app under the floater, else the last one used. */
+    private String target(String wanted) throws Exception {
+        String pkg = wanted != null && PKG.matcher(wanted).matches() ? wanted : null;
+        if (pkg == null) pkg = topApp();
+        if (pkg != null && !isUsable(pkg)) pkg = null;
+        if (pkg == null) pkg = prefs.lastGame();
+        if (pkg == null || !PKG.matcher(pkg).matches())
+            throw new IllegalStateException("Open the game first, or pick it in Tools");
+        prefs.usedGame(pkg);
+        return pkg;
+    }
+
+    /** An app with a launcher icon, not a settings or home screen. */
+    private boolean isUsable(String pkg) {
+        if (pkg.equals(GMS) || pkg.equals(SETTINGS) || pkg.equals(SHIZUKU) || pkg.equals(ctx.getPackageName())) return false;
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(pkg);
+        if (!ctx.getPackageManager().queryIntentActivities(home, 0).isEmpty()) return false; // the launcher
+        return ctx.getPackageManager().getLaunchIntentForPackage(pkg) != null;
+    }
+
+    private String label(String pkg) {
+        PackageManager pm = ctx.getPackageManager();
+        try { return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString(); }
+        catch (PackageManager.NameNotFoundException e) { return pkg; }
+    }
+
+    private JSONObject describe(String pkg, int px) throws JSONException {
+        JSONObject o = new JSONObject().put("pkg", pkg).put("label", label(pkg));
+        try {
+            Drawable d = ctx.getPackageManager().getApplicationIcon(pkg);
+            Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            d.setBounds(0, 0, px, px);
+            d.draw(c);
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.PNG, 100, png);
+            o.put("icon", "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP));
+        } catch (Exception ignored) { }
+        return o;
+    }
+
+    // ---------- talking ----------
+
+    private void status(String step, String text) {
+        try { page.send(new JSONObject().put("type", "status").put("step", step).put("text", text).toString()); }
+        catch (JSONException ignored) { }
+    }
+
+    private void fail(Exception e) {
+        Log.w(TAG, "tool failed", e);
+        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+        status("error", msg);
+        if (e instanceof IllegalStateException && msg.startsWith("Shizuku")) sendState();
+    }
+
+    private void toast(String text) { main.post(() -> Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()); }
+
+    private void open(Intent... intents) {
+        for (Intent i : intents) {
+            if (i == null) continue;
+            try {
+                ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (Exception ignored) { }
+        }
+    }
+}
