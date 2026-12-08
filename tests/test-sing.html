@@ -199,6 +199,15 @@ core.use(camview, { canvas, mode: 'mask', small: smallPreview });
 if (new URLSearchParams(location.search).has('overlay')) {
   document.documentElement.style.background = document.body.style.background = 'transparent';
   core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
+  // A long press folds it into a floater: only the face (and what is behind
+  // it) stays; the app calls singerFloat(true / false).
+  const style = document.createElement('style');
+  style.textContent = 'html.dotface-floater body > *:not(canvas):not([data-dotface-layer]) { display: none !important; }';
+  document.head.append(style);
+  globalThis.singerFloat = (on) => {
+    if (on) menu.open(null);
+    document.documentElement.classList.toggle('dotface-floater', !!on);
+  };
 }
 
 // Swaps in a field of another size while the page runs. The person and the

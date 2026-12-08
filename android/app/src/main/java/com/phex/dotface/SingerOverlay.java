@@ -28,12 +28,11 @@ import android.widget.Toast;
  * with ?app&overlay, see-through) over every app, with its size, zoom,
  * gestures and menu, as on its own screen.
  *
- * A long press (finger still for HOLD_MS) switches how a finger works. At
- * first the singer takes every touch: you steer the face. After a long press
- * touches go through to the apps underneath and the face just plays on top;
- * only a small invisible patch over the middle of the face stays with the
- * singer, and a long press there gives the face back its touches. Back to the
- * floater in the page's menu closes it.
+ * A long press (finger still for HOLD_MS) folds it into a floater: the
+ * buttons and menus go, only the face stays, in a small window you can drag
+ * anywhere while you use your apps. A long press on that floater opens the
+ * singer again, full screen with all its controls. Back to the floater in
+ * the page's menu closes it.
  *
  * What a service window cannot do: open the phone's file picker or save to
  * Downloads. Songs and pictures from the phone are picked in the full screen
@@ -55,9 +54,8 @@ final class SingerOverlay {
     private WebView web;
     private HoldFrame frame;               // holds the WebView, watches for a long press
     private WindowManager.LayoutParams lp;
-    private HoldFrame patch;               // over the face while touches go through
-    private WindowManager.LayoutParams patchLp;
-    private boolean through;               // touches go to the apps underneath
+    private boolean folded;                // only the face, in a small floater
+    private int foldX = -1, foldY = -1;    // where the floater was last
 
     SingerOverlay(Context context, WindowManager wm, Host host) {
         this.context = context;
@@ -102,7 +100,7 @@ final class SingerOverlay {
         });
         web.addJavascriptInterface(new Bridge(), "AndroidSing");
 
-        frame = new HoldFrame(context, () -> setThrough(true));
+        frame = new HoldFrame(context, () -> setFolded(!folded), this::moveBy);
         frame.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         lp = new WindowManager.LayoutParams(
@@ -115,81 +113,104 @@ final class SingerOverlay {
         lp.gravity = Gravity.TOP | Gravity.START;
         wm.addView(frame, lp);
         web.loadUrl(PAGE);
-        toast("Long press to use your apps under the singer");
+        toast("Long press: only the face stays, as a floater over your apps");
     }
 
-    private void setThrough(boolean on) {
-        if (web == null || through == on) return;
-        through = on;
-        if (on) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+    /** Folds the singer into a face-only floater, or opens it full screen again. */
+    private void setFolded(boolean on) {
+        if (web == null || folded == on) return;
+        folded = on;
+        frame.folded = on;
+        android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
+        if (on) {
+            int side = Math.round(Math.min(m.widthPixels, m.heightPixels) * 0.42f);
+            lp.width = side;
+            lp.height = side;
+            lp.x = foldX >= 0 ? foldX : (m.widthPixels - side) / 2;
+            lp.y = foldY >= 0 ? foldY : (m.heightPixels - side) / 2;
+            lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        } else {
+            foldX = lp.x;
+            foldY = lp.y;
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.x = 0;
+            lp.y = 0;
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+        }
+        web.evaluateJavascript("window.singerFloat && singerFloat(" + on + ")", null);
         wm.updateViewLayout(frame, lp);
-        if (on) addPatch(); else removePatch();
         frame.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-        toast(on ? "Your apps get the touches · long press the face to steer it again"
-                 : "You steer the face · long press to use your apps");
     }
 
-    /** An invisible square over the middle of the screen (where the face sits)
-     *  that keeps its touches while the rest goes through: long press it to steer again. */
-    private void addPatch() {
-        int side = Math.round(Math.min(context.getResources().getDisplayMetrics().widthPixels,
-                context.getResources().getDisplayMetrics().heightPixels) * 0.4f);
-        patch = new HoldFrame(context, () -> setThrough(false));
-        patch.setOnTouchListener((v, e) -> true); // a touch on the face is not for the app below
-        patchLp = new WindowManager.LayoutParams(side, side,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT);
-        patchLp.gravity = Gravity.CENTER;
-        wm.addView(patch, patchLp);
-    }
-
-    private void removePatch() {
-        if (patch == null) return;
-        try { wm.removeView(patch); } catch (IllegalArgumentException ignored) { }
-        patch = null;
+    /** A drag on the folded floater moves it. */
+    private void moveBy(float dx, float dy) {
+        if (!folded || frame == null) return;
+        lp.x += Math.round(dx);
+        lp.y += Math.round(dy);
+        wm.updateViewLayout(frame, lp);
     }
 
     /** Takes the overlay away; the floater comes back. */
     void close() {
         if (web == null) return;
-        removePatch();
         try { wm.removeView(frame); } catch (IllegalArgumentException ignored) { }
         web.destroy();
         web = null;
         frame = null;
-        through = false;
+        folded = false;
         host.singerOverlayClosed();
     }
 
-    /** Watches every touch that passes through it (never takes one) and calls
-     *  onHold when one finger stays down and still for HOLD_MS. */
+    interface Mover { void moveBy(float dx, float dy); }
+
+    /**
+     * Full screen: passes every touch to the page and calls onHold when one
+     * finger stays down and still for HOLD_MS (the page then gets a cancel
+     * and nothing more of that touch). Folded: keeps every touch itself, a
+     * drag moves the window, a hold calls onHold.
+     */
     private static final class HoldFrame extends FrameLayout {
+        boolean folded;
         private final Runnable onHold;
+        private final Mover mover;
         private final Runnable fire = this::fire;
         private final int slop;
-        private float downX, downY;
-        private boolean waiting;
+        private float downX, downY, lastX, lastY;
+        private boolean waiting, held, dragging;
 
-        HoldFrame(Context context, Runnable onHold) {
+        HoldFrame(Context context, Runnable onHold, Mover mover) {
             super(context);
             this.onHold = onHold;
+            this.mover = mover;
             this.slop = ViewConfiguration.get(context).getScaledTouchSlop() * 2;
         }
 
-        private void fire() { waiting = false; onHold.run(); }
+        private void fire() {
+            waiting = false;
+            held = true;
+            if (!folded) { // the page lets go of this touch
+                MotionEvent c = MotionEvent.obtain(0, android.os.SystemClock.uptimeMillis(),
+                        MotionEvent.ACTION_CANCEL, 0, 0, 0);
+                super.dispatchTouchEvent(c);
+                c.recycle();
+            }
+            onHold.run();
+        }
 
         private void cancel() { if (waiting) { removeCallbacks(fire); waiting = false; } }
 
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    downX = e.getRawX(); downY = e.getRawY();
+                    downX = lastX = e.getRawX(); downY = lastY = e.getRawY();
+                    held = false; dragging = false;
                     cancel(); waiting = true; postDelayed(fire, HOLD_MS);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    if (Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) cancel();
+                    if (Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) { cancel(); dragging = true; }
+                    if (folded && dragging && !held) mover.moveBy(e.getRawX() - lastX, e.getRawY() - lastY);
+                    lastX = e.getRawX(); lastY = e.getRawY();
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN: // two fingers = zoom, not a hold
                 case MotionEvent.ACTION_UP:
@@ -198,6 +219,7 @@ final class SingerOverlay {
                     break;
                 default: break;
             }
+            if (folded || held) return true; // the floater's own, or a hold already used up
             return super.dispatchTouchEvent(e);
         }
     }

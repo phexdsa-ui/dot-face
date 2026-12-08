@@ -21,7 +21,7 @@
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Action (Sing the sample song lip
   synced; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
-  Over apps, see-through above every app, a long press switches between steering the face and using the apps;
+  Over apps, see-through above every app; a long press folds it into a face-only floater and back;
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
   Settings and Close (app only; Close must be held). A group opens its own
@@ -274,8 +274,8 @@ async function myFace() {
 // screen in its own screen (SingActivity) and hides the floater until it is
 // left; the floater lets go of the camera and its song first. A browser
 // just goes to the page. overApps: the same page in a see-through window over
-// every app (SingerOverlay.java); a long press there switches between
-// steering the face and using the apps underneath.
+// every app (SingerOverlay.java); a long press there folds it into a
+// face-only floater (drag to move), a long press on that opens it again.
 function openSinger(overApps = false) {
   if (state.me) me(false);
   stopSinging();
