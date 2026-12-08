@@ -1,69 +1,343 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script src="test-errors.js"></script>
-<title>dotface tests</title>
+<title>dotface</title>
 <style>
   :root { color-scheme: dark; --fg: #cde; --dim: #7890a8; --line: #1c2a3a; --accent: #6af;
-          --ok: #4c9; --bad: #f66; --info: #9ab; }
+          --ok: #4c9; --bad: #f66; --info: #9ab; --nav: 48px; }
+  html { scroll-padding-top: calc(var(--nav) + 8px); }
   body { margin: 0; background: #000; color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
-  h1 { font-size: 20px; margin: 4px 0 2px; }
-  h2 { font-size: 15px; margin: 26px 0 2px; color: var(--accent); }
+  main { max-width: 760px; margin: 0 auto; padding: 8px 14px 60px; }
+  h2 { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; margin: 30px 0 4px; color: var(--accent); }
+  h3 { font-size: 15px; margin: 22px 0 2px; color: var(--fg); }
   .sub { color: var(--dim); font-size: 13px; margin: 0 0 8px; }
-  #bar { position: sticky; top: 0; background: #000e; padding: 8px 0; display: flex; gap: 10px;
-         align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); z-index: 1; }
+  a { color: var(--accent); }
   button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--accent);
            background: #0d1a2a; color: var(--fg); }
   button:disabled { opacity: 0.5; }
-  #summary { color: var(--dim); font-size: 13px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0;
-       border-bottom: 1px solid var(--line); }
-  li a { color: var(--fg); font-weight: 600; text-decoration: none; }
-  li a:hover { color: var(--accent); }
-  li .file { color: var(--dim); font: 12px monospace; margin-left: 6px; }
-  li .about { grid-column: 1; color: var(--dim); font-size: 13px; }
-  li .result { grid-column: 1 / -1; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
-  li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 4px 10px; font-size: 13px; }
-  .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
-             padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
-  #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 10px; }
+
+  /* ---- the menu on top: sticky here, hidden while a page is open ---- */
+  #nav { position: sticky; top: 0; z-index: 30; height: var(--nav); box-sizing: border-box;
+         display: flex; align-items: center; gap: 4px; padding: 0 10px; padding-top: env(safe-area-inset-top);
+         background: #000d; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+         border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+  #nav::-webkit-scrollbar { display: none; }
+  #nav .brand { font-weight: 700; color: var(--fg); text-decoration: none; margin-right: 6px; letter-spacing: 0.02em; }
+  #nav .brand i { color: var(--accent); font-style: normal; }
+  #nav a.tab { color: var(--dim); text-decoration: none; font-size: 14px; padding: 6px 9px; border-radius: 6px; }
+  #nav a.tab.here { color: var(--fg); background: #0d1a2a; }
+  #nav .page { display: none; align-items: center; gap: 6px; margin-left: auto; }
+  #nav .page b { font-size: 14px; max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }
+  #nav .page a, #nav .page button { font-size: 13px; padding: 4px 10px; }
+  #nav .page a { color: var(--dim); text-decoration: none; }
+
+  /* ---- a page open inside the start page, fullscreen ---- */
+  #page { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; z-index: 20; display: none; }
+  html.open body { overflow: hidden; }
+  html.open #page { display: block; }
+  html.open main { visibility: hidden; }
+  html.open #nav { position: fixed; left: 0; right: 0; transform: translateY(-110%); transition: transform 0.2s; }
+  html.open.peek #nav { transform: none; }
+  /* With a page open the menu leads with Close and the page's name, so they
+     fit on a phone; the sections follow. */
+  html.open #nav .page { display: flex; order: -1; margin: 0 8px 0 0; }
+  html.open #nav .brand { display: none; }
+  /* The handle that brings the menu back: a slim tab on the left edge, clear
+     of the live menu's switches (top) and tabs (bottom). */
+  #handle { display: none; position: fixed; left: 0; top: 42%; z-index: 25; width: 22px; height: 56px; padding: 0;
+            border: 1px solid #6af6; border-left: 0; border-radius: 0 10px 10px 0; background: #000a; color: #cdea;
+            font: 16px/1 sans-serif; }
+  html.open #handle { display: block; }
+  html.open.peek #handle { display: none; }
+
+  /* ---- featured ---- */
+  #featured { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
+  .feature { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+             background: linear-gradient(160deg, #0b1a2e, #04080f 70%); color: var(--fg); text-decoration: none; min-height: 150px; }
+  .feature:hover, .feature:focus-visible { border-color: var(--accent); }
+  .feature .pic { height: 150px; background: #000 center / cover no-repeat; }
+  .feature .apk-pic { height: 150px; display: grid; place-items: center; background:
+      radial-gradient(circle at 50% 45%, #6af3 0 22%, transparent 23%),
+      radial-gradient(#6af6 1.2px, transparent 1.6px) 0 0 / 12px 12px, #02060c; }
+  .feature .apk-pic span { font-size: 54px; filter: drop-shadow(0 0 10px #6af8); }
+  .feature .body { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .feature b { font-size: 18px; }
+  .feature .about { color: var(--dim); font-size: 13px; }
+  .feature .go { margin-top: auto; padding-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .feature .go .btn { background: var(--accent); color: #001; font-weight: 600; border-radius: 8px; padding: 7px 14px;
+                      text-decoration: none; font-size: 14px; }
+  .feature .go small { color: var(--dim); font-size: 12px; }
+  .feature .go small a { color: var(--dim); }
+  .kind { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+
+  /* ---- news ---- */
+  #news { list-style: none; margin: 8px 0 0; padding: 0; border-left: 2px solid var(--line); }
+  #news li { position: relative; padding: 6px 0 10px 16px; }
+  #news li::before { content: ''; position: absolute; left: -5px; top: 12px; width: 8px; height: 8px; border-radius: 50%;
+                     background: var(--accent); }
+  #news time { color: var(--dim); font-size: 12px; margin-right: 6px; }
+  #news .links { font-size: 12px; margin-left: 4px; }
+  #news .links a { color: var(--dim); margin-left: 6px; }
+  #news li.old { display: none; }
+  #news.all li.old { display: block; }
+  #moreNews { margin: 4px 0 0 16px; font-size: 13px; padding: 4px 10px; }
+
+  /* ---- visual cards ---- */
+  #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 10px; }
   .card { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
           background: #050b14; color: var(--fg); text-decoration: none; }
-  .card:hover, .card:focus { border-color: var(--accent); }
+  .card:hover, .card:focus-visible { border-color: var(--accent); }
   .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #000; }
   .card div { padding: 8px 10px 10px; }
   .card b { display: block; font-size: 15px; }
   .card span { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+
+  /* ---- tests ---- */
+  #bar { position: sticky; top: var(--nav); background: #000e; padding: 8px 0; display: flex; gap: 10px;
+         align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); z-index: 1; }
+  #summary { color: var(--dim); font-size: 13px; }
+  #lists ul { list-style: none; margin: 0; padding: 0; }
+  #lists li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0;
+       border-bottom: 1px solid var(--line); }
+  #lists li a { color: var(--fg); font-weight: 600; text-decoration: none; }
+  #lists li a:hover { color: var(--accent); }
+  #lists li .file { color: var(--dim); font: 12px monospace; margin-left: 6px; }
+  #lists li .about { grid-column: 1; color: var(--dim); font-size: 13px; }
+  #lists li .result { grid-column: 1 / -1; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
+  #lists li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 4px 10px; font-size: 13px; }
+  .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
+             padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
   #frame { position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; border: 0; }
 </style>
+<nav id="nav">
+  <a class="brand" href="#top">dot<i>·</i>face</a>
+  <a class="tab" href="#top" data-section="top">Start</a>
+  <a class="tab" href="#news-section" data-section="news-section">News</a>
+  <a class="tab" href="#visuals" data-section="visuals">Visuals</a>
+  <a class="tab" href="#tests" data-section="tests">Tests</a>
+  <span class="page"><button id="pageClose" title="Back to the start page">✕</button><b id="pageTitle"></b><a id="pageAlone"
+    target="_blank" title="Open this page on its own">↗</a></span>
+</nav>
+<button id="handle" title="Show the menu" aria-label="Show the menu">›</button>
 <main>
-  <h1>dotface tests</h1>
-  <p class="sub">Tap a name to open its page. "Run" opens it out of sight and reports its result.
-    New pages go at the top of <code>tests.js</code>.</p>
-  <div id="cards"></div>
-  <div id="bar">
-    <button id="runAll">Run all</button>
-    <span id="summary"></span>
-  </div>
-  <div id="lists"></div>
+  <section id="top">
+    <div id="featured"></div>
+  </section>
+
+  <section id="news-section">
+    <h2>News</h2>
+    <ul id="news"></ul>
+  </section>
+
+  <section id="visuals">
+    <h2>Visuals</h2>
+    <p class="sub">Pages to play with. Newest first.</p>
+    <div id="cards"></div>
+  </section>
+
+  <section id="tests">
+    <h2>Tests</h2>
+    <p class="sub">Tap a name to open its page. "Run" opens it out of sight and reports its result.
+      New pages go at the top of <code>tests.js</code>.</p>
+    <div id="bar">
+      <button id="runAll">Run all</button>
+      <span id="summary"></span>
+    </div>
+    <div id="lists"></div>
+  </section>
 </main>
 <iframe id="frame" title="test runner"></iframe>
 <script type="module">
 import { TESTS, GROUPS, NEWEST } from './tests.js';
+import { FEATURED, NEWS, NEWS_SHOWN, REPO } from './home.js';
 
-const lists = document.getElementById('lists');
-const frame = document.getElementById('frame');
-const summary = document.getElementById('summary');
-const runAllButton = document.getElementById('runAll');
+const $ = (id) => document.getElementById(id);
+const lists = $('lists');
+const frame = $('frame');
+const summary = $('summary');
+const runAllButton = $('runAll');
 const rows = new Map(); // file -> [row elements] (a page can be in "Newest" and its group)
 const results = JSON.parse(localStorage.getItem('dotface-tests') ?? '{}');
+const titleOf = (file) => TESTS.find((t) => t.file === file)?.title
+  ?? FEATURED.find((f) => f.file === file)?.title ?? file;
+
+// ---------- opening a page inside the start page ----------
+//
+// The page keeps its own file and code; it only runs in a full-window frame
+// here. The address becomes #open=<file>, so the phone's back gesture closes
+// it again and a reload reopens it. The menu hides while a page is open; the
+// tab on the left edge brings it back for a moment.
+
+let page = null; // the frame of the open page, made fresh each time
+const root = document.documentElement;
+let peekTimer = 0;
+
+function peek(on) {
+  clearTimeout(peekTimer);
+  root.classList.toggle('peek', on);
+  if (on) peekTimer = setTimeout(() => peek(false), 4000);
+}
+
+function route() {
+  const m = /^#open=(.+)$/.exec(location.hash);
+  const file = m && decodeURIComponent(m[1]);
+  if (file && /^(?:[\w-]+\/)?[\w.-]+\.html(\?[^#]*)?$/.test(file)) {
+    if (page?.dataset.file !== file) {
+      // A new frame rather than a new src: changing a frame's src adds a
+      // history entry, and back would then step inside the frame.
+      page?.remove();
+      page = document.createElement('iframe');
+      page.id = 'page';
+      page.title = titleOf(file.split('?')[0]);
+      page.allow = 'camera; microphone; fullscreen; autoplay; clipboard-write';
+      page.allowFullscreen = true;
+      page.dataset.file = file;
+      page.src = file;
+      document.body.append(page);
+    }
+    $('pageTitle').textContent = titleOf(file.split('?')[0]);
+    $('pageAlone').href = file;
+    root.classList.add('open');
+    peek(false);
+    page.focus();
+  } else if (root.classList.contains('open')) {
+    root.classList.remove('open', 'peek');
+    page?.remove(); // stops its camera and sound
+    page = null;
+    openedHere = false;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    // A menu link closed it: go to that section.
+    document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }
+}
+
+let openedHere = false; // opened from this page, so back returns to it
+
+function openPage(file) {
+  openedHere = true;
+  if (location.hash === `#open=${file}`) return route();
+  location.hash = `open=${file}`; // a history entry, so back closes it
+}
+
+function closePage() {
+  if (openedHere) history.back();
+  else location.hash = 'top';
+}
+
+addEventListener('hashchange', route);
+$('pageClose').onclick = closePage;
+$('handle').onclick = () => peek(true);
+// A tap on the page (focus moves into the frame) hides the menu again.
+addEventListener('blur', () => { if (root.classList.contains('open')) setTimeout(() => peek(false), 0); });
+
+// Plain links to pages open inside; a long press still offers "open in new tab".
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-open]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  openPage(a.dataset.open);
+});
+
+function pageLink(a, file) {
+  a.href = file;
+  a.dataset.open = file;
+  return a;
+}
+
+// ---------- featured ----------
+
+for (const f of FEATURED) {
+  const a = document.createElement('a');
+  a.className = 'feature';
+  if (f.kind === 'apk') {
+    a.href = `${REPO}/releases/download/${f.releases[0]}/${f.asset}`;
+    a.innerHTML = `<div class="apk-pic"><span>📱</span></div><div class="body"><span class="kind">Android app</span>
+      <b></b><span class="about"></span><span class="go"><span class="btn">Download APK</span><small></small></span></div>`;
+    a.querySelector('small').textContent = f.note ?? '';
+  } else {
+    pageLink(a, f.file);
+    a.innerHTML = `<div class="pic"></div><div class="body"><span class="kind">Project</span>
+      <b></b><span class="about"></span><span class="go"><span class="btn">Open</span></span></div>`;
+    a.querySelector('.pic').style.backgroundImage = `url("${f.card}")`;
+  }
+  a.querySelector('b').textContent = f.title;
+  a.querySelector('.about').textContent = f.about ?? '';
+  $('featured').append(a);
+  if (f.releases) {
+    const more = document.createElement('a');
+    more.href = `${REPO}/releases`;
+    more.textContent = 'all builds';
+    more.target = '_blank';
+    more.style.cssText = 'font-size:12px;color:var(--dim);margin-left:auto';
+    // Outside the card link (links can't nest): under the card, right aligned.
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:4px';
+    a.replaceWith(wrap);
+    wrap.append(a, more);
+    findRelease(f, a);
+  }
+}
+
+// Links the APK card to the first of its releases that exists, and says so
+// when that is a preview build. Offline, the card keeps the first link.
+async function findRelease(f, a) {
+  const api = REPO.replace('https://github.com/', 'https://api.github.com/repos/');
+  for (const [i, tag] of f.releases.entries()) {
+    let res;
+    try { res = await fetch(`${api}/releases/tags/${tag}`); } catch { return; }
+    if (!res.ok) continue;
+    const release = await res.json();
+    const asset = release.assets?.find((x) => x.name === f.asset);
+    if (!asset) continue;
+    a.href = asset.browser_download_url;
+    const when = new Date(asset.updated_at ?? release.published_at)
+      .toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    a.querySelector('.kind').textContent = i ? `Android app · preview build, ${when}` : `Android app · ${when}`;
+    return;
+  }
+}
+
+// ---------- news ----------
+
+const newsList = $('news');
+NEWS.forEach((n, i) => {
+  const li = document.createElement('li');
+  if (i >= NEWS_SHOWN) li.className = 'old';
+  const time = document.createElement('time');
+  time.dateTime = n.date;
+  time.textContent = new Date(`${n.date}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const links = document.createElement('span');
+  links.className = 'links';
+  if (n.page) {
+    const a = pageLink(document.createElement('a'), n.page);
+    a.textContent = titleOf(n.page);
+    links.append(a);
+  }
+  if (n.pr) {
+    const a = document.createElement('a');
+    a.href = `${REPO}/pull/${n.pr}`;
+    a.target = '_blank';
+    a.textContent = `#${n.pr}`;
+    links.append(a);
+  }
+  li.append(time, n.text, links);
+  newsList.append(li);
+});
+if (NEWS.length > NEWS_SHOWN) {
+  const more = document.createElement('button');
+  more.id = 'moreNews';
+  more.textContent = `Older news (${NEWS.length - NEWS_SHOWN})`;
+  more.onclick = () => { newsList.classList.add('all'); more.remove(); };
+  newsList.after(more);
+}
+
+// ---------- the test lists ----------
 
 function section(title, about, entries, extra = {}) {
   if (!entries.length) return;
-  const h = document.createElement('h2');
+  const h = document.createElement('h3');
   h.textContent = title;
   const p = document.createElement('p');
   p.className = 'sub';
@@ -77,8 +351,7 @@ function row(t, { tag } = {}) {
   const li = document.createElement('li');
   li.innerHTML = `<div><a></a><span class="file"></span></div>
     <div class="about"></div><button>Run</button><div class="result"></div>`;
-  const a = li.querySelector('a');
-  a.href = t.file;
+  const a = pageLink(li.querySelector('a'), t.file);
   a.textContent = t.title;
   if (tag) a.insertAdjacentHTML('afterend', `<span class="new-tag">${tag}</span>`);
   li.querySelector('.file').textContent = t.file;
@@ -114,7 +387,8 @@ function judge({ box, out }, finished) {
   if (box) return { kind: 'bad', text: box.split('\n').filter(Boolean).slice(1).join(' ').slice(0, 300) };
   const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
   // Case matters: "FAIL" marks a failed check, "a failed start" is a check's name.
-  const bad = lines.filter((l) => /^FAIL\b|\bFAILED\b|\bproblem\(s\)|\bmissing\b/.test(l));
+  // A line starting "ok" is a passed check, even when its name says "missing".
+  const bad = lines.filter((l) => !/^ok\b/.test(l) && /^FAIL\b|\bFAILED\b|\bproblem\(s\)|\bmissing\b/.test(l));
   const good = lines.filter((l) => /all passed|no problems|load on the first try/i.test(l));
   if (bad.length) {
     // "1 problem(s):" is followed by the problem itself.
@@ -133,9 +407,10 @@ async function runOne(file, { limit = 20000 } = {}) {
     el.className = 'result';
     el.textContent = '… running';
   }
-  frame.src = 'about:blank';
+  // location.replace, not src: a new src adds a history entry each time.
+  frame.contentWindow.location.replace('about:blank');
   await wait(50);
-  frame.src = `${file}?run=${Date.now()}`;
+  frame.contentWindow.location.replace(`${file}?run=${Date.now()}`);
   const start = performance.now();
   let last = null;
   let steady = 0;
@@ -164,7 +439,7 @@ async function runOne(file, { limit = 20000 } = {}) {
   results[file] = { ...verdict, at: Date.now() };
   localStorage.setItem('dotface-tests', JSON.stringify(results));
   showResult(file);
-  frame.src = 'about:blank';
+  frame.contentWindow.location.replace('about:blank');
   updateSummary();
   return verdict;
 }
@@ -196,14 +471,14 @@ runAllButton.onclick = async () => {
   runAllButton.disabled = false;
 };
 
-// ---------- the lists ----------
+// ---------- visual cards and lists ----------
 
 // Cards: the pages to play with, in list order, so new ones come first.
-const cards = document.getElementById('cards');
-for (const t of TESTS.filter((t) => t.card)) {
-  const a = document.createElement('a');
+// Pages already featured at the top are not repeated.
+const cards = $('cards');
+for (const t of TESTS.filter((t) => t.card && !FEATURED.some((f) => f.file === t.file))) {
+  const a = pageLink(document.createElement('a'), t.file);
   a.className = 'card';
-  a.href = t.file;
   a.innerHTML = '<img alt="" loading="lazy"><div><b></b><span></span></div>';
   a.querySelector('img').src = t.card;
   a.querySelector('b').textContent = t.title;
@@ -216,4 +491,17 @@ for (const g of GROUPS) section(g.label, g.about, TESTS.filter((t) => t.group ==
 const orphans = TESTS.filter((t) => !GROUPS.some((g) => g.id === t.group));
 section('Other', 'Entries whose group is not in GROUPS', orphans);
 updateSummary();
+
+// ---------- the menu marks the section in view ----------
+
+const tabs = [...document.querySelectorAll('#nav a.tab')];
+const seen = new Map();
+const io = new IntersectionObserver((entries) => {
+  for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+  const best = ['top', 'news-section', 'visuals', 'tests'].find((id) => seen.get(id));
+  if (best) for (const a of tabs) a.classList.toggle('here', a.dataset.section === best);
+}, { rootMargin: '-50px 0px -60% 0px' });
+for (const id of ['top', 'news-section', 'visuals', 'tests']) io.observe($(id));
+
+route(); // opened with #open=... (a reload, or a shared link)
 </script>

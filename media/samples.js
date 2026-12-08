@@ -5,10 +5,13 @@
 // sync follows it while the full song plays. Make one on test-lipsync.html:
 // Sample song, Split voice, Save voice, then put the file here and name it.
 
+// Paths are resolved here, so they work from pages in any folder.
+const here = (name) => new URL(name, import.meta.url).href;
+
 export const SAMPLES = [
   {
-    file: 'media/drunkards-special-coley-jones-1929.mp3',
-    vocals: 'media/drunkards-special-coley-jones-1929-voice.mp3',
+    file: here('drunkards-special-coley-jones-1929.mp3'),
+    vocals: here('drunkards-special-coley-jones-1929-voice.mp3'),
     title: "Drunkard's Special",
     artist: 'Coley Jones',
     year: 1929,

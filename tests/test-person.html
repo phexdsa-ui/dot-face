@@ -1,0 +1,854 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>dotface person face test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; color: #cde; white-space: pre-wrap; }
+  #out.done { opacity: 0.35; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; z-index: -1; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 6px 8px;
+         display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button { margin: 0; padding: 5px 10px; font: inherit; color: #cde; background: #123;
+                border: 1px solid #6af; border-radius: 4px; }
+  #debug { position: fixed; left: 8px; bottom: 56px; z-index: 4; display: flex; gap: 6px; align-items: flex-end; }
+  #debug canvas { position: static; width: 180px; height: auto; z-index: auto; border: 1px solid #6af; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<div id="bar">
+  <button id="start">Start camera</button>
+  <button id="me">Make me the singer</button>
+  <button id="colour">Colour: blue</button>
+  <button id="view">View: small</button>
+  <span id="status">stopped</span>
+</div>
+<script type="module">
+import { ANCHORS } from '../src/face/person/anchors.js';
+import { createInterp } from '../src/face/person/interp.js';
+import { createConfig } from '../src/config.js';
+import { SURFACE } from '../src/face/rig/surface.js';
+import { fitAnchors } from '../src/face/person/fit.js';
+import { bakeColors } from '../src/face/person/bake.js';
+import { createPerson } from '../src/face/person/person.js';
+import { CANONICAL } from '../src/face/person/canonical.js';
+import { FEATURE_ID, LAYOUT, neutralUV } from '../src/face/regions.js';
+import { createCore } from '../src/core/core.js';
+import { createRig } from '../src/face/rig.js';
+import { createField } from '../src/dots/field.js';
+import { createRenderer, countFactor } from '../src/render/renderer.js';
+import { createCamera } from '../src/render/camera.js';
+import { PARAMS } from '../src/face/params.js';
+import expression from '../src/plugins/expression.js';
+import person from '../src/plugins/person.js';
+import facetrack from '../src/plugins/facetrack.js';
+import camview, { MODES } from '../src/plugins/camview.js';
+import colors from '../src/plugins/colors.js';
+import { dotOptions, addDotSlider } from '../dot-slider.js';
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const near = (x, y, eps = 0.02) => Math.abs(x - y) <= eps;
+
+const cfg = createConfig().person;
+// Landmarks of a made up person: the built-in anchors plus move(anchor, i) in
+// world units, turned by yaw (about y) then roll (about z), scaled to pixels,
+// centred in the picture, written back as normalised MediaPipe values.
+// Always a raw camera picture: the subject's right side on the picture's left.
+function fakeLandmarks(move, { width = 640, height = 480, scale = 200, roll = 0, yaw = 0 } = {}) {
+  const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  const q = [0, 0, 0];
+  const [cy, sy, cr, sr] = [Math.cos(yaw), Math.sin(yaw), Math.cos(roll), Math.sin(roll)];
+  ANCHORS.forEach((a, i) => {
+    SURFACE.neutral(q, a.u, a.v);
+    const m = move(a, i);
+    let [x, y, z] = [q[0] + m[0], q[1] + m[1], q[2] + m[2]];
+    [x, y] = [cr * x - sr * y, sr * x + cr * y];
+    [x, z] = [cy * x + sy * z, -sy * x + cy * z];
+    const X = width / 2 + scale * x;
+    lm[a.landmark] = { x: X / width, y: 0.5 - (scale * y) / height, z: (-scale * z) / width };
+  });
+  return lm;
+}
+const none = () => [0, 0, 0];
+const wide = (a) => [Math.sign(a.u) * 0.03, 0, 0];
+const S = SURFACE.scale;
+const opt = { width: 640, height: 480, limit: cfg.limit };
+
+check('anchors: about 40, each with a landmark index', ANCHORS.length >= 34 && ANCHORS.length <= 48
+  && ANCHORS.every((a) => Number.isInteger(a.landmark) && a.landmark >= 0 && a.landmark < 478));
+check('anchors: both halves of the face', ANCHORS.some((a) => a.u < -0.1) && ANCHORS.some((a) => a.u > 0.1));
+check('anchors: no landmark used twice', new Set(ANCHORS.map((a) => a.landmark)).size === ANCHORS.length);
+
+const pts = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
+const vals = new Float32Array(ANCHORS.flatMap((a, i) => [i * 0.01, -i * 0.02, 0.5]));
+const at = createInterp(pts, vals, 3, { reach: cfg.reach });
+const o = [0, 0, 0];
+check('interp: passes through every point', ANCHORS.every((a, i) => {
+  at(o, a.u, a.v);
+  return near(o[0], i * 0.01, 1e-3) && near(o[1], -i * 0.02, 1e-3) && near(o[2], 0.5, 1e-3);
+}));
+at(o, 5, 5);
+check('interp: nothing far from all points', Math.hypot(o[0], o[1], o[2]) < 1e-3);
+at(o, 0.3, 0.1); const p = [...o]; at(o, 0.301, 0.1);
+check('interp: smooth, no jump between neighbours', Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < 0.01);
+
+// Honest data: a different value at every anchor, both signs (seeded).
+let seed = 7;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+const wild = new Float32Array(ANCHORS.length * 3).map(rand);
+const atW = createInterp(pts, wild, 3, { reach: cfg.reach });
+const lo = [0, 0, 0], hi = [0, 0, 0];
+wild.forEach((x, i) => { lo[i % 3] = Math.min(lo[i % 3], x); hi[i % 3] = Math.max(hi[i % 3], x); });
+check('interp: independent values pass through every point', ANCHORS.every((a, i) => {
+  atW(o, a.u, a.v);
+  return [0, 1, 2].every((k) => near(o[k], wild[i * 3 + k], 1e-3));
+}));
+let outside = 0;
+for (let u = -1.6; u <= 1.6; u += 0.01) for (let v = -1.4; v <= 1.2; v += 0.01) {
+  atW(o, u, v);
+  for (let k = 0; k < 3; k++) if (o[k] < lo[k] - 1e-6 || o[k] > hi[k] + 1e-6) outside++;
+}
+check('interp: no overshoot, every value stays within the anchor values and 0', outside === 0);
+// The outermost anchor on the right, then straight out past the radius.
+const far = ANCHORS.reduce((b, a) => (a.u > b.u ? a : b));
+const dist = (u, v) => Math.min(...ANCHORS.map((a) => Math.hypot((u - a.u) * LAYOUT.aspect, v - a.v)));
+let edgeU = far.u;
+while (dist(edgeU, far.v) < cfg.reach) edgeU += 1e-4;
+atW(o, edgeU + 1e-3, far.v);
+check('interp: 0 beyond the radius', o.every((x) => x === 0));
+let jump = 0, prev = atW([0, 0, 0], far.u, far.v).slice();
+for (let u = far.u; u <= edgeU + 0.01; u += 1e-4) {
+  atW(o, u, far.v);
+  jump = Math.max(jump, Math.hypot(o[0] - prev[0], o[1] - prev[1], o[2] - prev[2]));
+  prev = o.slice();
+}
+check('interp: continuous out to the edge of the radius, no jump to 0', jump < 0.01);
+
+let f = fitAnchors(fakeLandmarks(none), opt);
+check('fit: the built-in face has no differences', f.diff.every((d) => Math.abs(d) < 1e-3));
+check('fit: ...and no turn', Math.abs(f.turn.yaw) < 1e-3 && Math.abs(f.turn.roll) < 1e-3);
+
+f = fitAnchors(fakeLandmarks(wide), opt);
+const g = fitAnchors(fakeLandmarks(wide, { scale: 120, roll: 0.1 }), opt);
+check('fit: a tilted, smaller copy gives the same differences', f.diff.every((d, i) => near(d, g.diff[i], 2e-3)));
+check('fit: ...and reports the tilt', near(Math.abs(g.turn.roll), 0.1, 0.01));
+const iR = ANCHORS.findIndex((a) => a.u > 0.3), iL = ANCHORS.findIndex((a) => a.u < -0.3);
+check('fit: a wider face moves the sides apart', f.diff[iR * 3] > 0.005 && f.diff[iL * 3] < -0.005);
+
+f = fitAnchors(fakeLandmarks(() => [0, 0, 0], { yaw: 0.4 }), opt);
+check('fit: a turned head is reported as yaw', near(Math.abs(f.turn.yaw), 0.4, 0.03));
+
+f = fitAnchors(fakeLandmarks((a, i) => (i === 3 ? [2, 0, 0] : [0, 0, 0])), opt);
+check('fit: one wild landmark is cut to the limit',
+  Math.abs(Math.hypot(f.diff[9], f.diff[10], f.diff[11]) - cfg.limit) < 1e-4);
+
+const px = [0, 0]; const w = [0, 0, 0];
+f = fitAnchors(fakeLandmarks(none), opt);
+SURFACE.neutral(w, 0, 0);
+f.toPicture(px, w[0], w[1], w[2]);
+check('fit: toPicture puts the face middle near the picture middle', near(px[0], 320, 40) && near(px[1], 240, 80));
+
+// Mirror: the dot face is the person's mirror image. The picture stays raw.
+const fm = fitAnchors(fakeLandmarks(none), { ...opt, mirror: true });
+check('fit: a raw built-in face fitted with mirror gives no differences', fm.diff.every((d) => Math.abs(d) < 1e-3));
+check('fit: ...and no turn', Math.abs(fm.turn.yaw) < 1e-3 && Math.abs(fm.turn.pitch) < 1e-3 && Math.abs(fm.turn.roll) < 1e-3);
+const sideW = [0, 0, 0], pu = [0, 0], pm = [0, 0];
+SURFACE.neutral(sideW, 0.4, 0);
+fitAnchors(fakeLandmarks(none), opt).toPicture(pu, sideW[0], sideW[1], sideW[2]);
+fm.toPicture(pm, sideW[0], sideW[1], sideW[2]);
+check('fit: with mirror, toPicture lands on the other side of the picture middle (raw picture)',
+  Math.abs(pu[0] - 320) > 20 && near(pm[0], 640 - pu[0], 1) && near(pm[1], pu[1], 1));
+{
+  const jR = ANCHORS.findIndex((a) => a.name === 'jawCornerR'), jL = ANCHORS.findIndex((a) => a.name === 'jawCornerL');
+  const out = (a) => (a.name === 'jawCornerR' ? [0.03, 0, 0] : [0, 0, 0]);
+  const plain = fitAnchors(fakeLandmarks(out), opt), mirrored = fitAnchors(fakeLandmarks(out), { ...opt, mirror: true });
+  const dR = plain.diff.subarray(jR * 3, jR * 3 + 3), dL = mirrored.diff.subarray(jL * 3, jL * 3 + 3);
+  check('fit: with mirror, a side anchor\'s difference shows on the other side, mirrored in x',
+    dR[0] > 0.01 && near(dL[0], -dR[0], 1e-3) && near(dL[1], dR[1], 1e-3) && near(dL[2], dR[2], 1e-3)
+    && Math.hypot(...mirrored.diff.subarray(jR * 3, jR * 3 + 3)) < 0.01);
+}
+
+check('fit: a list without iris points (468) is refused, as anchors need them',
+  fitAnchors(fakeLandmarks(none).slice(0, 468), opt) === null);
+check('fit: no landmarks, or a picture of size zero, is refused',
+  fitAnchors(null, opt) === null && fitAnchors(fakeLandmarks(none), { ...opt, width: 0 }) === null);
+
+// ---- colour map
+function patchPicture(colourOf) {
+  const width = 640, height = 480, data = new Uint8ClampedArray(width * height * 4);
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    const [r, g, b] = colourOf(px, py), o = (py * width + px) * 4;
+    data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+  }
+  return { width, height, data };
+}
+const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+const base = createConfig().render.color;
+const bake = (colourOf, fit = fitAnchors(fakeLandmarks(none), opt)) =>
+  bakeColors(patchPicture(colourOf), { toPicture: fit.toPicture, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
+const c = [0, 0, 0];
+
+let colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]));
+colorAt(c, -0.3, 0); const left = [...c]; colorAt(c, 0.3, 0);
+check('colour: picture left lands on the viewer\'s left of the face', left[0] > left[1] && c[1] > c[0]);
+
+const flipped = fitAnchors(fakeLandmarks(none), { ...opt, mirror: true });
+colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]), flipped);
+colorAt(c, 0.3, 0); const right = [...c]; colorAt(c, -0.3, 0);
+check('colour: with mirror on, the raw picture\'s left lands on the viewer\'s right', right[0] > right[1] && c[1] > c[0]);
+
+for (const [name, rgb] of [['dark', [60, 40, 30]], ['light', [240, 210, 190]]]) {
+  colorAt = bake(() => rgb);
+  colorAt(c, 0.2, -0.2);
+  check(`colour: ${name} skin is as bright as the built-in face`, near(lum(c), lum(base), 0.05));
+  check(`colour: ${name} skin keeps its tint (more red than blue)`, c[0] > c[2]);
+}
+
+colorAt = bake((px, py) => (py < 240 ? [200, 160, 140] : [100, 80, 70]));
+colorAt(c, 0.2, 0.4); const top = lum(c); colorAt(c, 0.2, -0.6);
+check('colour: shadow on the skin stays darker than light', top > lum(c) * 1.3);
+
+colorAt = bake(() => [150, 30, 30]);
+colorAt(c, 0, -0.58, FEATURE_ID.upperLipSeam);
+check('colour: a lip dot takes the tint', c[0] > 2 * c[1]);
+check('colour: ...at the built-in brightness', near(lum(c), lum(base), 0.05));
+colorAt = bake(() => [0, 0, 0]);
+colorAt(c, 0.235, 0.035, FEATURE_ID.irisR);
+check('colour: a feature dot over black is as bright as on the built-in face', near(lum(c), lum(base), 0.02));
+colorAt = bake(() => [255, 20, 20]);
+colorAt(c, 0, -0.58, FEATURE_ID.upperLipSeam);
+check('colour: a strong tint keeps the built-in brightness, within 0..1, and its hue',
+  near(lum(c), lum(base), 0.02) && c.every((x) => x >= 0 && x <= 1) && c[0] > c[1]);
+
+// A face partly outside the picture: no black holes, and the colour is the nearest seen one.
+const off = fitAnchors(fakeLandmarks(none, { scale: 600 }), opt);
+colorAt = bake((px) => (px < 320 ? [200, 40, 40] : [40, 200, 40]), off);
+const un = [0, 0, 0], unPx = [0, 0];
+SURFACE.neutral(un, 0.6, -0.8); off.toPicture(unPx, un[0], un[1], un[2]);
+colorAt(c, 0.6, -0.8);
+check('colour: cells outside the picture take the nearest seen colour',
+  (unPx[0] < 0 || unPx[0] >= 640 || unPx[1] < 0 || unPx[1] >= 480) && lum(c) > 0.05 && c[1] > c[0] + 0.05);
+
+// A cell facing away from the camera does not read its own pixel.
+const EU = -1.15 + (94.5 / cfg.mapSize) * 2.3; // centre of a cell near the map edge
+const edge = [0, 0, 0], edgePx = [0, 0], nrm = [0, 0, 0];
+const fit0 = fitAnchors(fakeLandmarks(none), opt);
+SURFACE.normal(nrm, EU, 0); SURFACE.neutral(edge, EU, 0); fit0.toPicture(edgePx, edge[0], edge[1], edge[2]);
+const seenPx = [0, 0], seenAt = [0, 0, 0];
+let seenU = EU; // the outermost cell centre that still faces the camera
+do { seenU -= 2.3 / cfg.mapSize; SURFACE.normal(nrm, seenU, 0); } while (nrm[2] <= 0);
+SURFACE.normal(nrm, EU, 0);
+SURFACE.neutral(seenAt, seenU, 0); fit0.toPicture(seenPx, seenAt[0], seenAt[1], seenAt[2]);
+const mid = (edgePx[0] + seenPx[0]) / 2; // red on the edge cell's side of the line between the two pixels
+colorAt = bake((px) => ((px - mid) * (edgePx[0] - mid) > 0 ? [250, 20, 20] : [40, 200, 40]), fit0);
+colorAt(c, EU, 0);
+check('colour: a cell facing away from the camera takes the nearest seen colour',
+  nrm[2] <= 0 && edgePx[0] >= 0 && edgePx[0] < 640 && edgePx[1] >= 0 && edgePx[1] < 480 && c[1] > c[0]);
+
+// No cell seen at all: the map is the built-in colour, and the bake ends.
+const nowhere = bakeColors(patchPicture(() => [200, 160, 140]),
+  { toPicture: (o) => { o[0] = -50; o[1] = -50; }, residual: null, size: cfg.mapSize, base, maxGain: cfg.maxGain, skinQuantile: cfg.skinQuantile });
+nowhere(c, 0, 0);
+check('colour: a picture that shows no part of the face gives the built-in colour',
+  near(c[0], base[0], 1e-4) && near(c[1], base[1], 1e-4) && near(c[2], base[2], 1e-4));
+
+// ---- the skin gain comes from face skin only
+// A made up face in the picture: an ellipse of skin around the face map,
+// optionally a bright cheek, a forehead band or a beard over the lower third;
+// the room around it is another colour.
+const fitS = fitAnchors(fakeLandmarks(none), opt);
+const toPx = (u, v) => { const q = [0, 0, 0], o = [0, 0]; SURFACE.neutral(q, u, v); fitS.toPicture(o, q[0], q[1], q[2]); return o; };
+const faceTop = toPx(0, 0.8)[1], faceChin = toPx(0, -1)[1], faceX = toPx(0, 0)[0];
+const faceRx = Math.abs(toPx(1, 0)[0] - faceX), faceRy = (faceChin - faceTop) / 2, faceY = (faceTop + faceChin) / 2;
+const cheekPx = toPx(0.35, -0.15), cheekR = Math.abs(toPx(0.5, -0.15)[0] - cheekPx[0]);
+const browY = toPx(0, 0.45)[1], beardY = toPx(0, -0.45)[1]; // the lower third: from hairline (0.65) to chin (-1)
+// outer: the sides (|u| > 0.7) and the top (v > 0.6) of the face map, where
+// the skin density is low but there are many cells: hair, or a bright window.
+const sideDx = Math.abs(toPx(0.7, 0)[0] - faceX), topY = toPx(0, 0.6)[1];
+const SKIN_RGB = [150, 115, 95];
+const facePicture = ({ room = [60, 60, 60], skin = SKIN_RGB, cheek = null, forehead = null, beard = null,
+  beardTo = -0.45, outer = null } = {}) => (px, py) => {
+  if (cheek && Math.hypot(px - cheekPx[0], py - cheekPx[1]) < cheekR) return cheek;
+  if (outer && (Math.abs(px - faceX) > sideDx || py < topY)) return outer;
+  if (((px - faceX) / faceRx) ** 2 + ((py - faceY) / faceRy) ** 2 > 1) return room;
+  if (forehead && py < browY) return forehead;
+  if (beard && py > toPx(0, beardTo)[1]) return beard;
+  return skin;
+};
+const cheekOf = (picture) => { bake(picture, fitS)(c, 0.35, -0.15); return [...c]; };
+const sat = (x) => (Math.max(...x) - Math.min(...x)) / Math.max(...x);
+
+const warm = cheekOf(facePicture({ cheek: [250, 225, 205] }));
+check('colour: a very bright, warm cheek on a darker face keeps its hue, no channel above 1',
+  sat(warm) > 0.1 && warm.every((x) => x <= 1));
+const darkRoom = cheekOf(facePicture({ room: [10, 10, 10] })), whiteWall = cheekOf(facePicture({ room: [255, 255, 255] }));
+check('colour: the same face in a dark room and in front of a white wall gives the same cheek colour',
+  darkRoom.every((x, k) => near(x, whiteWall[k], 0.05)));
+const shaven = cheekOf(facePicture()), bearded = cheekOf(facePicture({ beard: [40, 30, 25] }));
+check('colour: a dark beard over the lower third does not change the cheek\'s brightness',
+  near(lum(shaven), lum(bearded), 0.05));
+check('colour: ...and the skin over most of the face lands on the built-in level', near(lum(shaven), lum(base), 0.02));
+const tipped = cheekOf(facePicture({ beard: [40, 30, 25], beardTo: -0.3, outer: [35, 28, 22] }));
+check('colour: a beard up to v -0.3 with dark hair at the sides and top does not change the cheek\'s brightness',
+  near(lum(shaven), lum(tipped), 0.08));
+const windowPicture = patchPicture(facePicture({ outer: [240, 235, 230] }));
+const weighted = [0, 0, 0], counted = [0, 0, 0];
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(weighted, 0.35, -0.15);
+bakeColors(windowPicture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, skinWeight: () => 1 })(counted, 0.35, -0.15);
+check('colour: the skin density weighting keeps a bright area at the sides and top from moving the cheek, counting cells would not',
+  near(lum(weighted), lum(shaven), 0.02) && lum(counted) < lum(shaven) - 0.1);
+
+// The skin gain is one for the whole face: a brighter forehead keeps its ratio to the rest.
+colorAt = bake(facePicture({ forehead: [220, 180, 160], skin: [140, 110, 95] }), fitS);
+colorAt(c, 0.2, -0.3); const rest = lum(c); colorAt(c, 0.2, 0.6);
+check('colour: one skin gain for the whole face (a brighter forehead keeps its ratio to the rest)',
+  near(lum(c) / rest, lum([220, 180, 160]) / lum([140, 110, 95]), 0.02));
+
+colorAt = bake(() => [12, 10, 8]);
+colorAt(c, 0.2, -0.2);
+check('colour: a very dark picture is lifted by at most config.person.maxGain',
+  near(c[0], (12 / 255) * cfg.maxGain, 1e-4) && lum(c) < lum(base) - 0.1);
+{
+  const picture = patchPicture(facePicture({ beard: [40, 30, 25], outer: [200, 170, 150] }));
+  const given = [0, 0, 0], left = [0, 0, 0];
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base, maxGain: 4, skinQuantile: 0.7 })(given, 0.35, -0.15);
+  bakeColors(picture, { toPicture: fitS.toPicture, size: cfg.mapSize, base })(left, 0.35, -0.15);
+  check('colour: maxGain and skinQuantile left out default to 4 and 0.7, no NaN',
+    left.every((x, k) => Number.isFinite(x) && x === given[k]) && cfg.maxGain === 4 && cfg.skinQuantile === 0.7);
+}
+
+// ---- the average human face (MediaPipe's canonical model)
+// Camera landmarks of the canonical table, 14 pixels per model unit, in the
+// middle of a 640 x 480 picture. move(landmark) adds model units.
+function canonLandmarks(move = () => [0, 0, 0]) {
+  const lm = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.5, z: 0 }));
+  for (const [i, [x, y, z]] of Object.entries(CANONICAL)) {
+    const m = move(Number(i));
+    lm[i] = { x: (320 + 14 * (x + m[0])) / 640, y: (240 - 14 * (y + m[1])) / 480, z: (-14 * (z + m[2])) / 640 };
+  }
+  return lm;
+}
+// How the average face differs from the built-in one, per anchor, in head units.
+const B = fitAnchors(canonLandmarks(), opt).uncut;
+// Landmarks of a made up person built on the average face: like fakeLandmarks,
+// move(anchor, i) in world units on top of the average face.
+const avg = (move, o) => fakeLandmarks((a, i) => {
+  const m = move(a, i);
+  return [B[i * 3] * S + m[0], B[i * 3 + 1] * S + m[1], B[i * 3 + 2] * S + m[2]];
+}, o);
+
+// ---- createPerson
+const config = createConfig();
+const pic = patchPicture(() => [200, 160, 140]);
+const make = (lm, extra = {}) => createPerson({ landmarks: lm, image: pic, ...extra }, config);
+
+// One anchor moved alone. (A move shared by all anchors is taken up by the
+// fit as shift or scale and leaves no difference.)
+const side = ANCHORS.find((a) => a.name === 'jawCornerR');
+const tip = ANCHORS.find((a) => a.name === 'noseTip');
+const only = (anchor, move) => (a) => (a === anchor ? move : [0, 0, 0]);
+let r = make(avg(only(side, [0.03, 0, 0])));
+check('person: a straight, neutral face is taken', r.ok === true);
+const d = [0, 0, 0];
+r.person.offset(d, side.u, side.v);
+check('person: an anchor moved on the average face gives that move at the anchor', near(d[0], 0.03 / S, 4e-3));
+r.person.offset(d, 0, 3);
+check('person: no offset far from the face', Math.hypot(...d) < 1e-3);
+
+// The average face is the built-in face: no offset anywhere, with or without mirror.
+const flatness = (made) => {
+  let most = 0;
+  for (let u = -1.15; u <= 1.15; u += 0.05) for (let v = -1; v <= 1; v += 0.05) {
+    made.person.offset(d, u, v);
+    most = Math.max(most, Math.hypot(d[0], d[1], d[2]));
+  }
+  return most;
+};
+const canon = make(canonLandmarks());
+check('person: the canonical face is taken', canon.ok === true);
+check('person: ...and gives no offset anywhere', canon.ok && flatness(canon) < 0.01);
+const canonM = make(canonLandmarks(), { mirror: true });
+check('person: the canonical face with mirror gives no offset anywhere', canonM.ok && flatness(canonM) < 0.01);
+
+const deep = make(avg(only(tip, [0, 0, 0.05])));
+deep.person.offset(d, tip.u, tip.v);
+check('person: depth is taken at half strength', near(d[2], 0.5 * 0.05 / S, 4e-3));
+
+check('person: a turned face is refused', make(avg(none, { yaw: 0.4 })).reason === 'look straight at the camera');
+check('person: an open mouth is refused', make(avg(none), { scores: { jawOpen: 0.6 } }).reason === 'close your mouth');
+check('person: a smile is refused',
+  make(avg(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7 } }).reason === 'relax your face');
+check('person: a slight resting smile is let through',
+  make(avg(none), { scores: { jawOpen: 0.05, mouthSmileLeft: 0.2, mouthSmileRight: 0.2 } }).ok);
+check('person: no landmarks is refused', make(null).reason === 'no face found');
+check('person: closed eyes are refused', make(avg(none), { scores: { eyeBlinkLeft: 0.8, eyeBlinkRight: 0.8 } }).reason === 'open your eyes');
+check('person: a smile with closed eyes is refused for the smile',
+  make(avg(none), { scores: { mouthSmileLeft: 0.7, mouthSmileRight: 0.7, eyeBlinkLeft: 0.8, eyeBlinkRight: 0.8 } }).reason === 'relax your face');
+check('person: missing scores count as 0', make(avg(none), { scores: { jawOpen: 0.1 } }).ok === true);
+check('person: a picture without pixel data is refused, no exception', (() => {
+  try { return createPerson({ landmarks: avg(none), image: { width: 640, height: 480 } }, config).reason === 'no face found'; } catch { return false; }
+})());
+check('person: a picture of size zero is refused',
+  createPerson({ landmarks: avg(none), image: { width: 0, height: 0, data: new Uint8ClampedArray(0) } }, config)
+    .reason === 'no face found');
+check('person: a turned, open mouthed face is refused for the turn',
+  make(avg(none, { yaw: 0.4 }), { scores: { jawOpen: 0.6 } }).reason === 'look straight at the camera');
+
+// Several close anchors pushed to the limit in different directions: the blend must not pass the limit.
+const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const strong = make(avg((a, i) => (a.v > -0.4 && a.v < 0.4 ? dirs[i % 6].map((x) => x * cfg.limit * S) : [0, 0, 0])));
+let worst = 0;
+if (strong.ok) {
+  strong.person.offset(d, 0, 0);
+  for (let u = -1.15; u <= 1.15; u += 0.05) for (let v = -1; v <= 1; v += 0.05) {
+    strong.person.offset(d, u, v);
+    worst = Math.max(worst, Math.hypot(d[0], d[1], d[2]));
+  }
+}
+check('person: no place on the face moves farther than the limit', strong.ok && worst <= cfg.limit + 1e-4);
+
+// Task 5: a colour per dot.
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const rig5 = createRig();
+const cfg5 = createConfig({ seed: 5, dots: { count: 2000, intro: 'instant' } });
+const core5 = createCore({ config: cfg5, schema: PARAMS });
+const field = createField({ config: cfg5, rig: rig5, rng: core5.rng.fork('dots') });
+const rgbOf = (i) => [field.color[i * 3], field.color[i * 3 + 1], field.color[i * 3 + 2]];
+const baseBytes = cfg5.render.color.map((x) => Math.round(x * 255));
+check('dots: without a person every dot has the built-in colour',
+  rgbOf(0).every((x, k) => x === baseBytes[k]) && rgbOf(1999).every((x, k) => x === baseBytes[k]));
+
+const red = { anchors: [], offset: (o) => { o[0] = o[1] = o[2] = 0; },
+  colorAt: (o, u, v, feature) => { o[0] = 1; o[1] = feature ? 0.5 : 0; o[2] = 0; } };
+field.colorDirty = false;
+field.setPerson(red);
+check('dots: the person reads back', field.person === red);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params); // long enough for every dot to respawn
+const skin = [...Array(2000).keys()].find((i) => field.feature[i] === 0 && field.state[i] === 3);
+const curve = [...Array(2000).keys()].find((i) => field.feature[i] !== 0 && field.state[i] === 3);
+check('dots: with a person a skin dot has its colour', rgbOf(skin).join() === '255,0,0');
+check('dots: ...and a feature dot is asked with its feature', rgbOf(curve).join() === '255,128,0');
+check('dots: a change marks the colours for upload', field.colorDirty === true);
+
+field.setPerson(null);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+const holding = () => [...Array(2000).keys()].filter((i) => field.state[i] === 3).length;
+const held = holding();
+field.setPerson(null);
+for (let i = 0; i < 60; i++) field.step(1 / 60, core5.ctx.params);
+check('dots: a reset without a person leaves the face as it is (no wipe)', held > 1000 && holding() > 0.9 * held);
+check('dots: reset gives the built-in colour back',
+  [...Array(2000).keys()].filter((i) => field.state[i] === 3).every((i) => rgbOf(i).every((x, k) => x === baseBytes[k])));
+
+const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+const ren = createRenderer(cv, { config: cfg5, camera: createCamera({ fov: cfg5.render.fov }), fitRadius: 1 });
+ren.setSource(field);
+field.colorDirty = true;
+ren.render(0.016, 0);
+check('renderer: a render uploads the colours and clears colorDirty', field.colorDirty === false);
+const gl5 = cv.getContext('webgl2');
+const ext = gl5.getExtension('WEBGL_lose_context');
+if (!ext) {
+  lines.push('ok   (skipped: no WEBGL_lose_context)');
+} else {
+  ren.render(0.016, 0);
+  field.colorDirty = false;
+  const before = ren.colorUploads;
+  ext.loseContext(); await wait(50); ext.restoreContext(); await wait(50);
+  ren.render(0.016, 0);
+  check('renderer: after a context restore the colours are uploaded again', ren.colorUploads > before);
+}
+
+// Task 6: the plugin.
+const fake = { setPerson(p) { this.person = p; } };
+const core6 = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
+core6.use(expression);
+core6.provide('dots', fake);
+core6.use(person, { grab: () => pic });
+const seen = [];
+const changed = [];
+const pictures = [];
+core6.events.on('person:picture', (e) => pictures.push(e));
+core6.events.on('person:changed', (e) => changed.push(e.person));
+core6.events.on('person:status', (e) => seen.push(e.state + (e.reason ? `: ${e.reason}` : '')));
+let calibrated = 0;
+core6.events.on('facetrack:calibrate', () => calibrated++);
+const frame = (lm, scores = {}) => core6.events.emit('facetrack:frame', { landmarks: lm, mirror: false, video: {}, scores });
+
+core6.events.emit('person:capture');
+check('plugin: capture with the camera stopped says so, and nothing changes',
+  seen.at(-1) === 'refused: start the camera first' && fake.person === undefined);
+
+core6.events.emit('facetrack:status', { state: 'running' });
+core6.events.emit('person:capture');
+check('plugin: capture waits for a frame', seen.at(-1) === 'waiting');
+frame(avg(none, { yaw: 0.4 }));
+check('plugin: a turned face is refused with the reason', seen.at(-1) === 'refused: look straight at the camera');
+frame(avg(wide));
+check('plugin: the next usable frame is taken', seen.at(-1) === 'set' && fake.person?.colorAt);
+check('plugin: person:changed carries the person', changed.length === 1 && changed[0] === fake.person);
+check('plugin: ...and becomes the resting face', calibrated === 1);
+frame(avg(none));
+check('plugin: later frames change nothing', seen.at(-1) === 'set');
+
+core6.events.emit('person:reset');
+check('plugin: reset clears the person', fake.person === null && seen.at(-1) === 'none');
+check('plugin: ...and person:changed carries null', changed.length === 2 && changed[1] === null);
+
+core6.events.emit('person:capture');
+for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
+check('plugin: when the time is up, the state it returns to is announced with the reason',
+  seen.at(-1) === 'none: no picture taken: no face found');
+frame(avg(wide));
+check('plugin: a frame after the time is up is not taken', fake.person === null);
+
+core6.events.emit('person:set', { landmarks: avg(wide), image: pic, mirror: false });
+check('plugin: set takes a face from any source, without calibrating', fake.person?.offset && calibrated === 1);
+
+core6.events.emit('person:capture');
+frame(avg(none, { yaw: 0.4 }));
+for (let i = 0; i < 6 * 60; i++) core6.tick(1 / 60);
+check('plugin: time up after a refusal, with a person set: back to set, with the last reason',
+  seen.at(-1) === 'set: no picture taken: look straight at the camera');
+
+core6.events.emit('person:reset');
+core6.events.emit('person:capture');
+core6.events.emit('facetrack:frame', { landmarks: avg(wide), mirror: true, video: {}, scores: {} });
+check('plugin: a raw frame with mirror on is taken', seen.at(-1) === 'set' && fake.person?.offset);
+check('plugin: without debug no picture is announced', pictures.length === 0);
+core6.events.emit('person:reset');
+core6.events.emit('person:capture');
+const waitingSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'stopped' });
+const stoppedSaid = seen.at(-1);
+core6.events.emit('facetrack:status', { state: 'running' });
+frame(avg(wide));
+check('plugin: a camera stop drops a waiting capture and says so; a frame after a restart is not taken',
+  waitingSaid === 'waiting' && stoppedSaid === 'none: no picture taken: the camera stopped' && fake.person === null);
+{
+  const coreD = createCore({ config: createConfig({ seed: 6 }), schema: PARAMS });
+  coreD.provide('dots', { setPerson() {} });
+  coreD.use(person, { debug: true });
+  const shown = [];
+  coreD.events.on('person:picture', (e) => shown.push(e));
+  const lm = avg(wide);
+  coreD.events.emit('person:set', { landmarks: avg(none, { yaw: 0.4 }), image: pic });
+  coreD.events.emit('person:set', { landmarks: lm, image: pic, mirror: true });
+  check('plugin: with debug a successful set announces its picture, a refused one does not',
+    shown.length === 1 && shown[0].image === pic && shown[0].landmarks === lm && shown[0].mirror === true);
+}
+
+// Task 7: the shape.
+const { SKIN } = await import('../src/face/regions.js');
+const P0 = Object.fromEntries(Object.entries(PARAMS).map(([k, v]) => [k, v.default]));
+const rig7 = createRig();
+const SIZE7 = rig7.recordSize;
+const rec = new Float32Array(SIZE7 * 2), home = new Float32Array(6);
+const at7 = (feature, a, b, k = 0) => { rig7.bind(rec, k * SIZE7, feature, a, b); };
+const pose7 = (params) => { rig7.pose({ ...P0, ...params }); rig7.placeAll(home, rec, 2); };
+
+const person7 = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic }, config).person;
+at7(SKIN, side.u, side.v); pose7({});
+const before7 = home[0];
+rig7.setOffset(person7.offset);
+at7(SKIN, side.u, side.v); pose7({});
+check('shape: a dot at an anchor moves by the person\'s difference', near(home[0] - before7, 0.03, 4e-3));
+check('shape: the shared built-in surface stays untouched', (() => {
+  const q = [0, 0, 0], q2 = [0, 0, 0];
+  SURFACE.neutral(q, side.u, side.v); createRig().surface.neutral(q2, side.u, side.v);
+  return q.every((x, i) => x === q2[i]);
+})());
+
+rig7.setOffset(null);
+
+// The mouth still sings on a person's face, measured at points along both lip seams.
+const T = [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1]; // 0 and 1 are the mouth corners
+function mouth(offset) {
+  const rig = createRig(), n = T.length;
+  rig.setOffset(offset);
+  const recs = new Float32Array(rig.recordSize * n * 2), q = new Float32Array(n * 2 * 3);
+  T.forEach((t, k) => {
+    rig.bind(recs, k * rig.recordSize, FEATURE_ID.upperLipSeam, t, 0);
+    rig.bind(recs, (n + k) * rig.recordSize, FEATURE_ID.lowerLipSeam, t, 0);
+  });
+  const pose = (params) => { rig.pose({ ...P0, ...params }); rig.placeAll(q, recs, n * 2); return q.slice(); };
+  const gaps = (p) => T.slice(1, -1).map((t, k) => p[(k + 1) * 3 + 1] - p[(n + k + 1) * 3 + 1]); // upper y minus lower y
+  const width = (p) => Math.abs(p[0] - p[(n - 1) * 3]);
+  const rest = pose({}), open = pose({ jawOpen: 1 }), wide = pose({ mouthWide: 1 }), round = pose({ mouthRound: 1 });
+  return { rest, shut: gaps(rest), open: gaps(open), wide: width(wide) - width(rest), round: width(round) - width(rest) };
+}
+const builtIn = mouth(null);
+const named = (moves) => (a) => moves[a.name] ?? [0, 0, 0];
+for (const [name, moves] of [
+  ['lips and corners moved', { mouthCornerL: [-0.03, 0, 0], mouthCornerR: [0.03, 0, 0], upperLipDip: [0, -0.02, 0],
+    upperLipPeakL: [0, -0.02, 0], upperLipPeakR: [0, -0.02, 0], lowerLipEdge: [0, -0.02, 0] }],
+  ['offsets that differ across the mouth', { mouthCornerL: [-0.04, 0.01, 0], mouthCornerR: [-0.02, -0.01, 0.01],
+    upperLipPeakL: [0, 0.02, 0], upperLipPeakR: [0.01, -0.01, 0], lowerLipEdge: [0.01, -0.02, -0.01] }],
+]) {
+  const made = createPerson({ landmarks: avg(named(moves)), image: pic }, config);
+  const m = made.ok ? mouth(made.person.offset) : null;
+  check(`mouth (${name}): the person's lips sit elsewhere than the built-in ones`,
+    m && Math.max(...m.rest.map((x, k) => Math.abs(x - builtIn.rest[k]))) > 0.01);
+  check(`mouth (${name}): the lips meet as on the built-in face`,
+    m && m.shut.every((g, k) => near(g, builtIn.shut[k], 0.01)));
+  check(`mouth (${name}): ...the jaw opens as far`, m && m.open.every((g, k) =>
+    near(g - m.shut[k], builtIn.open[k] - builtIn.shut[k], 0.02) && builtIn.open[k] - builtIn.shut[k] > 0.02));
+  check(`mouth (${name}): ...wider under mouthWide, narrower under mouthRound, as on the built-in face`,
+    m && builtIn.wide > 0 && builtIn.round < 0 && m.wide > 0.25 * builtIn.wide && m.round < 0.25 * builtIn.round);
+}
+
+at7(SKIN, side.u, side.v); pose7({});
+check('shape: reset gives the built-in point back exactly', home[0] === before7);
+
+const flat = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic },
+  createConfig({ person: { shape: 0, depth: 0 } })).person;
+flat.offset(d, side.u, side.v);
+check('shape: strengths 0 and 0 give no offset', d.every((x) => x === 0));
+
+// Through the field: dots bound after setPerson sit at the person's shape.
+const probe = () => { const q = [0, 0, 0]; rig5.surface.neutral(q, side.u, side.v); return q[0]; };
+const x0 = probe();
+field.setPerson(person7);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+check('shape: through the field the surface follows the person', near(probe() - x0, 0.03, 4e-3));
+field.setPerson(null);
+for (let i = 0; i < 600; i++) field.step(1 / 60, core5.ctx.params);
+check('shape: ...and a reset through the field is exact', probe() === x0);
+
+// The mask view rebinds its eye points when the person changes.
+{
+  const rigC = createRig();
+  const coreC = createCore({ config: createConfig({ seed: 7 }), schema: PARAMS });
+  coreC.provide('rig', rigC);
+  const view = Object.create(camview); // the plugin object, to read its eye records
+  coreC.use(() => view, { canvas: document.createElement('canvas'), mode: 'small' });
+  const eyeMove = createPerson({ landmarks: avg((a) => (Math.abs(a.u) > 0.1 && Math.abs(a.v) < 0.5 ? [0, 0.03, 0] : [0, 0, 0])), image: pic }, config).person;
+  const y0 = view.eyeRecords[1];
+  rigC.setOffset(eyeMove.offset);
+  coreC.events.emit('person:changed', { person: eyeMove });
+  check('shape: camview rebinds its eye points on person:changed', Math.abs(view.eyeRecords[1] - y0) > 1e-3);
+}
+
+// ---- colour schemes
+{
+  const cfgS = createConfig({ seed: 8, dots: { count: 2000, intro: 'instant' } });
+  const rigS = createRig(), coreS = createCore({ config: cfgS, schema: PARAMS });
+  const fs = createField({ config: cfgS, rig: rigS, rng: coreS.rng.fork('dots') });
+  const steps = (n) => { for (let i = 0; i < n; i++) fs.step(1 / 60, coreS.ctx.params); };
+  const living = () => [...Array(2000).keys()].filter((i) => fs.state[i] !== 0);
+  const bytes = (rgb) => rgb.map((x) => Math.round(x * 255));
+  const all = (rgb) => living().every((i) => [0, 1, 2].every((k) => fs.color[i * 3 + k] === rgb[k]));
+  const schemes = cfgS.render.schemes;
+  const fixed = Object.keys(schemes).filter((n) => schemes[n].color);
+  steps(30);
+  check('schemes: blue is the default, equal to config.render.color, with its flight amount',
+    fs.scheme === 'blue' && schemes.blue.color.join() === cfgS.render.color.join() && fs.flightWhite === schemes.blue.flight);
+  check('schemes: every fixed scheme gives all living dots its colour at once, and its flight amount',
+    fixed.length === 5 && living().length > 1000 && fixed.every((n) => {
+      fs.colorDirty = false;
+      return fs.setScheme(n) === true && fs.scheme === n && all(bytes(schemes[n].color)) && fs.colorDirty
+        && fs.flightWhite === schemes[n].flight;
+    }));
+  fs.setScheme('amber');
+  check('schemes: person is not offered without a person, and an unknown name is ignored',
+    !fs.schemes().includes('person') && fs.setScheme('person') === false && fs.setScheme('purple') === false
+    && fs.scheme === 'amber');
+  const shaped = createPerson({ landmarks: avg(only(side, [0.03, 0, 0])), image: pic }, config).person;
+  const probeS = () => { const q = [0, 0, 0]; rigS.surface.neutral(q, side.u, side.v); return q[0]; };
+  const xS = probeS();
+  fs.setPerson(shaped);
+  check('schemes: setting a person chooses the person scheme, offered in config order',
+    fs.scheme === 'person' && fs.schemes().join() === Object.keys(schemes).join() && fs.flightWhite === schemes.person.flight);
+  steps(600);
+  fs.setScheme('blue');
+  check('schemes: with a person and scheme blue the dots are blue, and the shape offset is still in the rig',
+    all(bytes(schemes.blue.color)) && fs.person === shaped && near(probeS() - xS, 0.03, 4e-3));
+  fs.setScheme('person');
+  const skinDot = living().find((i) => fs.feature[i] === 0);
+  const want = [0, 0, 0], uvS = [0, 0];
+  neutralUV(uvS, fs.feature[skinDot], fs.a[skinDot], fs.b[skinDot]);
+  shaped.colorAt(want, uvS[0], uvS[1], fs.feature[skinDot]);
+  check('schemes: back to person, the dots take the person\'s colours at once',
+    bytes(want).every((x, k) => x === fs.color[skinDot * 3 + k]));
+  fs.setPerson(null);
+  check('schemes: clearing the person from scheme person gives blue', fs.scheme === 'blue' && !fs.schemes().includes('person'));
+  fs.setPerson(shaped); fs.setScheme('rose'); fs.setPerson(null);
+  check('schemes: clearing the person from another scheme keeps it', fs.scheme === 'rose');
+  steps(600);
+  fs.wipe();
+  steps(27);
+  const leaving = living().filter((i) => fs.state[i] === 4).length;
+  fs.setScheme('green');
+  const greenNow = all(bytes(schemes.green.color));
+  steps(600);
+  check('schemes: a scheme change while a wipe runs colours the leaving dots at once, and the respawned dots take it too',
+    leaving > 1000 && greenNow && living().length > 1000 && all(bytes(schemes.green.color)));
+  // A face still assembling: most dots are unborn when the scheme changes.
+  const fa = createField({ config: createConfig({ seed: 9, dots: { count: 2000 } }), rig: createRig(), rng: coreS.rng.fork('assemble') });
+  fa.step(1 / 60, coreS.ctx.params);
+  const unborn = [...Array(2000).keys()].filter((i) => fa.state[i] === 0).length;
+  fa.setScheme('amber');
+  for (let i = 0; i < 600; i++) fa.step(1 / 60, coreS.ctx.params);
+  const amber = bytes(schemes.amber.color);
+  check('schemes: dots unborn at a scheme change take its colour when they are born',
+    unborn > 1000 && fa.state.filter((st) => st !== 0).length > 1500 && [...Array(2000).keys()].every((i) => fa.state[i] === 0 || [0, 1, 2].every((k) => fa.color[i * 3 + k] === amber[k])));
+  fs.setScheme('rose');
+
+  const cvS = document.createElement('canvas'); cvS.width = cvS.height = 16;
+  const renS = createRenderer(cvS, { config: cfgS, camera: createCamera({ fov: cfgS.render.fov }), fitRadius: 1 });
+  renS.setSource(fs);
+  renS.render(0.016, 0);
+  const glS = renS.gl, prog = glS.getParameter(glS.CURRENT_PROGRAM);
+  check('renderer: the flight amount of the scheme reaches the shader',
+    near(glS.getUniform(prog, glS.getUniformLocation(prog, 'uFlightWhite')), schemes.rose.flight, 1e-6));
+  renS.dispose();
+
+  // The plugin.
+  const coreP = createCore({ config: cfgS, schema: PARAMS });
+  coreP.provide('dots', fs);
+  coreP.use(colors);
+  const said = [];
+  coreP.events.on('colors:changed', (e) => said.push(e));
+  coreP.events.emit('colors:scheme', { name: 'blue' });
+  check('colors: colors:scheme sets the scheme and announces it with the names',
+    fs.scheme === 'blue' && said.at(-1)?.name === 'blue' && said.at(-1).names.join() === fs.schemes().join());
+  const seenNames = [];
+  for (let i = 0; i < fixed.length; i++) { coreP.events.emit('colors:next'); seenNames.push(said.at(-1).name); }
+  check('colors: colors:next goes through the names and wraps', seenNames.join() === [...fixed.slice(1), fixed[0]].join());
+  const n0 = said.length;
+  coreP.events.emit('colors:scheme', { name: 'person' });
+  check('colors: a scheme that is not available changes nothing and announces nothing', said.length === n0 && fs.scheme === 'blue');
+  fs.setPerson(shaped);
+  coreP.events.emit('person:changed', { person: shaped });
+  check('colors: person:changed announces the person scheme', said.at(-1).name === 'person' && said.at(-1).names.includes('person'));
+  fs.setPerson(null);
+  coreP.events.emit('person:changed', { person: null });
+  check('colors: ...and clearing the person announces blue', said.at(-1).name === 'blue' && !said.at(-1).names.includes('person'));
+}
+
+// ---- brightness follows the dot count
+{
+  const r = createConfig().render;
+  check('brightness: config has countRef 50000 and countPower 0.6', r.countRef === 50000 && r.countPower === 0.6);
+  check('brightness: factor 1 at 50000 dots and below', [0, 1, 6000, 50000].every((n) => countFactor(n, r) === 1));
+  check('brightness: about 0.27 at 450000 dots', near(countFactor(450000, r), 0.27, 0.005));
+  check('brightness: falls as the count grows',
+    [60000, 100000, 200000, 450000, 1000000].every((n, i, a) => i === 0 || countFactor(n, r) < countFactor(a[i - 1], r)));
+  check('brightness: factor 1 when countPower is 0', countFactor(450000, { ...r, countPower: 0 }) === 1);
+}
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+const out = document.getElementById('out');
+out.textContent = lines.join('\n');
+if (!failed) out.classList.add('done');
+
+// ---------- live: your face, from the camera ----------
+{
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider({ parent: document.getElementById('bar') });
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(facetrack);
+core.use(dots.system);
+core.use(person, { debug: true });
+core.use(colors);
+core.use(renderer.system);
+core.use(camview, { canvas, mode: 'small' });
+
+// Debug view of a capture: the picture with its anchor landmarks, and the
+// baked skin colours over the face map (v up). Shown on the page only.
+const debugBox = document.createElement('div');
+debugBox.id = 'debug';
+document.body.append(debugBox);
+core.events.on('person:changed', ({ person: p }) => {
+  debugBox.replaceChildren();
+  if (!p) return;
+  const W = 116, H = 101, map = document.createElement('canvas');
+  map.width = W; map.height = H;
+  const img = new ImageData(W, H), rgb = [0, 0, 0];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    p.colorAt(rgb, -1.15 + (2.3 * x) / (W - 1), 1 - (2 * y) / (H - 1));
+    const o = (y * W + x) * 4;
+    img.data.set([rgb[0] * 255, rgb[1] * 255, rgb[2] * 255, 255], o);
+  }
+  map.getContext('2d').putImageData(img, 0, 0);
+  map.title = 'baked skin colours';
+  debugBox.append(map);
+});
+core.events.on('person:picture', ({ image, landmarks }) => {
+  const shot = document.createElement('canvas');
+  shot.width = image.width; shot.height = image.height;
+  const g = shot.getContext('2d');
+  g.putImageData(image, 0, 0);
+  const r = Math.max(2, image.width / 160);
+  g.fillStyle = '#0f0';
+  for (const a of ANCHORS) {
+    const m = landmarks[a.landmark];
+    if (m) g.fillRect(m.x * image.width - r, m.y * image.height - r, 2 * r, 2 * r);
+  }
+  shot.title = 'captured picture and anchor landmarks';
+  debugBox.prepend(shot);
+});
+
+const status = document.getElementById('status');
+const me = document.getElementById('me');
+let timer = 0;
+let cameraState = 'stopped';
+// The camera button starts the camera, or stops it while it loads or runs.
+const cameraOn = () => cameraState === 'loading' || cameraState === 'running';
+core.events.on('facetrack:status', (e) => {
+  cameraState = e.state;
+  if (e.state === 'running' && status.textContent === 'start the camera first') status.textContent = 'running';
+  document.getElementById('start').textContent = cameraOn() ? 'Stop camera' : 'Start camera';
+});
+document.getElementById('start').onclick = () => core.events.emit(cameraOn() ? 'facetrack:stop' : 'facetrack:start');
+me.onclick = () => {
+  if (dots.person || cameraState !== 'running') return core.events.emit(dots.person ? 'person:reset' : 'person:capture'); // no camera: the plugin says why, no countdown
+  clearInterval(timer);
+  let left = config.person.countdown;
+  status.textContent = `hold still, look straight: ${left}`;
+  timer = setInterval(() => {
+    if (--left > 0) return (status.textContent = `hold still, look straight: ${left}`);
+    clearInterval(timer);
+    timer = 0;
+    core.events.emit('person:capture');
+  }, 1000);
+};
+// A camera stop cuts a countdown short; the person plugin drops a waiting capture itself.
+core.events.on('facetrack:status', ({ state }) => {
+  if (state === 'running' || !timer) return;
+  clearInterval(timer);
+  timer = 0;
+  status.textContent = 'no picture taken: the camera stopped';
+});
+core.events.on('person:status', ({ state, reason }) => {
+  status.textContent = reason ?? state;
+  if (state === 'set') me.textContent = 'Generic face';
+  if (state === 'none') me.textContent = 'Make me the singer';
+});
+const colour = document.getElementById('colour');
+colour.onclick = () => core.events.emit('colors:next');
+core.events.on('colors:changed', ({ name }) => { colour.textContent = `Colour: ${name}`; });
+document.getElementById('view').onclick = (ev) => {
+  const next = MODES[(MODES.indexOf(ev.target.dataset.mode ?? 'small') + 1) % MODES.length];
+  ev.target.dataset.mode = next;
+  ev.target.textContent = `View: ${next}`;
+  core.events.emit('camview:mode', { mode: next });
+};
+core.start();
+}
+</script>

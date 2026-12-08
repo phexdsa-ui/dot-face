@@ -1,0 +1,119 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface pose test</title>
+<pre id="out"></pre>
+<script type="module">
+import { LAYOUT as L, FEATURE_ID as F } from '../src/face/regions.js';
+import { PARAMS } from '../src/face/params.js';
+import { HEAD_FORM } from '../src/face/rig/head.js';
+import { SLOT_ID } from '../src/face/rig/slots.js';
+import { POSE } from '../src/face/rig/pose.js';
+import { createRig } from '../src/face/rig.js';
+
+const rig = createRig();
+const SIZE = rig.recordSize;
+const mm = 115 / HEAD_FORM.scale; // millimetres per world unit, for a 230 mm head
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+
+// name: [feature, a, b]
+const probes = {
+  upperLid: [F.upperLidR, 0.5, 0],
+  lowerLid: [F.lowerLidR, 0.5, 0],
+  iris: [F.irisR, 0, L.eye.iris.rv],
+  corner: [F.upperLipSeam, 1, 0],
+  upperEdge: [F.upperLipEdge, 0.5, 0],
+  browInner: [F.browR, 0, 0],
+};
+const names = Object.keys(probes);
+const index = Object.fromEntries(names.map((name, i) => [name, i]));
+const record = new Float32Array(names.length * SIZE);
+names.forEach((name, i) => rig.bind(record, i * SIZE, ...probes[name]));
+
+const posed = (change) => {
+  const out = new Float32Array(names.length * 3);
+  rig.pose({ ...neutral, ...change });
+  rig.placeAll(out, record, names.length);
+  return out;
+};
+const rest = posed({});
+const at = (set, name) => set.subarray(index[name] * 3, index[name] * 3 + 3);
+const apart = (p, q, name) => Math.hypot(...[0, 1, 2].map((k) => at(p, name)[k] - at(q, name)[k])) * mm;
+const up = (set, name) => (at(set, name)[1] - at(rest, name)[1]) * mm;
+const right = (set, name) => (at(set, name)[0] - at(rest, name)[0]) * mm;
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const near = (x, y, eps = 0.05) => Math.abs(x - y) <= eps;
+
+// ---------- single parameters still work ----------
+check('widen alone lifts the upper lid', up(posed({ eyeWide: 1 }), 'upperLid') > 1.5);
+check('round alone moves the corner inwards', right(posed({ mouthRound: 1 }), 'corner') < -4);
+check('press alone thins the upper lip', up(posed({ lipPress: 1 }), 'upperEdge') < -1);
+check('inner raise alone lifts the inner brow', up(posed({ browInnerUp: 1 }), 'browInner') > 4);
+
+// ---------- closed eye ----------
+const closed = posed({ eyeClose: 1 });
+check('closed eye ignores widen', apart(closed, posed({ eyeClose: 1, eyeWide: 1 }), 'upperLid') < 0.01);
+check('closed eye ignores squint', apart(closed, posed({ eyeClose: 1, eyeSquint: 1 }), 'lowerLid') < 0.01);
+check('closed eye ignores gaze', apart(closed, posed({ eyeClose: 1, gazeX: 1, gazeY: -1 }), 'iris') < 0.01);
+rig.pose({ ...neutral, eyeClose: 1, eyeWide: 1 });
+check('...and the widen slot is switched off', rig.state.weights[SLOT_ID.eyeWide] === 0);
+const halfShut = posed({ eyeClose: 0.5, gazeX: 1 });
+check('half-closed eye follows gaze half as far',
+  near(right(halfShut, 'iris'), right(posed({ gazeX: 1 }), 'iris') / 2, 0.1));
+
+let crossed = 0;
+for (const eyeClose of [0, 0.25, 0.5, 0.75, 1]) {
+  for (const eyeSquint of [0, 1]) {
+    for (const eyeWide of [0, 1]) {
+      const set = posed({ eyeClose, eyeSquint, eyeWide });
+      if ((at(set, 'upperLid')[1] - at(set, 'lowerLid')[1]) * mm < -0.5) crossed++;
+    }
+  }
+}
+check('lids never cross, whatever close, squint and widen are set to', crossed === 0);
+
+// ---------- wide and round ----------
+check('wide and round at full strength cancel', apart(rest, posed({ mouthWide: 1, mouthRound: 1 }), 'corner') < 0.01);
+check('wide 1.0 with round 0.4 equals wide 0.6',
+  apart(posed({ mouthWide: 1, mouthRound: 0.4 }), posed({ mouthWide: 0.6 }), 'corner') < 0.01);
+check('round 1.0 with wide 0.4 equals round 0.6',
+  apart(posed({ mouthRound: 1, mouthWide: 0.4 }), posed({ mouthRound: 0.6 }), 'corner') < 0.01);
+
+// ---------- smile and wide ----------
+const smile = posed({ smile: 1 });
+const added = right(posed({ smile: 1, mouthWide: 1 }), 'corner') - right(smile, 'corner');
+check('a full smile lets wide add only half', near(added, right(posed({ mouthWide: 1 }), 'corner') * (1 - POSE.smileWidens), 0.1));
+check('a frown leaves wide alone',
+  near(right(posed({ smile: -1, mouthWide: 1 }), 'corner') - right(posed({ smile: -1 }), 'corner'),
+    right(posed({ mouthWide: 1 }), 'corner'), 0.1));
+
+// ---------- press and jaw ----------
+check('pressed lips are fully released at the release point',
+  apart(posed({ lipPress: 1, jawOpen: POSE.pressRelease }), posed({ jawOpen: POSE.pressRelease }), 'upperEdge') < 0.01);
+check('...and half released halfway there',
+  apart(posed({ lipPress: 1, jawOpen: POSE.pressRelease / 2 }),
+    posed({ lipPress: 0.5 }), 'upperEdge') < 0.01);
+
+// ---------- brows ----------
+const raise = up(posed({ browRaise: 1 }), 'browInner');
+const inner = up(posed({ browInnerUp: 1 }), 'browInner');
+const both = up(posed({ browRaise: 1, browInnerUp: 1 }), 'browInner');
+check('raise plus inner raise lifts less than the two added up', both < raise + inner - 1);
+check('...by exactly the stated share', near(both, raise + inner * (1 - POSE.raiseCoversInner), 0.1));
+check('raise and furrow are both kept',
+  apart(posed({ browRaise: 1, browFurrow: 1 }), posed({ browRaise: 1 }), 'browInner') > 2);
+
+// ---------- jaw angle ----------
+rig.pose({ ...neutral, jawOpen: 0.5 });
+check('jaw angle follows jawOpen', near(rig.state.jawAngle, 0.5 * POSE.jawMaxAngle, 1e-6));
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+lines.push('', `inner brow, mm up: raise ${raise.toFixed(1)}, inner raise ${inner.toFixed(1)}, both ${both.toFixed(1)}`);
+document.getElementById('out').textContent = lines.join('\n');
+</script>

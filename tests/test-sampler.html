@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface sampler test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<script type="module">
+import {
+  REGIONS, REGION_ID, REGION_COUNT, REGION_COLOR as C, FEATURES, SKIN,
+  LAYOUT as L, CURVES, density, createSampler, neutralUV,
+} from '../src/face/regions.js';
+import { createRng } from '../src/core/rng.js';
+
+const N = 10000;
+const SHARE = 0.45;
+let seed = 1;
+let current = null;
+
+function generate(seed) {
+  const rng = createRng(seed);
+  const sampler = createSampler({ curveShare: SHARE });
+  const dots = {
+    feature: new Uint8Array(N),
+    region: new Uint8Array(N),
+    a: new Float32Array(N),
+    b: new Float32Array(N),
+  };
+  const d = { feature: 0, a: 0, b: 0, region: 0 };
+  const start = performance.now();
+  for (let i = 0; i < N; i++) {
+    sampler.spawn(rng, d);
+    dots.feature[i] = d.feature;
+    dots.region[i] = d.region;
+    dots.a[i] = d.a;
+    dots.b[i] = d.b;
+  }
+  return { dots, ms: performance.now() - start };
+}
+
+function check(seed) {
+  const problems = [];
+  const { dots, ms } = generate(seed);
+
+  const perFeature = new Int32Array(FEATURES.length);
+  const perRegion = new Int32Array(REGION_COUNT);
+  let stray = 0;
+  for (let i = 0; i < N; i++) {
+    perFeature[dots.feature[i]]++;
+    perRegion[dots.region[i]]++;
+    if (dots.feature[i] === SKIN && !(density(dots.a[i], dots.b[i]) > 0)) stray++;
+  }
+  if (stray > 2) problems.push(`${stray} skin dots sit where the density is zero`);
+
+  // Counts must match the shares, within what chance allows.
+  const tolerance = (p) => 4 * Math.sqrt(N * p * (1 - p)) + 1;
+  let text = `seed ${seed}: ${N} dots in ${ms.toFixed(0)} ms\n\n`;
+  text += 'feature        expected  actual\n';
+  const row = (name, p, actual) => {
+    const expected = N * p;
+    if (Math.abs(actual - expected) > tolerance(p)) {
+      problems.push(`${name}: expected about ${expected.toFixed(0)}, got ${actual}`);
+    }
+    text += `${name.padEnd(14)} ${expected.toFixed(0).padStart(8)} ${String(actual).padStart(7)}\n`;
+  };
+  row('skin', 1 - SHARE, perFeature[SKIN]);
+  for (const c of CURVES) row(c.name, SHARE * c.share, perFeature[c.id]);
+
+  text += '\nregion   dots\n';
+  REGIONS.forEach((name, i) => {
+    text += `${name.padEnd(6)} ${String(perRegion[i]).padStart(6)}\n`;
+  });
+
+  // The same seed must give the same dots.
+  const again = generate(seed).dots;
+  for (let i = 0; i < N; i++) {
+    if (again.feature[i] !== dots.feature[i] || again.a[i] !== dots.a[i] || again.b[i] !== dots.b[i]) {
+      problems.push('the same seed gave different dots');
+      break;
+    }
+  }
+
+  // Bias must pull dots towards a region.
+  const rng = createRng(seed + 1000);
+  const biased = createSampler({ curveShare: SHARE });
+  biased.bias[REGION_ID.mouth] = 4;
+  const d = { feature: 0, a: 0, b: 0, region: 0 };
+  const M = 3000;
+  let mouth = 0;
+  for (let i = 0; i < M; i++) {
+    biased.spawn(rng, d);
+    if (d.region === REGION_ID.mouth) mouth++;
+  }
+  const before = perRegion[REGION_ID.mouth] / N;
+  const after = mouth / M;
+  if (!(after > before * 1.5)) problems.push('bias does not draw dots to the mouth');
+  text += `\nmouth share ${(before * 100).toFixed(0)}% -> ${(after * 100).toFixed(0)}% with bias 4\n`;
+
+  text += '\n' + (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems');
+  text += '\n\nclick for the next seed';
+  document.getElementById('out').textContent = text;
+  return dots;
+}
+
+// ---------- drawing ----------
+const canvas = document.getElementById('c');
+const g = canvas.getContext('2d');
+const p = [0, 0];
+
+function draw() {
+  const dots = current;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = (canvas.width = Math.round(canvas.clientWidth * dpr));
+  const H = (canvas.height = Math.round(canvas.clientHeight * dpr));
+  const S = Math.min(W / (2.7 * L.aspect), H / 2.3);
+  const X = (u) => W / 2 + u * S * L.aspect;
+  const Y = (v) => H / 2 - v * S;
+
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+
+  const size = 1.6 * dpr;
+  for (let i = 0; i < N; i++) {
+    neutralUV(p, dots.feature[i], dots.a[i], dots.b[i]);
+    g.fillStyle = C[REGIONS[dots.region[i]]];
+    g.fillRect(X(p[0]) - size / 2, Y(p[1]) - size / 2, size, size);
+  }
+}
+
+function run() {
+  current = check(seed);
+  draw();
+}
+
+canvas.addEventListener('click', () => {
+  seed++;
+  run();
+});
+window.addEventListener('resize', draw);
+run();
+</script>

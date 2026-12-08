@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface renderer test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #fps { position: fixed; left: 8px; top: 8px; color: #6af; font: 12px monospace; }
+</style>
+<canvas id="c"></canvas>
+<div id="fps"></div>
+<script type="module">
+import { createCore } from '../src/core/core.js';
+import { createConfig } from '../src/config.js';
+import { createCamera } from '../src/render/camera.js';
+import { createRenderer } from '../src/render/renderer.js';
+
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 7 });
+const core = createCore({ config });
+const camera = createCamera({ fov: config.render.fov }); // no orbit limits for this test
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1 });
+camera.attachPointer(canvas);
+
+// Stand-in for the dot field: a unit sphere.
+const N = config.dots.count;
+const dots = {
+  count: N,
+  position: new Float32Array(N * 3),
+  fade: new Float32Array(N).fill(1),
+  heat: new Float32Array(N),
+  seed: new Float32Array(N),
+};
+for (let i = 0; i < N; i++) {
+  core.rng.unitVec(dots.position, i * 3);
+  dots.seed[i] = core.rng.next();
+}
+
+core.provide('camera', camera).provide('renderer', renderer).provide('dots', dots);
+
+core.use({
+  name: 'fake-field',
+  init(ctx) { this.ctx = ctx; },
+  update(dt) {
+    const t = this.ctx.time.now;
+    camera.goal.yaw += dt * 0.3; // slow spin
+    for (let i = 0; i < N; i++) {
+      const y = dots.position[i * 3 + 1];
+      dots.heat[i] = Math.pow(Math.max(0, Math.sin(t * 2 - y * 4)), 8); // rising band
+      if (i % 4 === 0) dots.fade[i] = 0.5 + 0.5 * Math.sin(t * 1.5 + dots.seed[i] * 6.283);
+    }
+  },
+});
+
+core.use(renderer.system);
+
+core.use({
+  name: 'fps',
+  init() { this.el = document.getElementById('fps'); this.avg = 60; },
+  afterRender(dt) {
+    if (dt > 0) this.avg += (1 / dt - this.avg) * 0.05;
+    this.el.textContent = `${this.avg.toFixed(0)} fps, ${N} dots`;
+  },
+});
+
+core.start();
+</script>
