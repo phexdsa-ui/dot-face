@@ -27,6 +27,10 @@ final class Prefs {
     int dots() { return p.getInt("dots", 20000); }
     void dots(int v) { p.edit().putInt("dots", clamp(v, 2000, 100000)).apply(); }
 
+    /** Listen: the AI voice filter (VoiceSplitter) on. */
+    boolean aiVoice() { return p.getBoolean("aiVoice", true); }
+    void aiVoice(boolean on) { p.edit().putBoolean("aiVoice", on).apply(); }
+
     /** Window position in pixels; -1 = not placed yet. */
     int x() { return p.getInt("x", -1); }
     int y() { return p.getInt("y", -1); }

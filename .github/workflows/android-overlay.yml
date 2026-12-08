@@ -60,6 +60,18 @@ jobs:
           curl -fsSL -o face_landmarker.task https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
           ls -la package/wasm face_landmarker.task
 
+      # The AI voice filter for Listen: Spleeter's vocals model (Deezer, MIT),
+      # 8-bit ONNX from sherpa-onnx (Apache-2.0), made to take short windows.
+      - name: Fetch AI voice model
+        run: |
+          mkdir -p android/models && cd android/models
+          curl -fsSL -o spleeter.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/sherpa-onnx-spleeter-2stems-int8.tar.bz2
+          tar xjf spleeter.tar.bz2 sherpa-onnx-spleeter-2stems-int8/vocals.int8.onnx
+          pip install --quiet onnx
+          python3 ../tools/free-frames.py sherpa-onnx-spleeter-2stems-int8/vocals.int8.onnx vocals.onnx
+          rm -rf spleeter.tar.bz2 sherpa-onnx-spleeter-2stems-int8
+          ls -la
+
       - name: Build APK
         run: gradle -p android assembleDebug --no-daemon
 

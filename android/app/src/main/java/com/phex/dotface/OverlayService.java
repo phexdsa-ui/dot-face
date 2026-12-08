@@ -93,7 +93,7 @@ public class OverlayService extends Service {
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
     private boolean micType;         // ... and with the microphone type
     private boolean projecting;      // ... and with the media projection type (Listen)
-    private final AppAudio appAudio = new AppAudio(); // Listen: other apps' sound
+    private AppAudio appAudio; // Listen: other apps' sound (made in onCreate: it needs the context)
     private boolean away;            // hidden while the singer (SingActivity or SingerOverlay) is open
     private SingerOverlay singerOverlay; // the singer over every app (Singer › Over apps)
 
@@ -121,6 +121,12 @@ public class OverlayService extends Service {
     };
 
     @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        appAudio = new AppAudio(this, new Prefs(this).aiVoice());
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -731,6 +737,19 @@ public class OverlayService extends Service {
         @JavascriptInterface public String listenState() { return appAudio.state(); }
         /** The sound since the last call: base64, 16-bit stereo, 24 kHz; "" if none. */
         @JavascriptInterface public String listenRead() { return appAudio.read(); }
+        /** The rate of what listenRead() gives, in Hz. */
+        @JavascriptInterface public int listenRate() { return appAudio.rate(); }
+        /** "ai": listenRead() gives the voice alone (the AI filter); "plain": the whole mix. */
+        @JavascriptInterface public String listenMode() { return appAudio.mode(); }
+        /** The AI filter on or off (kept for next time). */
+        @JavascriptInterface public void listenAi(boolean on) {
+            new Prefs(OverlayService.this).aiVoice(on);
+            appAudio.setAi(on);
+        }
+        /** Is the AI filter switched on (it may still be loading)? */
+        @JavascriptInterface public boolean listenAiOn() { return new Prefs(OverlayService.this).aiVoice(); }
+        /** Why the AI filter is off, or how fast it runs; "" if nothing to say. */
+        @JavascriptInterface public String listenNote() { return appAudio.aiNote(); }
         @JavascriptInterface public void listenStop() {
             appAudio.stop();
             main.post(() -> projecting = false);

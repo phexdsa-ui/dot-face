@@ -8,8 +8,12 @@
 //                       like for screen sharing; some apps opt out and then
 //                       give silence). The page pulls it with
 //                       Android.listenRead(): base64 of 16-bit stereo at
-//                       24 kHz, and plays it into Web Audio (never to the
-//                       speakers: the other app plays it already).
+//                       Android.listenRate() Hz, and plays it into Web Audio
+//                       (never to the speakers: the other app plays it
+//                       already). With the app's AI filter on
+//                       (Android.listenMode() 'ai', VoiceSplitter.java) that
+//                       is the voice alone, about 0.25 s late; else the mix,
+//                       split here.
 //   In a desktop browser getDisplayMedia: share a tab (or the screen) with
 //                       "Share audio" ticked.
 //   Phone browsers      can't capture other apps.
@@ -25,7 +29,7 @@
 
 import { CentreSplit } from './centre.js';
 
-export const RATE = 24000; // what the app sends
+export const RATE = 24000; // what the app sends, if it doesn't say (Android.listenRate)
 const POLL_MS = 25;
 const LEAD = 0.08;         // seconds of buffer ahead of the clock
 const SILENT_AFTER = 8;    // seconds with nothing heard before saying so
@@ -66,6 +70,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
   let ctx = context;
   let input = null, output = null, stream = null, timer = null;
   let nextTime = 0, heard = 0, quietFor = 0, saidSilent = false, askedAt = 0;
+  let mode = 'plain', rate = RATE, gen = 0, sinceMode = 0, rebuilding = false;
   const emit = (s, error) => {
     core.events.emit('appaudio:status', error ? { state: s, error } : { state: s });
   };
@@ -73,10 +78,22 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
   async function graph() {
     ctx ??= new AudioContext();
     await ctx.resume?.().catch?.(() => {});
+    const my = ++gen;
+    try { input?.disconnect(); output?.disconnect(); } catch { /* closed */ }
+    mode = String(app?.listenMode?.() ?? 'plain');
+    rate = Number(app?.listenRate?.()) || RATE;
     input = ctx.createGain();
     input.channelCount = 2;
     input.channelCountMode = 'explicit';
     output = input;
+    if (mode === 'ai') {
+      // The app sends the voice alone already.
+      core.events.emit('lipsync:attach', {
+        node: input, clean: true, source: 'apps',
+        release: () => { if (my === gen) stop(true); },
+      });
+      return;
+    }
     if (split && ctx.audioWorklet) {
       try {
         await ctx.audioWorklet.addModule(new URL('./centre-worklet.js', import.meta.url));
@@ -96,7 +113,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
       // What the live split leaves of the instruments sits about 15 dB under
       // the voice: a narrower range than lip sync's 30 dB keeps it shut.
       range: output !== input ? RANGE : undefined,
-      release: () => stop(true),
+      release: () => { if (my === gen) stop(true); }, // not when it is only rebuilt
     });
   }
 
@@ -107,7 +124,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
     let peak = 0;
     for (let i = 0; i < left.length; i += 8) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
     if (peak > 1e-3) { heard = 1; quietFor = 0; }
-    const buffer = ctx.createBuffer(2, left.length, RATE);
+    const buffer = ctx.createBuffer(2, left.length, rate);
     buffer.copyToChannel(left, 0);
     buffer.copyToChannel(right, 1);
     const node = ctx.createBufferSource();
@@ -134,8 +151,18 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
     const s = app ? app.listenRead() : '';
     if (s) feed(s);
     else if (app && app.listenState?.() !== 'on') { stop(false, 'off'); return; }
+    // The AI filter switched on or off, or finished loading: rebuild.
+    sinceMode += POLL_MS;
+    if (app?.listenMode && sinceMode > 1000) {
+      sinceMode = 0;
+      if (String(app.listenMode()) !== mode && !rebuilding) {
+        rebuilding = true;
+        graph().catch((err) => stop(false, 'error', err)).finally(() => { rebuilding = false; emit('on'); });
+      }
+    }
     quietFor += POLL_MS / 1000;
-    if (quietFor > SILENT_AFTER && !saidSilent) {
+    // The voice alone is silent between verses: only the whole mix says the app is silent.
+    if (quietFor > SILENT_AFTER && !saidSilent && mode !== 'ai') {
       saidSilent = true;
       emit('silent');
     }
@@ -203,6 +230,11 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
   return {
     start, stop: () => stop(),
     get state() { return state; },
+    get mode() { return mode; }, // 'ai' while the app's AI filter sends the voice alone
+    /** The app's AI voice filter on or off (Android only). */
+    ai(on) { app?.listenAi?.(on); sinceMode = 1e9; },
+    get aiOn() { return Boolean(app?.listenAiOn?.()); },
+    get canAi() { return Boolean(app?.listenAi); },
     get heard() { return heard > 0; },
     feed: (b64) => feed(b64), // tests
   };
