@@ -687,24 +687,13 @@ public class OverlayService extends Service {
         }
         /**
          * Listen along: the mouth follows other apps' sound. Says "asking"
-         * (Android asks now; follow listenState()), "on" (already), "mic" (the
-         * recording permission is asked for first; tap Listen again after) or
-         * "old" (Android 9 or older can't).
+         * (the app asks for recording if needed, then Android asks; follow
+         * listenState()), "on" (already) or "old" (Android 9 or older can't).
          */
         @JavascriptInterface public String listen() {
             if (Build.VERSION.SDK_INT < 29) return "old";
             if ("on".equals(appAudio.state())) return "on";
-            if (!micAllowed()) {
-                main.post(() -> {
-                    Toast.makeText(OverlayService.this, "Allow recording, then hold the face and tap Listen again",
-                            Toast.LENGTH_LONG).show();
-                    startActivity(new Intent(OverlayService.this, MainActivity.class)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            .putExtra(MainActivity.EXTRA_ASK_MIC, true));
-                    closeMenu();
-                });
-                return "mic";
-            }
+            // Recording (if not yet allowed) and Android's question, one after the other.
             appAudio.asking();
             main.post(() -> {
                 startActivity(new Intent(OverlayService.this, MainActivity.class)

@@ -259,7 +259,7 @@ async function listen(on) {
   try {
     await appAudio.start();
   } catch (err) {
-    if (!/Allow recording/.test(err.message)) say(err.message); // the app says that one itself
+    say(err.message);
   }
 }
 

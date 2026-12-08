@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
     /** Set by the overlay (Listen in its menu): Android's question to capture other apps' sound. */
     static final String EXTRA_ASK_LISTEN = "askListen";
     private static final int ASK_LISTEN = 4;
+    private static final int ASK_LISTEN_MIC = 5; // recording, asked on the way to Listen
     /** Set by the overlay (Settings in its menu): show the settings screen. */
     static final String EXTRA_SETTINGS = "settings";
     private static final int ASK_CAMERA = 2;
@@ -132,9 +133,20 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Android's own question (like for screen sharing); the answer goes to the floater. */
+    /**
+     * Listen in one go: recording first if not yet allowed, then Android's own
+     * question (like for screen sharing); the answer goes to the floater.
+     */
     private void askListen(Intent intent) {
         intent.removeExtra(EXTRA_ASK_LISTEN);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASK_LISTEN_MIC);
+            return;
+        }
+        askCapture();
+    }
+
+    private void askCapture() {
         MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
         try {
             // Android 14+ would also offer "a single app", which opens that app
@@ -166,12 +178,18 @@ public class MainActivity extends Activity {
             if (result == RESULT_OK && data != null) startForegroundService(to);
             else startService(to);
         }
-        if (status == null) finish(); // nothing of ours to show
+        finish(); // back to whatever was playing, the face on top
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == ASK_LISTEN_MIC) {
+            boolean yes = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            if (yes) askCapture();
+            else answerListen(RESULT_CANCELED, null);
+            return;
+        }
         if (code != ASK_CAMERA && code != ASK_MIC) return;
         boolean mic = code == ASK_MIC;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) ready(mic);

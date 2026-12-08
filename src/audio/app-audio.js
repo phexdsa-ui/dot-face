@@ -126,7 +126,8 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
       const s = String(app.listenState?.() ?? 'off');
       if (s === 'on') { begin(); return; }
       if (s === 'asking') return;
-      stop(false, s === 'denied' ? 'off' : 'error', s === 'denied' ? null : new Error(s.replace(/^error:\s*/, '')));
+      const no = s === 'denied' || s === 'off';
+      stop(false, no ? 'off' : 'error', no ? null : new Error(s.replace(/^error:\s*/, '')));
       return;
     }
     if (state !== 'on') return;
@@ -155,6 +156,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
   }
 
   async function start() {
+    if (state === 'asking') stop(false, 'off'); // tapped again: ask again
     if (state !== 'off') return state;
     if (app?.listen) {
       const r = String(app.listen());
@@ -166,9 +168,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
         timer = setInterval(poll, 250);
         return 'asking';
       }
-      // 'mic': the app is asking for the recording permission first; 'old': Android 9 or older
-      throw new Error(r === 'old' ? 'Needs Android 10 or newer'
-        : r === 'mic' ? 'Allow recording first, then try again' : r);
+      throw new Error(r === 'old' ? 'Needs Android 10 or newer' : r);
     }
     if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('This browser can not capture other apps');
     stream = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
