@@ -35,7 +35,8 @@
 
   Talking to the app (android/.../OverlayService.java):
     app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
-                  dotface.closing()              the ring goes, the window shrinks back
+                  dotface.opened()               the window has grown: the ring pops out
+                  dotface.closing()              the ring folds in; the window shrinks back after it
                   dotface.menu(false)            back to a face filling the window
                   dotface.walk(vx)               while wandering: -1 (going left) .. 1 (right)
                   dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
@@ -62,8 +63,12 @@
     border-radius: 50%; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.82);
     color: #cde; font: 10px/1.15 system-ui, sans-serif; pointer-events: none;
     opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2);
-    transition: transform 0.28s cubic-bezier(.3, 1.5, .6, 1), opacity 0.2s;
+    /* Out: a soft pop with a small overshoot (the app's window has room for it). */
+    transition: transform 0.3s cubic-bezier(.2, 1.2, .5, 1), opacity 0.2s;
   }
+  /* In: all at once, quick, no overshoot, so nothing is left half cut while
+     the app's window shrinks after it. */
+  html:not(.open) #menu button { transition: transform 0.15s ease-in, opacity 0.13s ease-in; transition-delay: 0s !important; }
   #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
   #menu button.small b { font-size: 15px; line-height: 18px; }
   #menu button .sw { display: block; width: 24px; height: 24px; margin: 1px auto 2px; border-radius: 50%;
@@ -393,7 +398,7 @@ const RINGS = {
     // Hook: the singer (Sing along, everything of tests/test-sing.html).
     { icon: '🪝', label: 'Hook', act: hook },
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
-    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1 }, // held, so it is not hit by accident
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
   you: [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
@@ -502,12 +507,13 @@ function layoutRing(faceWidth, name = 'main') {
   for (const layer of layers) {
     const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
     const rr = r * layer.scale;
-    // Back always sits at the bottom of its ring; the rest spread over the
+    // Back (Close in the main ring) always sits at the bottom of its ring; the rest spread over the
     // remaining places, starting at the top.
-    const back = items.find((item) => item.back);
-    const others = items.filter((item) => !item.back);
+    const atBottom = (item) => item.back || item.bottom;
+    const back = items.find(atBottom);
+    const others = items.filter((item) => !atBottom(item));
     const angle = (item) => {
-      if (item.back) return Math.PI / 2;
+      if (atBottom(item)) return Math.PI / 2;
       const k = others.indexOf(item);
       if (!back) return -Math.PI / 2 + (k / others.length) * Math.PI * 2 + (layer.small ? Math.PI / others.length : 0);
       const span = Math.PI * 2 / (others.length + 1); // one gap for Back
@@ -530,7 +536,7 @@ function layoutRing(faceWidth, name = 'main') {
       b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
       b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
       b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
-      b.style.transitionDelay = `${(app ? 180 : 0) + n++ * 25}ms`; // in the app, once the window has grown
+      b.style.transitionDelay = `${n++ * 22}ms`; // the app opens the ring once its window has grown (dotface.opened)
       if (item.hold) holdToAct(b, item, layer.small);
       b.addEventListener('pointerup', (e) => {
         e.stopPropagation();
@@ -564,12 +570,17 @@ const dotface = {
       if (state.sleeping) sleep(false); // a long press wakes it
       else if (!state.singing) setFace('surprise', 1, 4);
       layoutRing(fw);
-      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+      // In the app the window grows first; the ring pops out when it is done
+      // (dotface.opened), else items would be cut by the growing edge.
+      clearTimeout(openTimer);
+      if (app) openTimer = setTimeout(showRing, 600); // in case the app never says
+      else showRing();
     } else {
       root.classList.remove('menu', 'open');
     }
   },
-  closing() { root.classList.remove('open'); },
+  closing() { clearTimeout(openTimer); root.classList.remove('open'); },
+  opened() { if (menuOpen && !closingMenu) showRing(); },
   gameStart,
   // The app threw the window: vx, vy in screen short sides a second (y down).
   kick(vx, vy) {
@@ -589,6 +600,11 @@ const dotface = {
 globalThis.dotface = dotface;
 
 let closingMenu = false;
+let openTimer = 0;
+function showRing() {
+  clearTimeout(openTimer);
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+}
 function closeMenu() {
   if (!menuOpen || closingMenu) return;
   closingMenu = true;
