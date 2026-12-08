@@ -7,7 +7,8 @@
 //                      starts it again, and taps that account in Play Games'
 //                      list (Play Games set to "Ask each time" shows it).
 //   🔄 Restart         the same, but you pick the account yourself.
-// The game is the app under the floater, or one picked with 🎮. 🔑 Shizuku
+// The game is the one picked with 🎮 (kept; pick it again to unpick), else
+// the app under the floater. 🔑 Shizuku
 // shows its state and takes the next setup step (install, start, allow).
 // (GameTools.switchAccount, via Play Games' settings screen, is left out of
 // the ring: too slow, Phex 2026-12-08.)
@@ -18,6 +19,7 @@
 const PAGE = 7; // games per ring in the picker
 const ACCOUNTS = 6; // accounts per page in the Tools ring
 const KEY = 'dotface:tools:accounts'; // the accounts, so the ring has them before the app answers
+const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
 
 const SHIZUKU = {
   ready: { icon: '🔑', label: 'Shizuku ✓' },
@@ -46,8 +48,10 @@ function badge(email) {
 export function createTools({ app, say, react, repaint, relayout }) {
   const can = !!app?.toolsState;
   let kept = [];
+  let keptGame = null;
   try { kept = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* none yet */ }
-  const st = { shizuku: 'missing', top: null, picked: null, games: [], page: 0, onlyGames: true,
+  try { keptGame = JSON.parse(localStorage.getItem(GAME)); } catch { /* none yet */ }
+  const st = { shizuku: 'missing', top: null, picked: keptGame, games: [], page: 0, onlyGames: true,
     accounts: kept, accountPage: 0, lastAccount: '' };
 
   const target = () => st.picked ?? st.top;
@@ -56,7 +60,6 @@ export function createTools({ app, say, react, repaint, relayout }) {
   // The menu opened: what state Shizuku is in, and which app is under the floater.
   function refresh() {
     if (!can) return;
-    st.picked = null;
     st.top = null;
     st.shizuku = app.toolsState();
     if (ready()) app.toolsPeek();
@@ -135,7 +138,12 @@ export function createTools({ app, say, react, repaint, relayout }) {
       return [
         ...shown.map((g) => ({
           icon: iconOf(g), label: esc(short(g.label)), on: () => st.picked?.pkg === g.pkg,
-          act: () => { st.picked = g; }, ring: 'tools',
+          // Picked stays picked (also after a restart of the app); the lit one again unpicks it.
+          act: () => {
+            st.picked = st.picked?.pkg === g.pkg ? null : g;
+            try { st.picked ? localStorage.setItem(GAME, JSON.stringify(st.picked)) : localStorage.removeItem(GAME); } catch { /* private */ }
+          },
+          ring: 'tools',
         })),
         ...(pages > 1 ? [{ icon: '⏭️', label: `More ${st.page + 1}/${pages}`, act: () => { st.page = (st.page + 1) % pages; }, ring: 'toolGames', again: true }] : []),
         ...(!shown.length ? [{ icon: '🤷', label: 'No games', act: () => say('No apps found to pick'), stay: true }] : []),

@@ -5,7 +5,7 @@ Hold the face, tap 🧰 Tools.
 
 | Button | What it does |
 | --- | --- |
-| 🎮 (the game) | The game it works on: the app under the floater, or tap to pick one. |
+| 🎮 (the game) | The game it works on: the one you picked (kept, also after a restart; pick it again to unpick), else the app under the floater. |
 | One per Google account (first letter, name) | One tap: closes the game, starts it again and taps that account in Play Games' list (scrolling to it). ⏭️ More pages through many accounts. |
 | 🔄 Restart | Closes the game and starts it again; you pick the account. |
 | 🔑 Shizuku | Shows whether Shizuku is ready, and takes the next setup step. |
