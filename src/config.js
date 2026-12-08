@@ -106,6 +106,38 @@ export const DEFAULTS = {
     surface: 'rgba(0, 0, 0, 0.88)', // the dark surface under the dot face in dark view
   },
 
+  // Throw the head (plugins/touch.js and plugins/impact.js). Distances in world
+  // units (the face fits radius 1), finger speeds in screen short sides per second.
+  impact: {
+    touch: {
+      throwSpeed: 1.2,  // a drag faster than this throws the face; slower ones turn the camera
+      fullSpeed: 5,     // a drag this fast throws at full strength
+      window: 0.06,     // seconds of finger movement the speed is measured over
+      repeat: 0.15,     // seconds between throws while the finger keeps going fast
+    },
+    body: {
+      stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
+      damping: 0.3,     // share of critical damping: low means more overshoot
+      push: 7,          // speed of a full-strength throw
+      depth: 0.6,       // how much of a throw goes into the background, against sideways
+      spin: 0.5,        // how much a throw off the centre of the face spins it
+      spinStiffness: 30, // spring that turns the head back upright
+      spinDamping: 0.3,
+      squash: 0.25,     // stretch along the motion at full speed (volume is kept)
+      maxOffset: 3,     // farthest the head may go from the middle
+      wallMargin: 0.5,  // the head bounces when its middle gets this close to a screen edge
+      wallBounce: 0.6,  // share of speed kept by a bounce off an edge
+    },
+    camera: {
+      follow: 0.5,      // share of the head's movement the camera follows
+      stiffness: 15,    // the camera's own, slower spring
+      damping: 0.6,
+      shake: 0.04,      // radians of shake at full trauma
+      shakeDecay: 1.5,  // trauma lost per second
+      roll: 0.3,        // share of the head's roll the camera rolls along
+    },
+  },
+
   expression: { blend: 0.25 }, // seconds for a plain change of expression
 
   // Webcam tracking (plugins/facetrack.js). map: { param: { lo, hi } } to retune.

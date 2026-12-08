@@ -1,6 +1,10 @@
 // Projection and orbit maths. No dependencies, no WebGL.
 // camera.lock(true) holds the front view at the last fitted distance: orbit and
 // zoom (and so drag, wheel and pinch) do nothing until lock(false).
+// camera.offset { yaw, pitch, roll, distance, target } is added on top of the
+// eased view every frame (follow and shake, plugins/impact.js); roll tips the
+// picture about the line of sight. All zero: the view is exactly as before.
+// camera.holdOrbit(true) makes one-finger drags stop turning the camera.
 // Matrices are column-major Float32Array(16), ready for gl.uniformMatrix4fv.
 
 const DEG = Math.PI / 180;
@@ -81,6 +85,10 @@ export function createCamera(options = {}) {
   const goal = { yaw, pitch, distance, target: [...target] };
   const current = { yaw, pitch, distance, target: [...target] };
 
+  // Added after easing, so a plugin can shake or follow without fighting it.
+  const offset = { yaw: 0, pitch: 0, roll: 0, distance: 0, target: [0, 0, 0] };
+  const up = [0, 1, 0];
+
   const view = new Float32Array(16);
   const projection = new Float32Array(16);
   const viewProjection = new Float32Array(16);
@@ -96,6 +104,7 @@ export function createCamera(options = {}) {
   }
 
   let locked = false;
+  let orbitHeld = false; // set by holdOrbit(): drags do not turn the camera
   let fitDistance = distance; // what fit() last set
 
   function orbit(dYaw, dPitch) {
@@ -132,14 +141,31 @@ export function createCamera(options = {}) {
     goal.distance = clamp(goal.distance, settings.minDistance, settings.maxDistance);
   }
 
+  const aim = [0, 0, 0];
+
   function rebuild() {
-    const cp = Math.cos(current.pitch);
-    position[0] = current.target[0] + current.distance * Math.sin(current.yaw) * cp;
-    position[1] = current.target[1] + current.distance * Math.sin(current.pitch);
-    position[2] = current.target[2] + current.distance * Math.cos(current.yaw) * cp;
+    const yaw = current.yaw + offset.yaw;
+    const pitch = current.pitch + offset.pitch;
+    const distance = current.distance + offset.distance;
+    for (let i = 0; i < 3; i++) aim[i] = current.target[i] + offset.target[i];
+    const cp = Math.cos(pitch);
+    position[0] = aim[0] + distance * Math.sin(yaw) * cp;
+    position[1] = aim[1] + distance * Math.sin(pitch);
+    position[2] = aim[2] + distance * Math.cos(yaw) * cp;
+
+    // Roll: tip the up direction about the line of sight.
+    let upVec = UP;
+    if (offset.roll !== 0) {
+      const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch);
+      const cr = Math.cos(offset.roll), sr = Math.sin(offset.roll);
+      up[0] = -sy * sp * cr + cy * sr;
+      up[1] = cp * cr;
+      up[2] = -cy * sp * cr - sy * sr;
+      upVec = up;
+    }
 
     const fovY = settings.fov * DEG;
-    lookAt(view, position, current.target, UP);
+    lookAt(view, position, aim, upVec);
     perspective(projection, fovY, width / height, settings.near, settings.far);
     multiply(viewProjection, projection, view);
     focal = height / (2 * Math.tan(fovY / 2));
@@ -210,7 +236,7 @@ export function createCamera(options = {}) {
       p.y = e.clientY;
 
       if (pointers.size === 1) {
-        orbit(-dx * rotateSpeed, dy * rotateSpeed); // the face follows the finger
+        if (!orbitHeld) orbit(-dx * rotateSpeed, dy * rotateSpeed); // the face follows the finger
       } else if (pointers.size === 2) {
         const d = spread();
         if (pinch > 0 && d > 0) zoom(pinch / d);
@@ -249,12 +275,14 @@ export function createCamera(options = {}) {
   rebuild(); // matrices are valid straight away
 
   return {
-    settings, goal, current,
+    settings, goal, current, offset,
     view, projection, viewProjection, position,
     get width() { return width; },
     get height() { return height; },
     get focal() { return focal; },
     get locked() { return locked; },
+    holdOrbit(on) { orbitHeld = !!on; },
+    get orbitHeld() { return orbitHeld; },
     resize, orbit, zoom, fit, lock, update, snap, project, attachPointer,
   };
 }

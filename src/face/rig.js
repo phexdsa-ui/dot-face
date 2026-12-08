@@ -5,6 +5,11 @@
 //   rig.pose(params)                          once per frame
 //   rig.placeAll(home, record, count)         once per frame
 //   rig.setOffset(fn | null)                  a person's shape; dots bound after it take it
+//   rig.setBody(body | null)                  moves the whole posed head as one body
+//
+// body: { matrix: 9 numbers, row by row (rotation and squash about the
+// origin), offset: [x, y, z] in world units }, applied after the head turn.
+// null (the default) leaves placeAll exactly as it was.
 //
 // jaw (optional, rig plan portion 4): { weight(dot) -> 0..1, hinge: { v, depth } }
 
@@ -39,10 +44,40 @@ export function createRig({
 
   const { NEUTRAL, JAW, MASK, DELTAS, SIZE } = RECORD;
 
+  // Body: the whole head thrown, spun and squashed (plugins/impact.js).
+  let body = null;
+  const C = new Float64Array(9); // body matrix times head turn
+  const t = new Float64Array(3); // where the neck pivot math leaves the offset
+
+  function setBody(next) {
+    body = next ?? null;
+  }
+
+  // home = B (neck + R (p - neck)) + offset = C p + t, with C = B R.
+  function composeBody(R, turned) {
+    const B = body.matrix;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        C[r * 3 + c] = turned
+          ? B[r * 3] * R[c] + B[r * 3 + 1] * R[3 + c] + B[r * 3 + 2] * R[6 + c]
+          : B[r * 3 + c];
+      }
+    }
+    // neck = (0, neckY, neckZ); t = B neck - C neck + offset
+    const o = body.offset;
+    for (let r = 0; r < 3; r++) {
+      const bn = B[r * 3 + 1] * neckY + B[r * 3 + 2] * neckZ;
+      const cn = C[r * 3 + 1] * neckY + C[r * 3 + 2] * neckZ;
+      t[r] = (turned ? bn - cn : 0) + o[r];
+    }
+  }
+
   // Fills home[0 .. count * 3) with the posed position of every dot.
   function placeAll(home, record, count) {
     const { weights, active, jawAngle, rotation: R, turned } = pose.state;
     const nActive = active.length;
+    const thrown = body !== null;
+    if (thrown) composeBody(R, turned);
 
     for (let i = 0, r = 0, o = 0; i < count; i++, r += SIZE, o += 3) {
       let x = record[r + NEUTRAL];
@@ -80,8 +115,15 @@ export function createRig({
         }
       }
 
-      // 3. Head: turn everything about the neck.
-      if (turned) {
+      // 3. Head: turn everything about the neck (and the body, if thrown).
+      if (thrown) {
+        const nx = C[0] * x + C[1] * y + C[2] * z + t[0];
+        const ny = C[3] * x + C[4] * y + C[5] * z + t[1];
+        const nz = C[6] * x + C[7] * y + C[8] * z + t[2];
+        x = nx;
+        y = ny;
+        z = nz;
+      } else if (turned) {
         const dy = y - neckY;
         const dz = z - neckZ;
         const nx = R[0] * x + R[1] * dy + R[2] * dz;
@@ -107,6 +149,8 @@ export function createRig({
     state: pose.state,
     surface,
     setOffset: surface.setOffset,
+    setBody,
+    get body() { return body; },
     slotsInUse: binder.slotsInUse,
     hasJaw: jaw !== null,
   };
