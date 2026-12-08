@@ -128,11 +128,35 @@ export const FACES = {
 
 export const FACE_IDS = Object.keys(FACES);
 
+// My face: one shape moulded in Dot sculpt (🗿 Shape, then ⭐), kept in
+// localStorage like the face choice, listed as ⭐ Mine after the built-in ones.
+const MINE_KEY = 'dotface:face:mine';
+export function defineMine(face) {
+  if (!face?.shift) {
+    delete FACES.mine;
+    if (FACE_IDS.includes('mine')) FACE_IDS.splice(FACE_IDS.indexOf('mine'), 1);
+    try { globalThis.localStorage?.removeItem(MINE_KEY); } catch { /* not kept */ }
+    return;
+  }
+  FACES.mine = { label: 'Mine', emoji: '⭐', shift: face.shift, ...(face.bands?.length ? { bands: face.bands } : {}) };
+  if (!FACE_IDS.includes('mine')) FACE_IDS.push('mine');
+  try { globalThis.localStorage?.setItem(MINE_KEY, JSON.stringify(FACES.mine)); } catch { /* not kept */ }
+}
+try {
+  const kept = JSON.parse(globalThis.localStorage?.getItem(MINE_KEY) ?? 'null');
+  if (kept?.shift) { FACES.mine = kept; FACE_IDS.push('mine'); }
+} catch { /* nothing kept */ }
+
 export function faceOffset(id, { reach }) {
   const face = FACES[id];
-  const shift = face?.shift ?? {};
-  const bands = face?.bands ?? [];
-  if (!face || (!Object.keys(shift).length && !bands.length)) return null;
+  if (!face) return null;
+  return shiftOffset(face.shift, face.bands, { reach });
+}
+
+// The same for any shift and bands (Dot sculpt's Shape mode moulds them).
+export function shiftOffset(shift = {}, bands = [], { reach }) {
+  if (!Object.keys(shift).length && !bands?.length) return null;
+  bands ??= [];
   const points = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
   const values = new Float32Array(ANCHORS.length * 3);
   ANCHORS.forEach((a, i) => {

@@ -110,7 +110,10 @@ import lipsync from './src/plugins/lipsync.js';
 import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
 import person from './src/plugins/person.js';
 import faces from './src/plugins/faces.js';
-import { FACES } from './src/face/faces.js';
+import { FACES, FACE_IDS, shiftOffset, defineMine } from './src/face/faces.js';
+import { SKIN } from './src/face/regions/names.js';
+import { LAYOUT } from './src/face/regions/layout.js';
+import { HEAD_FORM } from './src/face/rig/head.js';
 import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
@@ -368,6 +371,59 @@ function openSinger(overApps = false, what = '') {
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
 const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch, sculpt: createDotSculpt, copy: createCopyMe, sing: createSingOff };
+// Where points of the face map are on screen now (Dot sculpt's handles):
+// uvs [[u, v], ...] -> [{ x, y, depth }] in CSS px of the page, plus unit:
+// CSS px per head unit near the face. Placed by the rig like a dot there.
+const spotRecord = new Float32Array(rig.recordSize);
+const spotHome = new Float32Array(3);
+const spotOut = [0, 0, 0, 0];
+function locate(uvs) {
+  const box = canvas.getBoundingClientRect();
+  const kx = box.width / canvas.width, ky = box.height / canvas.height;
+  const toPage = (x, y, z) => (camera.project(spotOut, x, y, z)
+    ? { x: box.left + spotOut[0] * kx, y: box.top + spotOut[1] * ky, depth: spotOut[2] } : null);
+  const points = uvs.map(([u, v]) => {
+    rig.bind(spotRecord, 0, SKIN, u, v);
+    rig.placeAll(spotHome, spotRecord, 1);
+    return toPage(spotHome[0], spotHome[1], spotHome[2]);
+  });
+  const a = toPage(0, 0, 0), b = toPage(0, HEAD_FORM.scale * 0.1, 0);
+  points.unit = a && b ? Math.hypot(a.x - b.x, a.y - b.y) * 10 : 0;
+  return points;
+}
+// A shape moulded live (Dot sculpt's Shape mode): { shift, bands } as in
+// face/faces.js, or null for the face as it was. Dots move in place.
+// moved: face-map points [[u, v]...] that changed; only dots near them are
+// bound again, a slice of the slots each frame, so dragging stays smooth.
+const SHAPE_SLICE = 4000;
+let shapeJob = null; // { near, at, left }
+function shapeFace(face, moved = null) {
+  rig.setOffset(face ? shiftOffset(face.shift, face.bands, { reach: config.person.reach }) : (dots.person?.offset ?? dots.face));
+  if (!moved) { shapeJob = null; dots.rebind(); return; }
+  const points = [...(shapeJob?.near.points ?? []), ...moved]
+    .filter((p, i, all) => all.findIndex((q) => q[0] === p[0] && q[1] === p[1]) === i);
+  shapeJob = { near: { points, reach: config.person.reach, aspect: LAYOUT.aspect }, at: shapeJob?.at ?? 0, left: dots.capacity };
+}
+core.use({
+  name: 'shape-job',
+  update() {
+    if (!shapeJob) return;
+    const n = dots.capacity, job = shapeJob;
+    const to = Math.min(n, job.at + SHAPE_SLICE);
+    dots.rebind(job.near, job.at, to);
+    job.left -= to - job.at;
+    job.at = to % n;
+    if (job.left <= 0) shapeJob = null;
+  },
+});
+// Keep it as ⭐ Mine among the faces (You ring), and show it.
+function keepFace(face) {
+  defineMine(face);
+  shapeFace(null);
+  core.events.emit('face:set', { name: face ? 'mine' : 'neutral' });
+  return !!face;
+}
+
 // A game may hold face parameters over the moods (Dot sculpt); hits still show above it.
 const gameLayer = core.layers.add('game', { priority: 24, mode: 'override' });
 // A game may light up face parts (Dot sculpt: the part being moulded): the
@@ -451,6 +507,11 @@ function gameStart(name) {
       tint: tintParts, // (regionNames | null, [r, g, b]?)
       // Keep face parameters as ⭐ Mine in the Mood ring (Dot sculpt); null forgets it.
       keepMood: keepMine,
+      // Dot sculpt's handles and Shape mode (see locate, shapeFace, keepFace).
+      locate,
+      shape: shapeFace,
+      keepFace,
+      face: () => ({ name: state.face, ...(FACES[state.face] ?? {}), person: !!dots.person }),
       keptMood: () => (mine ? { ...mine } : null),
       // The camera face for a game (Copy me): false while the app asks for the camera.
       track(on) {
@@ -561,7 +622,7 @@ const RINGS = {
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
-  you: [
+  you: () => [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
     // The face: a built-in one (a tap on it also drops your own), or yours from the camera.
     ...Object.entries(FACES).map(([name, f]) => ({ icon: f.emoji, label: f.label,
