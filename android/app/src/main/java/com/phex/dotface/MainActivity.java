@@ -27,9 +27,11 @@ import android.widget.TextView;
 public class MainActivity extends Activity {
     /** Set by the overlay (Me in its menu): ask for the camera. */
     static final String EXTRA_ASK_CAMERA = "askCamera";
+    static final String EXTRA_ASK_MIC = "askMic";
     /** Set by the overlay (Settings in its menu): show the settings screen. */
     static final String EXTRA_SETTINGS = "settings";
     private static final int ASK_CAMERA = 2;
+    private static final int ASK_MIC = 3;
 
     private Prefs prefs;
     private TextView status;
@@ -44,7 +46,7 @@ public class MainActivity extends Activity {
         prefs = new Prefs(this);
         Intent in = getIntent();
         boolean settings = in != null && in.getBooleanExtra(EXTRA_SETTINGS, false);
-        boolean camera = in != null && in.getBooleanExtra(EXTRA_ASK_CAMERA, false);
+        boolean camera = in != null && (in.getBooleanExtra(EXTRA_ASK_CAMERA, false) || in.getBooleanExtra(EXTRA_ASK_MIC, false));
         if (settings || camera) {
             showSettings();
             askCamera(in);
@@ -57,7 +59,8 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent.getBooleanExtra(EXTRA_SETTINGS, false) || intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)) {
+        if (intent.getBooleanExtra(EXTRA_SETTINGS, false) || intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)
+                || intent.getBooleanExtra(EXTRA_ASK_MIC, false)) {
             launching = false;
             showSettings();
             askCamera(intent);
@@ -100,29 +103,37 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    /** Asks for the camera (Me) or the microphone (Mic) when the floater sent us for it. */
     private void askCamera(Intent intent) {
-        if (intent == null || !intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)) return;
+        if (intent == null) return;
+        boolean mic = intent.getBooleanExtra(EXTRA_ASK_MIC, false);
+        if (!mic && !intent.getBooleanExtra(EXTRA_ASK_CAMERA, false)) return;
         intent.removeExtra(EXTRA_ASK_CAMERA);
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            cameraReady();
+        intent.removeExtra(EXTRA_ASK_MIC);
+        String permission = mic ? Manifest.permission.RECORD_AUDIO : Manifest.permission.CAMERA;
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            ready(mic);
         } else {
-            requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA);
+            requestPermissions(new String[] { permission }, mic ? ASK_MIC : ASK_CAMERA);
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != ASK_CAMERA) return;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) cameraReady();
-        else status.setText("Without the camera the face can't copy yours. You can allow it later in Android's app settings.");
+        if (code != ASK_CAMERA && code != ASK_MIC) return;
+        boolean mic = code == ASK_MIC;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) ready(mic);
+        else status.setText(mic
+                ? "Without the microphone the mouth can't follow your voice. You can allow it later in Android's app settings."
+                : "Without the camera the face can't copy yours. You can allow it later in Android's app settings.");
     }
 
-    // The floating face may use the camera only if its service (re)starts
-    // while this screen is in front, so start it again now, then step aside.
-    private void cameraReady() {
+    // The floating face may use the camera or microphone only if its service
+    // (re)starts while this screen is in front, so start it again now, then step aside.
+    private void ready(boolean mic) {
         if (OverlayService.running) startForegroundService(new Intent(this, OverlayService.class));
-        status.setText("Camera allowed. Hold the face and tap Me.");
+        status.setText(mic ? "Microphone allowed. Hold the face and tap Action, then Mic." : "Camera allowed. Hold the face and tap Me.");
         status.postDelayed(this::finish, 900);
     }
 

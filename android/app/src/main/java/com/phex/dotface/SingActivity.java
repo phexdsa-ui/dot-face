@@ -88,6 +88,10 @@ public class SingActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return WebAssets.respond(SingActivity.this, request);
             }
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return WebAssets.openOutside(SingActivity.this, request); // links leave for the browser
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
@@ -147,18 +151,23 @@ public class SingActivity extends Activity {
 
     // ---------- camera ----------
 
-    /** Only the camera is given to the page, and only once Android allows it. */
+    /** Only the camera and the microphone (Sing with the mic) are given to the page,
+     *  and only once Android allows them. */
     private void cameraFor(PermissionRequest request) {
+        java.util.List<String> missing = new java.util.ArrayList<>();
         for (String r : request.getResources()) {
-            if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) { request.deny(); return; }
+            String p = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) ? Manifest.permission.CAMERA
+                    : PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) ? Manifest.permission.RECORD_AUDIO : null;
+            if (p == null) { request.deny(); return; }
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
         }
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        if (missing.isEmpty()) {
             request.grant(request.getResources());
             return;
         }
         if (waiting != null) waiting.deny();
         waiting = request;
-        requestPermissions(new String[] { Manifest.permission.CAMERA }, ASK_CAMERA);
+        requestPermissions(missing.toArray(new String[0]), ASK_CAMERA);
     }
 
     @Override
@@ -172,7 +181,9 @@ public class SingActivity extends Activity {
         if (code != ASK_CAMERA || waiting == null) return;
         PermissionRequest r = waiting;
         waiting = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) r.grant(r.getResources());
+        boolean all = results.length > 0;
+        for (int result : results) all &= result == PackageManager.PERMISSION_GRANTED;
+        if (all) r.grant(r.getResources());
         else r.deny();
     }
 

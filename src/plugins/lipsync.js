@@ -19,6 +19,12 @@
 //                                     its sound still plays through the speakers
 //   lipsync:attach { node }           follow any Web Audio node (not routed to
 //                                     the speakers; the caller does that)
+//   lipsync:mic    { on }             follow the microphone: the mouth moves with
+//                                     your own voice (sing or talk along). Never
+//                                     sent to the speakers. The microphone is
+//                                     let go on lipsync:mic { on: false }, on
+//                                     lipsync:stop and when something else is
+//                                     followed.
 //   lipsync:stop                      stop following; the mouth closes
 //   lipsync:volume { value }          0 to 1: the volume of what lipsync:play
 //                                     sends to the speakers (a gain node, as
@@ -28,11 +34,14 @@
 //                                     when sent before any play. Not applied to
 //                                     lipsync:attach nodes (the caller routes them).
 // Announcements (events it emits):
-//   lipsync:status { state, error }   state: listening, stopped, error
+//   lipsync:status { state, error, source }   state: listening, stopped, error;
+//                                     source 'mic' while the microphone is followed
 //
 // Options (defaults from config.voice): attack, release, gain, focus, range,
 // fall, floor, adapt, fftSize, and for tests readSpectra(): () => { mid, side, binHz } in dB,
-// or null, and audioContext: the context to use instead of a new AudioContext.
+// or null, audioContext: the context to use instead of a new AudioContext, and
+// openMic(): a promise of a MediaStream (default: getUserMedia, audio only, with
+// echo cancellation so a song from the speakers counts less).
 
 // ---------- spectrum -> features ----------
 
@@ -163,6 +172,7 @@ export default {
 
     ctx.events.on('lipsync:play', (e = {}) => this.play(e.element, e.vocals));
     ctx.events.on('lipsync:attach', (e = {}) => this.attach(e.node));
+    ctx.events.on('lipsync:mic', (e = {}) => (e.on === false ? this.micOff() : this.mic()));
     ctx.events.on('lipsync:stop', () => this.stop());
     ctx.events.on('lipsync:volume', (e = {}) => this.setVolume(e.value));
   },
@@ -175,7 +185,44 @@ export default {
 
   status(state, error) {
     this.state = state;
-    this.ctx.events.emit('lipsync:status', { state, error });
+    const source = state === 'listening' && this.micStream ? 'mic' : undefined;
+    this.ctx.events.emit('lipsync:status', source ? { state, error, source } : { state, error });
+  },
+
+  // Follows the microphone (your own voice). The voice alone: no centre trick.
+  async mic() {
+    if (this.micStream || this.micOpening) return;
+    this.micOpening = true;
+    try {
+      const open = this.ctx.options.openMic ?? (() => navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      }));
+      const stream = await open();
+      const context = this.audioContext ??= this.ctx.options.audioContext ?? new AudioContext();
+      context.resume?.()?.catch?.(() => {});
+      const source = context.createMediaStreamSource(stream);
+      this.detach(); // whatever was followed before
+      this.micStream = stream;
+      this.attach(source, { clean: true });
+    } catch (err) {
+      console.error('[dotface] lipsync could not open the microphone', err);
+      this.status('error', err);
+    } finally {
+      this.micOpening = false;
+    }
+  },
+
+  micOff() {
+    if (!this.micStream) return;
+    this.stop();
+  },
+
+  // Lets go of the microphone, if it is open.
+  closeMic() {
+    const stream = this.micStream;
+    if (!stream) return;
+    this.micStream = null;
+    for (const track of stream.getTracks?.() ?? []) track.stop();
   },
 
   // Follows a media element. Its sound is routed through Web Audio to the
@@ -185,6 +232,7 @@ export default {
   // example from src/audio/split.js), the mouth follows that instead: it is
   // kept in step with the element and analysed, but never heard.
   play(element, vocals = null) {
+    this.closeMic();
     try {
       if (!element) throw new Error('lipsync:play needs { element }');
       const context = this.audioContext ??= this.ctx.options.audioContext ?? new AudioContext();
@@ -265,6 +313,7 @@ export default {
   detach() {
     const g = this.graph;
     if (!g) return;
+    if (this.micStream && g.node.mediaStream !== this.micStream) this.closeMic(); // something else replaces the mic
     this.graph = null;
     g.unfollow?.();
     try {
@@ -277,6 +326,7 @@ export default {
 
   stop() {
     this.detach();
+    this.closeMic();
     this.readSpectra = null;
     for (const key of KEYS) this.target[key] = 0;
     if (this.state !== 'stopped') this.status('stopped');

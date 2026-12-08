@@ -43,6 +43,7 @@ export const MENU_ICONS = {
   // the library: books on a shelf
   library: 'M4 4.5v15M8 4.5v15M12 6l3.5-1 3.5 14.5-3.5 1ZM3 19.5h18',
   // the Music tab: two beamed notes
+  mic: 'M9 6.5a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7',
   music: 'M9 17.5V6l11-2v11.5M9 9.5l11-2' + circle(6.5, 17.5, 2.5) + circle(17.5, 15.5, 2.5),
 
   // Look

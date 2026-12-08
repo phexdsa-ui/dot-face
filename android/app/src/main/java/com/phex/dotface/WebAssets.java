@@ -1,12 +1,15 @@
 package com.phex.dotface;
 
 import android.content.ContentUris;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,6 +45,25 @@ final class WebAssets {
             "wikimedia.org", "freesound.org", "wikipedia.org");
 
     private WebAssets() { }
+
+    /**
+     * Keeps the app's WebViews on the app's own pages: a link to anywhere
+     * else (a song's page, a licence, from the Library or the speech bubble)
+     * opens in the phone's browser instead of replacing the page, which
+     * left the app with no way back. For shouldOverrideUrlLoading.
+     */
+    static boolean openOutside(Context c, WebResourceRequest request) {
+        Uri url = request.getUrl();
+        if (HOST.equals(url.getHost())) return false;
+        String scheme = url.getScheme();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) return true; // nothing else is followed
+        try {
+            c.startActivity(new Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(c, "No browser to open " + url.getHost(), Toast.LENGTH_LONG).show();
+        }
+        return true;
+    }
 
     /** The answer for a request to the app's files, or null to let the WebView fetch it from the web. */
     static WebResourceResponse respond(Context c, WebResourceRequest request) {

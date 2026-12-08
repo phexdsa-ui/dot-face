@@ -32,7 +32,7 @@ import { createConfig } from '../src/config.js';
 import { SURFACE } from '../src/face/rig/surface.js';
 import { fitAnchors } from '../src/face/person/fit.js';
 import { bakeColors } from '../src/face/person/bake.js';
-import { createPerson } from '../src/face/person/person.js';
+import { createPerson, restorePerson } from '../src/face/person/person.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
 import { FEATURE_ID, LAYOUT, neutralUV } from '../src/face/regions.js';
 import { createCore } from '../src/core/core.js';
@@ -634,6 +634,54 @@ check('shape: ...and a reset through the field is exact', probe() === x0);
   rigC.setOffset(eyeMove.offset);
   coreC.events.emit('person:changed', { person: eyeMove });
   check('shape: camview rebinds its eye points on person:changed', Math.abs(view.eyeRecords[1] - y0) > 1e-3);
+}
+
+// ---- a person kept between visits (person plugin, keep: true)
+{
+  const back = restorePerson(JSON.parse(JSON.stringify({ ...person7.saved, color: { ...person7.saved.color, map: Array.from(person7.saved.color.map) } })), config);
+  const a = [0, 0, 0], b = [0, 0, 0], ca = [0, 0, 0], cb = [0, 0, 0];
+  let same = !!back;
+  for (const [u, v] of [[side.u, side.v], [0, 0], [0.3, -0.4], [-0.6, 0.5]]) {
+    if (!back) break;
+    person7.offset(a, u, v); back.offset(b, u, v);
+    person7.colorAt(ca, u, v); back.colorAt(cb, u, v);
+    same &&= a.every((x, k) => near(x, b[k], 1e-6)) && ca.every((x, k) => near(x, cb[k], 1e-6));
+  }
+  check('keep: restorePerson(saved) gives the same shape and colours', same);
+  check('keep: the saved data holds no picture', !JSON.stringify(Object.keys(person7.saved)).includes('image'));
+  check('keep: restorePerson refuses data that does not fit', restorePerson({ uncut: [1, 2], color: null }, config) === null && restorePerson(null, config) === null);
+
+  // Through the plugin: a set person is saved, a new page gets it back, a reset forgets it.
+  const store = new Map();
+  const fakeStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: fakeStorage, configurable: true });
+  try {
+    const page = () => {
+      const c = createCore({ config: createConfig({ seed: 9 }), schema: PARAMS });
+      const r = createRig();
+      const f = createField({ config: c.ctx.config, rig: r, rng: c.rng.fork('dots') });
+      c.provide('rig', r).provide('dots', f).use(person, { keep: true });
+      const said = [];
+      c.events.on('person:status', (e) => said.push(e.state));
+      return { c, f, said };
+    };
+    const one = page();
+    one.c.events.emit('person:set', { landmarks: avg(only(side, [0.03, 0, 0])), image: pic });
+    const size = store.get('dotface:person')?.length ?? 0;
+    check(`keep: a set person is saved (${(size / 1024).toFixed(0)} kB)`, one.f.person && size > 1000 && size < 80000);
+    const two = page();
+    two.c.tick(1 / 60);
+    const p2 = [0, 0, 0], p1 = [0, 0, 0];
+    check('keep: the next page has the person back, status set',
+      two.f.person != null && two.said.at(-1) === 'set' && near(two.f.person.offset(p2, side.u, side.v)[0], one.f.person.offset(p1, side.u, side.v)[0], 1e-6));
+    two.c.events.emit('person:reset');
+    const three = page();
+    three.c.tick(1 / 60);
+    check('keep: after a reset the next page starts without a person', !store.has('dotface:person') && three.f.person === null);
+  } finally {
+    if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage;
+  }
 }
 
 // ---- colour schemes

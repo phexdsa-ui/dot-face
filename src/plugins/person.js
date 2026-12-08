@@ -29,12 +29,41 @@
 //                        when the video has no size (default: draws the video
 //                        to a scratch canvas)
 //           debug        true: announce person:picture (default false)
+//           keep         true: the person outlives the page. A set person is
+//                        saved in localStorage (no picture: the anchor shifts
+//                        and the colour map, about 40 kB), comes back on the
+//                        next visit (status set, person:changed) and a reset
+//                        forgets it. Pages sharing an origin share it (the
+//                        Android app's floater and singer). Default false.
 //
 // The picture stays on the device. The scratch canvas is cleared after each
 // grab and the picture is dropped after the try; only the colour map built
 // from it is kept. With debug, person:picture hands it to the page once.
 
-import { createPerson } from '../face/person/person.js';
+import { createPerson, restorePerson } from '../face/person/person.js';
+
+const KEY = 'dotface:person';
+
+// The saved data with the colour map as bytes in base64 (0..1 -> 0..255).
+function pack(saved) {
+  const { size, gain, map } = saved.color;
+  const bytes = new Uint8Array(map.length);
+  for (let i = 0; i < map.length; i++) bytes[i] = Math.round(Math.min(1, Math.max(0, map[i])) * 255);
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return JSON.stringify({ v: 1, uncut: saved.uncut, color: { size, gain, map: btoa(text) } });
+}
+
+function unpack(text) {
+  const o = JSON.parse(text);
+  if (o?.v !== 1) return null;
+  const raw = atob(o.color.map);
+  const map = new Float32Array(raw.length);
+  for (let i = 0; i < raw.length; i++) map[i] = raw.charCodeAt(i) / 255;
+  return { uncut: o.uncut, color: { size: o.color.size, gain: o.color.gain, map } };
+}
+
+const storage = () => { try { return globalThis.localStorage ?? null; } catch { return null; } };
 
 // The current video frame as ImageData.
 function grabFrame(video) {
@@ -56,6 +85,8 @@ export default {
     this.ctx = ctx;
     this.grab = ctx.options.grab ?? grabFrame;
     this.debug = ctx.options.debug === true;
+    this.keep = ctx.options.keep === true;
+    this.restoring = this.keep; // on the first update, so the page listens already
     this.state = 'none';
     this.camera = 'stopped';
     this.capture = null; // { left, reason, before } while waiting for a usable frame
@@ -88,6 +119,7 @@ export default {
     this.state = 'set';
     this.capture = null;
     this.ctx.events.emit('person:changed', { person: made.person });
+    this.save(made.person);
     if (this.debug) this.ctx.events.emit('person:picture', { image, landmarks, mirror });
     this.say('set');
     return true;
@@ -114,7 +146,29 @@ export default {
     this.ctx.dots.setPerson(null);
     this.state = 'none';
     this.ctx.events.emit('person:changed', { person: null });
+    if (this.keep) { try { storage()?.removeItem(KEY); } catch { /* nothing kept */ } }
     this.say('none');
+  },
+
+  save(made) {
+    if (!this.keep || !made.saved) return;
+    try { storage()?.setItem(KEY, pack(made.saved)); } catch (err) { console.warn('[dotface] person not kept:', err); }
+  },
+
+  // The person from the last visit, if one was kept and none is set yet.
+  restore() {
+    this.restoring = false;
+    if (this.state !== 'none') return;
+    let made = null;
+    try {
+      const text = storage()?.getItem(KEY);
+      if (text) made = restorePerson(unpack(text), this.ctx.config);
+    } catch (err) { console.warn('[dotface] kept person unreadable:', err); }
+    if (!made) return;
+    this.ctx.dots.setPerson(made);
+    this.state = 'set';
+    this.ctx.events.emit('person:changed', { person: made });
+    this.say('set');
   },
 
   // Ends a waiting capture: back to the state from before, with the reason.
@@ -128,6 +182,7 @@ export default {
 
   // The retry clock.
   update(dt) {
+    if (this.restoring) this.restore();
     const c = this.capture;
     if (!c) return;
     c.left -= dt;
