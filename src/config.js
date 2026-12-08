@@ -114,13 +114,18 @@ export const DEFAULTS = {
       fullSpeed: 5,     // a drag this fast throws at full strength
       window: 0.06,     // seconds of finger movement the speed is measured over
       repeat: 0.15,     // seconds between throws while the finger keeps going fast
+      tapStrength: 0.7, // how hard a touch hits the face
       holdTime: 0.2,    // a finger kept this still for this long presses a dent (poke)
       holdSlop: 0.02,   // how far, in short sides, a still finger may wander
     },
     body: {
       stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
       damping: 0.3,     // share of critical damping: low means more overshoot
-      push: 7,          // speed of a full-strength throw
+      tapPush: 3,       // speed a full-strength tap pushes the face back into the screen
+      tapSpin: 3,       // a tap off the middle turns the face this much more than a drag would
+      reach: 1.1,       // a tap counts within this many head radii of the head's middle
+      push: 7,          // speed of a full-strength drag throw, before drag
+      drag: 0.35,       // share of push a drag gives: drags only nudge, the tap is the hit
       depth: 0.6,       // how much of a throw goes into the background, against sideways
       spin: 0.5,        // how much a throw off the centre of the face spins it
       spinStiffness: 30, // spring that turns the head back upright

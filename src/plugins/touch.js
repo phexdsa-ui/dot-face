@@ -2,6 +2,7 @@
 // camera (camera.attachPointer), two fingers still zoom.
 //
 // Announcements (events it emits):
+//   touch:kick  { u, v, tap: true, strength }   a finger touching down hits the face
 //   touch:kick  { u, v, vx, vy, strength, first }
 //               u, v: finger on the canvas, 0..1 from the top left
 //               vx, vy: finger speed in screen short sides per second (+y down)
@@ -111,6 +112,13 @@ export default {
       this.tracker.down(e.pointerId, x, y, e.timeStamp / 1000);
       const cam = ctx.camera;
       if (this.tracker.fingers === 1 && cam) this.goal = { yaw: cam.goal.yaw, pitch: cam.goal.pitch };
+      if (this.tracker.fingers === 1) {
+        ctx.events.emit('touch:kick', {
+          u: (x * unit()) / Math.max(1, el.clientWidth),
+          v: (y * unit()) / Math.max(1, el.clientHeight),
+          vx: 0, vy: 0, tap: true, strength: ctx.config.impact?.touch?.tapStrength ?? 0.7,
+        });
+      }
     };
     this.move = (e) => {
       const [x, y] = place(e);
