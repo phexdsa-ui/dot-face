@@ -189,14 +189,14 @@ function fakeWeb(log) {
   check('Close hides the screen', !panel.opened);
 
   const saved = [];
-  const keeper = createLibraryPanel({ library: lib, onPick: async () => {}, onSave: async (t) => { saved.push(t); return 'Music/Dot face/x.mp3'; } });
+  const keeper = createLibraryPanel({ library: lib, onPick: async () => {}, onSave: async (t) => { saved.push(t); return 'Music/Pointella/x.mp3'; } });
   keeper.open('music');
   await tick(); await tick();
   const saveButton = keeper.el.querySelector('.lib-save');
   saveButton?.click();
   await tick(); await tick();
   check('⬇ saves the song, says where, and marks it done', saved.length === 1 && saved[0].title === 'Morning Song'
-    && /saved "Morning Song" to Music\/Dot face/.test(keeper.el.querySelector('.lib-note').textContent) && saveButton.textContent === '✓');
+    && /saved "Morning Song" to Music\/Pointella/.test(keeper.el.querySelector('.lib-note').textContent) && saveButton.textContent === '✓');
   check('without onSave there is no ⬇', !panel.el.querySelector('.lib-save'));
   // ✂: a progress bar and ✕ in the row, the row locked, the screen stays open.
   const splits = [];

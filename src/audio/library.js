@@ -14,7 +14,7 @@
 //            in the app): the singing voice alone, no Split voice needed.
 //   archive  Internet Archive items that carry a Creative Commons licence
 //            or public domain mark.
-//   samples  the songs that come with Dot face (media/samples.js), given
+//   samples  the songs that come with Pointella (media/samples.js), given
 //            as createLibrary({ samples }); they work offline
 //   phone    the phone's own songs: in the Android app the list Android
 //            keeps (window.AndroidSing.songs()), in a browser picked files.
@@ -33,7 +33,7 @@
 // the app (app.net), which reads any site.
 
 export const SOURCES = [
-  { id: 'samples', label: 'Built in', about: 'Songs that come with Dot face: they play without the internet' },
+  { id: 'samples', label: 'Built in', about: 'Songs that come with Pointella: they play without the internet' },
   { id: 'music', label: 'Free music', about: 'Creative Commons songs from Jamendo, ccMixter, Wikimedia and more (Openverse)' },
   { id: 'vocals', label: 'Vocals', about: 'A cappella singing: the mouth follows it without Split voice' },
   { id: 'archive', label: 'Archive', about: 'Openly licensed and public domain recordings at the Internet Archive' },
@@ -180,7 +180,7 @@ export function fromSamples(list) {
     vocals: s.vocals ?? null,
     page: s.page ?? '',
     licence: licence(s.licence ?? ''),
-    via: 'Dot face',
+    via: 'Pointella',
     voiceOnly: false,
   }));
 }

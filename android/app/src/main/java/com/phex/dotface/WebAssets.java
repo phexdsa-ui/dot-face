@@ -174,7 +174,7 @@ final class WebAssets {
         con.setInstanceFollowRedirects(false);
         con.setConnectTimeout(15000);
         con.setReadTimeout(30000);
-        con.setRequestProperty("User-Agent", "DotFace/1 (Android)");
+        con.setRequestProperty("User-Agent", "Pointella/1 (Android)");
         if (range != null) con.setRequestProperty("Range", range);
         int code = con.getResponseCode();
         String next = con.getHeaderField("Location");

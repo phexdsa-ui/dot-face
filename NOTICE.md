@@ -1,6 +1,6 @@
 # Notice: what the MIT licence covers, and what it does not
 
-Dot Face: concept and design by Phex, built with AI assistance.
+Pointella (formerly Dot Face): concept and design by Phex, built with AI assistance.
 Copyright (c) 2026 Phex.
 
 This repository has two parts with different terms. Every file falls in
@@ -13,13 +13,14 @@ other program and build files) is under the [MIT licence](LICENSE), except
 the files listed in part 2. You may use, change and share it, also in your
 own projects and commercially, as long as you keep the copyright notice.
 
-## 2. The Dot Face identity: all rights reserved
+## 2. The Pointella identity: all rights reserved
 
 These are **not** covered by the MIT licence. All rights reserved by Phex:
 
 | What | Where |
 | --- | --- |
-| The name "Dot Face" (also written "dot-face" or "Dot face") as the name of an app, site or product | everywhere |
+| The name "Pointella" as the name of an app, site or product | everywhere |
+| The former name "Dot Face" (also written "dot-face" or "Dot face") as the name of an app, site or product | everywhere |
 | The app icon | `android/app/src/main/res/drawable/ic_face.xml` |
 | The start page thumbnails | `thumbs/` |
 | Images, screenshots, recordings and clips of the face published by Phex, including the artwork of the site phexdsa-ui.github.io | wherever Phex publishes them |
@@ -33,10 +34,10 @@ What this means in practice:
 - You can build your own project from this code. Give it your own name and
   your own icon, and remove or replace `thumbs/` and
   `ic_face.xml` before you publish it.
-- You may say that your project is "based on Dot Face by Phex" and link to
+- You may say that your project is "based on Pointella by Phex" and link to
   this repository. That is a credit, not use of the name for your product.
 - Pictures and videos that you make yourself by running the code are yours.
-  Do not present them, or your project, as Dot Face or as made by Phex.
+  Do not present them, or your project, as Pointella or Dot Face, or as made by Phex.
 
 ## 3. Third-party material: its own terms
 

@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
         col.setPadding(dp(24), dp(32), dp(24), dp(24));
         col.setBackgroundColor(Color.rgb(8, 12, 22));
 
-        TextView title = text("Dot face", 26);
+        TextView title = text("Pointella", 26);
         col.addView(title);
         TextView about = text("Floats the dot face over your other apps. Drag it to move it, "
                 + "pinch it to resize it, tap the face and it reacts. Hold it for the menu. "
@@ -255,7 +255,7 @@ public class MainActivity extends Activity {
             status.setText("The face is floating.");
             toggle.setText("Close the face");
         } else if (!allowed) {
-            status.setText("First allow Dot face to \"display over other apps\". The button opens that setting; come back here after.");
+            status.setText("First allow Pointella to \"display over other apps\". The button opens that setting; come back here after.");
             toggle.setText("Allow and start");
         } else {
             status.setText("Ready.");
