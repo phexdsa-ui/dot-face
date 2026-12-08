@@ -85,6 +85,10 @@ final class SingerOverlay {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return WebAssets.respond(context, request);
             }
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return WebAssets.openOutside(context, request); // links leave for the browser
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
