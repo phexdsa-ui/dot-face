@@ -1,9 +1,20 @@
-// Herd Guard: cows graze in the middle of a meadow and lumberjacks walk in
-// from the edges to throw axes at them. The dot face is the guard: pull back
+// Herd Guard: cows graze in a fenced pen in the middle of a meadow, and
+// lumberjacks come out of the woods at the border. Each walks to a tree stump
+// of his wood and only throws his axes from there. The dot face is the guard: pull back
 // anywhere (like a slingshot, as in Pool) and let go to fling it. It bowls
 // lumberjacks over and knocks flying axes away; a knocked-away axe that hits
 // a lumberjack bowls him over too (a trick shot). A cow hit by an axe runs
 // off the meadow, and with the last cow gone the game is over.
+//
+// Woods: wave 1 has two (left, right), wave 2 adds two at the bottom, wave 4
+// one at the top. Each wood has two stumps; a lumberjack waits in the trees
+// until one is free, and walks back to it after a bump.
+//
+// Stampede: bowling lumberjacks over (+12), knocking axes away (+8), a trick
+// shot (+15) and a lost cow (+20, the herd gets angry) fill the meter. Full,
+// the STAMPEDE! button lets the herd loose: the fence breaks, the cows charge
+// the nearest lumberjacks and trample them (200 each, axes can't stop a
+// charging cow), and after 7 seconds they go back in and the fence is mended.
 //
 // Waves: each brings more lumberjacks, faster, with shorter wind-ups; from
 // wave 3 some wear hard hats and take two hits. A cleared wave pays 25 per
@@ -18,7 +29,7 @@
 // act:    { mood(name, intensity, seconds), bump(side, strength) } from overlay.html
 // events: { exit() }
 //
-// The cows and lumberjacks are drawn here in dots (stippled sprites); their
+// The cows, lumberjacks, woods and fence are drawn here in dots (stippled sprites); their
 // look is Pointella identity art (NOTICE.md), the code is MIT.
 
 import { createKit, DISPLAY, TEXT } from './kit.js';
@@ -82,6 +93,23 @@ function drawAxe(g, len, angle, x, y) {
   g.lineTo(-len * 0.04, len * 0.95); g.closePath(); g.fill();
   g.fillStyle = '#eef3f7'; g.fillRect(len * 0.34, len * 0.64, len * 0.07, len * 0.36);
   g.restore();
+}
+
+// A tree of the woods at the border: trunk and a round crown.
+function drawTree(g, w, h, hue) {
+  rect(g, 0.44 * w, 0.55 * h, 0.12 * w, 0.42 * h, '#6b4423');
+  ell(g, 0.5 * w, 0.4 * h, 0.42 * w, 0.36 * h, `hsl(${hue}, 45%, 26%)`);
+  ell(g, 0.38 * w, 0.3 * h, 0.26 * w, 0.22 * h, `hsl(${hue}, 45%, 34%)`);
+  ell(g, 0.64 * w, 0.42 * h, 0.22 * w, 0.2 * h, `hsl(${hue}, 40%, 30%)`);
+  ell(g, 0.5 * w, 0.18 * h, 0.2 * w, 0.14 * h, `hsl(${hue}, 50%, 40%)`);
+}
+
+// The stump a lumberjack throws from: rings and bark.
+function drawStump(g, x, y, r) {
+  ell(g, x, y + r * 0.35, r * 1.05, r * 0.6, '#5a3a1e');
+  ell(g, x, y, r, r * 0.55, '#c99a5e');
+  g.strokeStyle = '#8a6236'; g.lineWidth = 1;
+  for (const k of [0.65, 0.35]) { g.beginPath(); g.ellipse(x, y, r * k, r * 0.55 * k, 0, 0, Math.PI * 2); g.stroke(); }
 }
 
 // A lumberjack facing right. frame: 0, 1 walking (axe at his side); 'aim'
@@ -183,6 +211,7 @@ function makeSprites(cowH, jackH, dpr) {
     return cache.get(key);
   };
   return {
+    tree: (hue) => get(`tree:${hue}`, cowH * 1.3, cowH * 1.6, (g, w, h) => drawTree(g, w, h, hue), cowH / 22),
     cow: (frame) => get(`cow:${frame}`, cowH * 1.5, cowH, (g, w, h) => drawCow(g, w, h, frame), cowH / 26),
     jack: (frame, hat) => get(`jack:${frame}:${hat}`, jackH * 0.9, jackH, (g, w, h) => drawJack(g, w, h, frame, hat), jackH / 30),
   };
@@ -217,6 +246,11 @@ function addStyle() {
     .hg-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 380px; }
     .hg-chip { font: 600 13px ${TEXT}; color: #f3fbe9; padding: 7px 12px; border-radius: 16px;
       background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); white-space: nowrap; }
+    .hg-stampede { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6;
+      font: 22px ${DISPLAY}; padding: 14px 26px; border: 0; border-radius: 30px; color: #2a0d00;
+      background: linear-gradient(90deg, #ffd166, #ff7b3a 55%, #ff3b3b); box-shadow: 0 6px 24px rgba(255, 90, 40, 0.6);
+      animation: hg-shake 0.5s ease-in-out infinite; white-space: nowrap; }
+    @keyframes hg-shake { 0%, 100% { transform: translateX(-50%) rotate(-2deg) scale(1); } 50% { transform: translateX(-50%) rotate(2deg) scale(1.07); } }
     .dfg-screen.hg-start .dfg-play { background: linear-gradient(90deg, #ffd166, #ff9f43 50%, #ff6b4a);
       box-shadow: 0 6px 22px rgba(255, 140, 60, 0.5); animation: hg-pulse 1.2s ease-in-out infinite; }
     @keyframes hg-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
@@ -232,11 +266,21 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
   const hint = kit.label();
   const hud = kit.hud({
     icon: '🐄', title: 'Herd Guard',
-    stats: [['score', 'Score'], ['wave', 'Wave'], ['herd', 'Herd']],
+    stats: [['score', 'Score'], ['wave', 'Wave'], ['herd', 'Herd'], ['rage', 'Stampede']],
     buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
   });
 
+  // The stampede button, shown when the meter is full.
+  const stampBtn = kit.add(document.createElement('button'));
+  stampBtn.className = 'hg-stampede';
+  stampBtn.textContent = '🐂 STAMPEDE!';
+  stampBtn.style.display = 'none';
+  stampBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  stampBtn.addEventListener('pointerup', (e) => { e.stopPropagation(); startStampede(); });
+
   let W = 0, H = 0, U = 1, TOP = 52;
+  let woods = [], pen = { x0: 0, x1: 0, y0: 0, y1: 0 };
+  let meter = 0, stampede = null, shownRage = '';
   let FR = 30, CR = 22, JR = 20, AR = 12; // hit radii: face, cow, lumberjack, axe
   let sprites = null, bg = null;
   const fc = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -254,10 +298,12 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     canvas.fit();
     FR = U * 0.075; CR = U * 0.06; JR = U * 0.055; AR = U * 0.03;
     sprites = makeSprites(U * 0.12, U * 0.15, canvas.dpr);
+    layout();
     bg = meadow();
     if (ow && oh && (ow !== W || oh !== H)) { // the phone turned: keep everything in place
       const kx = W / ow, ky = H / oh;
       for (const o of [fc, ...cows, ...jacks, ...axes]) { o.x *= kx; o.y *= ky; }
+      for (const c of cows) if (c.home) { c.home.x *= kx; c.home.y *= ky; }
     }
   }
 
@@ -290,13 +336,56 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     glow.addColorStop(0, 'rgba(150, 220, 110, 0.25)');
     glow.addColorStop(1, 'rgba(150, 220, 110, 0)');
     m.fillStyle = glow; m.fillRect(0, 0, W, H);
+    // A worn path from each wood to its stumps, the stumps, then the trees.
+    for (const w of woods) {
+      m.strokeStyle = 'rgba(120, 90, 50, 0.35)'; m.lineWidth = JR * 0.9; m.lineCap = 'round';
+      for (const st of w.stumps) { m.beginPath(); m.moveTo(w.x, w.y); m.lineTo(st.x, st.y); m.stroke(); }
+    }
+    for (const w of woods) for (const st of w.stumps) drawStump(m, st.x, st.y + JR * 0.9, JR * 0.55);
+    for (const w of woods) {
+      const px = -w.ny, py = w.nx; // along the border
+      const trees = [[-1.5, 0.1], [-0.6, -0.15], [0.4, 0.05], [1.3, -0.1], [-0.1, 0.45], [0.9, 0.5], [-1.0, 0.55]];
+      for (const [a, b] of trees) {
+        const x = w.x + px * a * U * 0.1 + w.nx * (b - 0.2) * U * 0.1, y = w.y + py * a * U * 0.1 + w.ny * (b - 0.2) * U * 0.1;
+        const sp = sprites.tree(110 + Math.round((a * 37 + b * 11) % 30));
+        m.drawImage(sp.img, x - sp.w / 2, y - sp.h * 0.7, sp.w, sp.h);
+      }
+      // A log pile by the way out.
+      for (let k = 0; k < 3; k++) {
+        const lx = w.x + w.nx * U * 0.03 + px * U * 0.09, ly = w.y + w.ny * U * 0.03 + py * U * 0.09;
+        ell(m, lx + (k - 1) * JR * 0.5, ly - (k === 1 ? JR * 0.3 : 0), JR * 0.28, JR * 0.28, '#7a4b25');
+        ell(m, lx + (k - 1) * JR * 0.5, ly - (k === 1 ? JR * 0.3 : 0), JR * 0.17, JR * 0.17, '#d6a868');
+      }
+    }
     return c;
   }
 
   const pasture = () => {
     const fh = H - TOP;
-    return { x0: W * 0.24, x1: W * 0.76, y0: TOP + fh * 0.3, y1: TOP + fh * 0.68 };
+    return { x0: W * 0.36, x1: W * 0.64, y0: TOP + fh * 0.36, y1: TOP + fh * 0.62 };
   };
+  // The pen around the pasture, and the woods with their stumps. A stump
+  // stands between its wood and the pen, outside the fence.
+  function layout() {
+    const p = pasture(), m = CR * 1.25;
+    pen = { x0: p.x0 - m, x1: p.x1 + m, y0: p.y0 - m, y1: p.y1 + m };
+    const mid = TOP + (H - TOP) * 0.5, cx = (pen.x0 + pen.x1) / 2, cy = (pen.y0 + pen.y1) / 2;
+    const at = [
+      { x: 0, y: mid, from: 1 }, { x: W, y: mid, from: 1 },
+      { x: W * 0.22, y: H, from: 2 }, { x: W * 0.78, y: H, from: 2 },
+      { x: W * 0.5, y: TOP + U * 0.03, from: 4 },
+    ];
+    woods = at.map((w, i) => {
+      const dx = cx - w.x, dy = cy - w.y, d = Math.hypot(dx, dy) || 1, nx = dx / d, ny = dy / d;
+      // How far towards the pen the stumps can go and stay outside the fence.
+      const gap = Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? pen.x0 - w.x : w.x - pen.x1) / Math.abs(nx) : (ny > 0 ? pen.y0 - w.y : w.y - pen.y1) / Math.abs(ny);
+      const reach = Math.max(JR * 1.6, Math.min(U * 0.22, gap - JR * 1.4));
+      const spread = U * 0.09;
+      const stumps = [-1, 1].map((sgn) => ({ x: w.x + nx * reach - ny * spread * sgn, y: w.y + ny * reach + nx * spread * sgn, jack: null }));
+      return { ...w, i, nx, ny, stumps, door: { x: w.x + nx * JR * 0.6, y: w.y + ny * JR * 0.6 } };
+    });
+  }
+  const openWoods = () => woods.filter((w) => wave >= w.from);
   const spot = () => { const p = pasture(); return { x: p.x0 + rng() * (p.x1 - p.x0), y: p.y0 + rng() * (p.y1 - p.y0) }; };
   const liveCows = () => cows.filter((c) => !c.lost);
   const activeJacks = () => jacks.filter((j) => j.state !== 'down');
@@ -315,6 +404,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
       cows.push(newCow(s.x, s.y));
     }
     Object.assign(fc, { x: W / 2, y: TOP + (H - TOP) * 0.86, vx: 0, vy: 0 });
+    meter = 0; stampede = null; for (const w of woods) for (const st of w.stumps) st.jack = null;
     score = 0; knocked = 0; blocked = 0; combo = 0; bestCombo = 0; flings = 0; t = 0; over = false; aim = null;
     hint.style.top = `${TOP + 14}px`;
     hint.textContent = 'Pull back anywhere, let go to fling the face';
@@ -328,19 +418,24 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     spawned = 0;
     spawnAt = t + 2;
     phase = 'fight';
-    banner = { text: `Wave ${n}`, sub: n === 1 ? 'Here come the lumberjacks!' : n === 3 ? 'Hard hats take two hits' : '', until: t + 2 };
+    const subs = { 1: 'They come out of the woods', 2: 'More woods open at the bottom', 3: 'Hard hats take two hits', 4: 'And now the woods up top' };
+    banner = { text: `Wave ${n}`, sub: subs[n] ?? '', until: t + 2 };
     kit.tone(392, 0.15, 'triangle', 0.08);
     setTimeout(() => kit.tone(523, 0.2, 'triangle', 0.08), 140);
   }
 
+  // A lumberjack comes out of an open wood with a free stump; none free: he waits.
   function spawnJack() {
-    const side = rng() < 0.15 ? 'top' : ['left', 'right', 'bottom'][Math.floor(rng() * 3)];
-    const fy = TOP + JR + rng() * (H - TOP - 2 * JR), fx = JR + rng() * (W - 2 * JR);
-    const [x, y] = side === 'left' ? [-JR * 1.5, fy] : side === 'right' ? [W + JR * 1.5, fy] : side === 'top' ? [fx, TOP - JR] : [fx, H + JR * 1.5];
+    const free = openWoods().flatMap((w) => w.stumps.filter((st) => !st.jack).map((st) => [w, st]));
+    if (!free.length) return false;
+    const [w, st] = free[Math.floor(rng() * free.length)];
     const big = rng() < spec.big;
-    jacks.push({ x, y, vx: 0, vy: 0, big, hp: big ? 2 : 1, hat: big ? 'hard' : 'beanie', state: 'walk', t: 0,
-      dir: x < W / 2 ? 1 : -1, walk: rng(), target: null, retarget: 0, spin: 0, turn: 0, fade: 1, warned: false });
+    const j = { x: w.door.x, y: w.door.y, vx: 0, vy: 0, big, hp: big ? 2 : 1, hat: big ? 'hard' : 'beanie', state: 'walk', t: 0,
+      dir: w.nx >= 0 ? 1 : -1, walk: rng(), target: null, retarget: 0, spin: 0, turn: 0, fade: 1, warned: false, stump: st };
+    st.jack = j;
+    jacks.push(j);
     spawned++;
+    return true;
   }
 
   // ---------- touch: pull back anywhere, let go to fling the face ----------
@@ -428,6 +523,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
         else { const s = U * 0.25; c.x += (dx / d) * s * dt; c.y += (dy / d) * s * dt; c.dir = Math.sign(dx) || c.dir; c.walk += dt * 5; }
         continue;
       }
+      if (c.charge) { chargeStep(c, dt); continue; }
       c.t -= dt;
       if (c.t <= 0) {
         if (c.mode === 'graze') { c.mode = 'walk'; c.to = spot(); c.t = 2 + rng() * 3; } else { c.mode = 'graze'; c.t = 2 + rng() * 3; }
@@ -448,8 +544,9 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
         const dx = c.x - o.x, dy = c.y - o.y, d = Math.hypot(dx, dy) || 1;
         if (d < CR * 2) { c.x += (dx / d) * (CR * 2 - d) * 0.5; c.y += (dy / d) * (CR * 2 - d) * 0.5; }
       }
-      c.x = Math.min(W - CR, Math.max(CR, c.x));
-      c.y = Math.min(H - CR, Math.max(TOP + CR, c.y));
+      // The fence keeps them in.
+      c.x = Math.min(pen.x1 - CR * 0.9, Math.max(pen.x0 + CR * 0.9, c.x));
+      c.y = Math.min(pen.y1 - CR * 0.7, Math.max(pen.y0 + CR * 0.4, c.y));
     }
     cows = cows.filter((c) => !c.gone);
   }
@@ -465,7 +562,6 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
   }
 
   function stepJacks(dt) {
-    const range = U * 0.36;
     for (const j of jacks) {
       if (j.state === 'down' || j.state === 'stun') { // sliding away from the hit
         j.x += j.vx * dt; j.y += j.vy * dt;
@@ -477,18 +573,24 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
         continue;
       }
       j.retarget -= dt;
-      if (!j.target || j.target.lost || j.target.home || j.retarget <= 0) { j.target = nearestCow(j.x, j.y); j.retarget = 1; }
+      if (!j.target || j.target.lost || j.target.home || j.target.charge || j.retarget <= 0) { j.target = nearestCow(j.x, j.y); j.retarget = 1; }
       const c = j.target;
-      if (!c) continue;
-      const dx = c.x - j.x, dy = c.y - j.y, d = Math.hypot(dx, dy) || 1;
-      j.dir = Math.sign(dx) || j.dir;
       const speed = U * 0.09 * spec.speed * (j.big ? 0.75 : 1);
-      const walkTo = () => { j.x += (dx / d) * speed * dt; j.y += (dy / d) * speed * dt; j.walk += dt * 4; };
+      // First to his stump: only from there does he throw.
+      const sx = j.stump.x - j.x, sy = j.stump.y - j.y, sd = Math.hypot(sx, sy);
+      if (sd > JR * 0.5) {
+        if (j.state !== 'walk') j.state = 'walk';
+        j.x += (sx / sd) * Math.min(sd, speed * dt); j.y += (sy / sd) * Math.min(sd, speed * dt);
+        j.dir = Math.sign(sx) || j.dir; j.walk += dt * 4;
+        continue;
+      }
+      if (!c) continue;
+      const dx = c.x - j.x;
+      j.dir = Math.sign(dx) || j.dir;
       if (j.state === 'walk') {
-        if (d > range) walkTo();
-        else {
+        {
           j.state = 'aim';
-          j.t = Math.max(0.6, 1.15 - 0.05 * wave);
+          j.t = windup();
           kit.tone(880, 0.06, 'square', 0.03);
           if (!j.warned) { j.warned = true; mood('surprise', 0.6, 0.8); }
         }
@@ -497,17 +599,18 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
         if (j.t <= 0) { throwAxe(j, c); j.state = 'reload'; j.t = Math.max(1.3, 3 - 0.15 * wave); }
       } else if (j.state === 'reload') {
         j.t -= dt;
-        if (d > range * 1.15) walkTo();
         if (j.t <= 0) j.state = 'walk';
       }
     }
+    for (const j of jacks) if (j.state === 'down' && j.stump?.jack === j) j.stump.jack = null; // his stump is free again
     jacks = jacks.filter((j) => j.fade > 0 && j.x > -W && j.x < W * 2 && j.y > -H && j.y < H * 2);
   }
 
+  const windup = () => Math.max(0.6, 1.45 - 0.08 * wave);
   function throwAxe(j, c) {
     const hx = j.x + j.dir * JR * 0.4, hy = j.y - JR * 1.1;
     const dx = c.x - hx, dy = c.y - hy, d = Math.hypot(dx, dy) || 1;
-    const sp = U * 0.42 * (1 + 0.04 * (wave - 1));
+    const sp = U * Math.min(0.5, 0.3 + 0.03 * (wave - 1));
     axes.push({ x: hx, y: hy, vx: (dx / d) * sp, vy: (dy / d) * sp, spin: 0, turn: j.dir * 13, state: 'fly', dist: 0, max: d * 1.2 + CR, life: 0 });
     kit.tone(520, 0.12, 'sawtooth', 0.03);
   }
@@ -525,13 +628,13 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
           const sp = Math.max(Math.hypot(a.vx, a.vy) * 1.6, Math.hypot(fc.vx, fc.vy) * 1.1, U * 1.2);
           a.vx = (fx / fd) * sp + fc.vx * 0.3; a.vy = (fy / fd) * sp + fc.vy * 0.3;
           a.state = 'friendly'; a.life = 1.6; a.turn *= -1.5;
-          blocked++; score += 25;
+          blocked++; score += 25; fill(8);
           pops.push({ x: a.x, y: a.y - 10, t: 0, label: '+25', hue: 190 });
           kit.tone(1400, 0.07, 'square', 0.04);
           act.bump?.(sideOf(fx, fy), 0.4);
           continue;
         }
-        const hit = cows.find((c) => !c.lost && !c.home && Math.hypot(c.x - a.x, c.y - a.y) < CR + AR * 0.4);
+        const hit = cows.find((c) => !c.lost && !c.home && !c.charge && Math.hypot(c.x - a.x, c.y - a.y) < CR + AR * 0.4);
         if (hit) { loseCow(hit, a); a.state = 'stuck'; a.vx = 0; a.vy = 0; a.life = 1.5; continue; }
         if (a.dist >= a.max) { a.state = 'stuck'; a.vx = 0; a.vy = 0; a.life = 2.5; }
       } else { // friendly: bowls over lumberjacks on its way out
@@ -539,7 +642,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
         a.vx *= Math.exp(-0.8 * dt); a.vy *= Math.exp(-0.8 * dt);
         for (const j of jacks) {
           if (j.state === 'down' || Math.hypot(j.x - a.x, j.y - a.y) > JR + AR) continue;
-          knock(j, a.vx, a.vy, true);
+          knock(j, a.vx, a.vy, 'trick');
           a.life = Math.min(a.life, 0.25);
         }
       }
@@ -563,7 +666,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
           pops.push({ x: j.x, y: j.y - JR, t: 0, hat: true, vx: nx * U * 0.6, vy: -U * 0.9 });
           kit.tone(700, 0.08, 'square', 0.05);
           act.bump?.(sideOf(nx, ny), 0.6);
-        } else knock(j, fc.vx + nx * sp * 0.3, fc.vy + ny * sp * 0.3, false);
+        } else knock(j, fc.vx + nx * sp * 0.3, fc.vy + ny * sp * 0.3, 'face');
         fc.vx *= 0.82; fc.vy *= 0.82;
       } else { // slow: the face just stands in his way
         const push = FR + JR - d;
@@ -581,18 +684,19 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     }
   }
 
-  function knock(j, vx, vy, trick) {
+  function knock(j, vx, vy, how) {
+    const trick = how === 'trick', trample = how === 'trample';
     j.state = 'down'; j.t = 0.5; j.fade = 1;
     j.vx = vx * 0.9; j.vy = vy * 0.9 - U * 0.3;
     j.turn = (vx >= 0 ? 1 : -1) * (9 + rng() * 5);
     knocked++;
     let pts;
-    if (trick) pts = 150;
-    else { combo++; bestCombo = Math.max(bestCombo, combo); pts = comboPoints(combo); }
+    if (trample) pts = 200;
+    else if (trick) { pts = 150; fill(15); } else { fill(12); combo++; bestCombo = Math.max(bestCombo, combo); pts = comboPoints(combo); }
     score += pts;
-    pops.push({ x: j.x, y: j.y - JR * 1.4, t: 0, label: trick ? `Trick shot! +${pts}` : combo > 1 ? `×${combo}! +${pts}` : `+${pts}`, hue: trick ? 280 : combo > 1 ? 30 : 50, big: trick || combo > 1 });
+    pops.push({ x: j.x, y: j.y - JR * 1.4, t: 0, label: trample ? `Trampled! +${pts}` : trick ? `Trick shot! +${pts}` : combo > 1 ? `×${combo}! +${pts}` : `+${pts}`, hue: trample ? 15 : trick ? 280 : combo > 1 ? 30 : 50, big: trick || trample || combo > 1 });
     pops.push({ x: j.x, y: j.y, t: 0, burst: true });
-    kit.tone(trick ? 990 : 330 + combo * 110, 0.14, 'triangle', 0.09);
+    kit.tone(trample ? 120 : trick ? 990 : 330 + combo * 110, 0.14, trample ? 'sawtooth' : 'triangle', 0.09);
     mood('joy', 1, 1.5, true);
     const n = Math.hypot(vx, vy) || 1;
     act.bump?.(sideOf(vx / n, vy / n), 0.7);
@@ -606,6 +710,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     kit.tone(140, 0.45, 'sawtooth', 0.05);
     setTimeout(() => kit.tone(110, 0.35, 'sawtooth', 0.04), 180);
     mood('sadness', 1, 2, true);
+    fill(20);
     if (!liveCows().length) gameOver();
   }
 
@@ -613,10 +718,10 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     if (over) return;
     if (phase === 'fight') {
       if (spawned < spec.total && t >= spawnAt && activeJacks().length < spec.at) {
-        spawnJack();
-        spawnAt = t + spec.gap * (0.7 + rng() * 0.6);
+        if (spawnJack()) spawnAt = t + spec.gap * (0.7 + rng() * 0.6);
+        else spawnAt = t + 0.5;
       }
-      if (spawned >= spec.total && !activeJacks().length && !axes.some((a) => a.state === 'fly')) {
+      if (spawned >= spec.total && !activeJacks().length && !stampede && !axes.some((a) => a.state === 'fly')) {
         const live = liveCows().length;
         const bonus = 25 * live * wave;
         score += bonus;
@@ -637,9 +742,79 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     } else if (t >= restUntil) startWave(wave + 1);
   }
 
+  // ---------- the stampede ----------
+  function fill(n) {
+    if (stampede || over) return;
+    const was = meter;
+    meter = Math.min(100, meter + n);
+    if (meter >= 100 && was < 100) {
+      kit.tone(523, 0.12, 'square', 0.05); setTimeout(() => kit.tone(784, 0.2, 'square', 0.05), 120);
+      hint.textContent = 'The herd is restless! Tap STAMPEDE!';
+    }
+  }
+  function startStampede() {
+    if (stampede || over || meter < 100) return;
+    meter = 0;
+    hint.textContent = '';
+    stampede = { until: t + 7, back: false };
+    for (const c of liveCows()) { c.charge = true; c.homeSpot = c.home ?? { x: c.x, y: c.y }; c.home = null; c.mode = 'walk'; c.to = null; }
+    banner = { text: 'STAMPEDE!', sub: 'The herd breaks out!', until: t + 1.8 };
+    // The fence gives way: planks fly.
+    for (let k = 0; k < 14; k++) {
+      const side = k % 4, f = rng();
+      const x = side < 2 ? pen.x0 + f * (pen.x1 - pen.x0) : side === 2 ? pen.x0 : pen.x1;
+      const y = side >= 2 ? pen.y0 + f * (pen.y1 - pen.y0) : side === 0 ? pen.y0 : pen.y1;
+      pops.push({ x, y, t: 0, plank: true, vx: (x - (pen.x0 + pen.x1) / 2) * 2, vy: -U * (0.6 + rng() * 0.6), r: rng() * 6 });
+    }
+    for (let k = 0; k < 4; k++) setTimeout(() => kit.tone(70 + k * 8, 0.3, 'sawtooth', 0.07), k * 160);
+    act.bump?.('bottom', 1);
+    mood('anger', 1, 3, true);
+  }
+  function chargeStep(c, dt) {
+    let tx, ty, sp;
+    if (!stampede.back) {
+      // At the nearest lumberjack still up; none left: a lap round the meadow.
+      const j = activeJacks().filter((o) => o.x > 0 && o.x < W && o.y > TOP && o.y < H)
+        .sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+      if (j) { tx = j.x; ty = j.y; } else {
+        c.to = c.to && Math.hypot(c.to.x - c.x, c.to.y - c.y) > CR ? c.to : { x: CR + rng() * (W - 2 * CR), y: TOP + CR + rng() * (H - TOP - 2 * CR) };
+        tx = c.to.x; ty = c.to.y;
+      }
+      sp = U * 1.0;
+    } else { tx = c.homeSpot.x; ty = c.homeSpot.y; sp = U * 0.55; }
+    const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy) || 1;
+    // Steering, not snapping: a charging cow turns in a curve.
+    c.vx += ((dx / d) * sp - c.vx) * Math.min(1, dt * 5);
+    c.vy += ((dy / d) * sp - c.vy) * Math.min(1, dt * 5);
+    if (stampede.back && d < sp * dt * 1.5) { c.x = tx; c.y = ty; c.vx = 0; c.vy = 0; c.charge = false; c.mode = 'graze'; c.t = 1 + rng() * 2; return; }
+    c.x += c.vx * dt; c.y += c.vy * dt;
+    c.x = Math.min(W - CR, Math.max(CR, c.x)); c.y = Math.min(H - CR, Math.max(TOP + CR, c.y));
+    c.dir = Math.sign(c.vx) || c.dir; c.walk += dt * 9;
+    if (rng() < dt * 8) pops.push({ x: c.x - c.dir * CR, y: c.y + CR * 0.7, t: 0, dust: true });
+    if (stampede.back) return;
+    for (const j of jacks) {
+      if (j.state === 'down' || Math.hypot(j.x - c.x, j.y - c.y) > CR + JR) continue;
+      knock(j, c.vx * 1.3, c.vy * 1.3, 'trample');
+      act.bump?.(c.vx > 0 ? 'right' : 'left', 0.5);
+    }
+  }
+  function stepStampede() {
+    if (!stampede) return;
+    if (!stampede.back && t >= stampede.until) {
+      stampede.back = true;
+      banner = { text: 'Back to the pen', sub: '', until: t + 1.6 };
+    }
+    if (stampede.back && !cows.some((c) => c.charge)) {
+      stampede = null;
+      kit.tone(660, 0.12); setTimeout(() => kit.tone(990, 0.2), 120);
+      mood('joy', 1, 2, true);
+    }
+  }
+
   function gameOver() {
     if (over) return;
     over = true;
+    stampede = null;
     aim = null;
     const result = kit.record(score, `wave ${wave} · ${knocked} bowled`);
     setTimeout(() => {
@@ -659,6 +834,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     stepJacks(dt);
     stepAxes(dt);
     if (!over) collideFace();
+    stepStampede();
     stepWaves();
   }
 
@@ -669,6 +845,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     g.clearRect(0, 0, canvas.width, canvas.height);
     if (bg) g.drawImage(bg, 0, 0);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawFence();
     for (const a of axes) if (a.state === 'stuck') { g.globalAlpha = Math.min(1, a.life); drawAxe(g, AR * 2.2, a.spin, a.x, a.y); g.globalAlpha = 1; }
     // Shadows, then cows and lumberjacks from back to front.
     const all = [...cows.map((c) => ['cow', c]), ...jacks.map((j) => ['jack', j])].sort((p, q) => p[1].y - q[1].y);
@@ -689,8 +866,8 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     for (const [kind, o] of all) {
       if (kind === 'cow') {
         const moving = o.lost || o.home || o.mode === 'walk';
-        const frame = moving ? (Math.floor(o.walk * 2) % 2) : 'graze';
-        drawSprite(g, sprites.cow(frame), o.x, o.y, o.dir);
+        const frame = moving || o.charge ? (Math.floor(o.walk * 2) % 2) : 'graze';
+        drawSprite(g, sprites.cow(frame), o.x, o.y - (o.charge ? Math.abs(Math.sin(o.walk * 3)) * CR * 0.25 : 0), o.dir, o.charge ? Math.sin(o.walk * 3) * 0.08 : 0, o.charge ? 1.12 : 1);
         if (o.lost) { g.fillStyle = 'rgba(255, 255, 255, 0.8)'; g.font = `${Math.round(U * 0.04)}px ${DISPLAY}`; g.textAlign = 'center'; g.fillText('!', o.x + o.dir * CR, o.y - CR * 1.1); }
         continue;
       }
@@ -700,7 +877,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
       drawSprite(g, sprites.jack(frame, j.hat), j.x, j.y, j.dir, j.state === 'down' || j.state === 'stun' ? j.spin : 0, j.big ? 1.2 : 1);
       g.globalAlpha = 1;
       if (j.state === 'aim' && j.target) { // the wind-up: a warning and where the axe will go
-        const k = 1 - j.t / Math.max(0.6, 1.15 - 0.05 * wave);
+        const k = 1 - j.t / windup();
         g.strokeStyle = `rgba(255, 80, 60, ${0.25 + 0.5 * k})`;
         g.lineWidth = 2; g.setLineDash([5, 6]);
         g.beginPath(); g.moveTo(j.x, j.y - JR); g.lineTo(j.target.x, j.target.y); g.stroke();
@@ -750,7 +927,45 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     }
     hud.set('score', score);
     hud.set('wave', wave || 1);
-    hud.html('herd', `${'🐄'.repeat(liveCows().length)}<span style="opacity:.25">${'🐄'.repeat(Math.max(0, HERD - liveCows().length))}</span>`);
+    hud.set('herd', `🐄${liveCows().length}`);
+    const rage = stampede ? 'go' : String(Math.floor(meter / 5));
+    if (rage !== shownRage) {
+      shownRage = rage;
+      hud.html('rage', stampede ? '🐂' : meter >= 100 ? '<span style="color:#ff6b4a">🐂!</span>'
+        : `<span style="display:inline-block;width:44px;height:10px;border-radius:5px;background:rgba(255,255,255,.15);overflow:hidden;vertical-align:middle"><i style="display:block;height:100%;width:${meter}%;background:linear-gradient(90deg,#ffd166,#ff6b4a)"></i></span>`);
+    }
+    const ready = meter >= 100 && !stampede && !over && !kit.screenOpen;
+    if ((stampBtn.style.display !== 'none') !== ready) stampBtn.style.display = ready ? '' : 'none';
+  }
+
+  // The pen: posts and two rails; while the herd is out, broken bits of it.
+  function drawFence() {
+    const step = U * 0.075;
+    const broken = !!stampede && !stampede.back;
+    const side = (x0, y0, x1, y1) => {
+      const len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(2, Math.round(len / step));
+      for (let i = 0; i < n; i++) {
+        const a = i / n, b = (i + 1) / n;
+        if (broken && (i * 7 + Math.round(x0 + y0)) % 3) continue; // most of it is down
+        const ax = x0 + (x1 - x0) * a, ay = y0 + (y1 - y0) * a, bx = x0 + (x1 - x0) * b, by = y0 + (y1 - y0) * b;
+        for (const k of [0.55, 0.2]) {
+          g.strokeStyle = '#4a2c12'; g.lineWidth = 5;
+          g.beginPath(); g.moveTo(ax, ay - CR * k); g.lineTo(bx, by - CR * k); g.stroke();
+          g.strokeStyle = '#c08a52'; g.lineWidth = 3;
+          g.beginPath(); g.moveTo(ax, ay - CR * k); g.lineTo(bx, by - CR * k); g.stroke();
+        }
+      }
+      for (let i = 0; i <= n; i++) {
+        if (broken && i % 2) continue;
+        const x = x0 + (x1 - x0) * (i / n), y = y0 + (y1 - y0) * (i / n);
+        g.fillStyle = '#4a2c12'; g.fillRect(x - 3.5, y - CR * 0.8, 7, CR * 0.85);
+        g.fillStyle = '#a8743f'; g.fillRect(x - 2, y - CR * 0.78, 4, CR * 0.8);
+      }
+    };
+    side(pen.x0, pen.y0, pen.x1, pen.y0);
+    side(pen.x0, pen.y0, pen.x0, pen.y1);
+    side(pen.x1, pen.y0, pen.x1, pen.y1);
+    side(pen.x0, pen.y1, pen.x1, pen.y1);
   }
 
   function drawAim() {
@@ -779,6 +994,20 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
 
   function drawPops() {
     for (const p of pops) {
+      if (p.plank) {
+        const k = p.t;
+        g.save(); g.translate(p.x + p.vx * k, p.y + p.vy * k + U * 1.8 * k * k); g.rotate(p.r + k * 8);
+        g.globalAlpha = Math.max(0, 1 - k);
+        g.fillStyle = '#c08a52'; g.fillRect(-CR * 0.6, -2.5, CR * 1.2, 5);
+        g.restore(); g.globalAlpha = 1;
+        continue;
+      }
+      if (p.dust) {
+        const k = p.t / 0.6;
+        g.fillStyle = `rgba(190, 160, 110, ${0.5 * (1 - k)})`;
+        g.beginPath(); g.arc(p.x, p.y - k * 8, 4 + k * 10, 0, Math.PI * 2); g.fill();
+        continue;
+      }
       if (p.burst) { // dots flying out
         const k = p.t / 0.5;
         g.fillStyle = `rgba(255, 230, 150, ${1 - k})`;
@@ -812,7 +1041,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     if (innerWidth !== W || innerHeight !== H) fit();
     if (!kit.screenOpen) step(dt);
     for (const p of pops) p.t += dt;
-    pops = pops.filter((p) => p.t < (p.burst ? 0.5 : 1));
+    pops = pops.filter((p) => p.t < (p.burst ? 0.5 : p.dust ? 0.6 : 1));
     const sp = Math.hypot(fc.vx, fc.vy);
     kit.placeFace(fc.x, fc.y, FR * 2.6, { transform: `rotate(${(fc.vx / maxSpeed() * 0.5).toFixed(3)}rad) scale(${(1 + Math.min(0.12, sp / maxSpeed() * 0.15)).toFixed(3)})` });
     draw();
@@ -834,7 +1063,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     tag.textContent = 'Lumberjacks want your cows. Your face is all that stands in their way!';
     const chips = document.createElement('div');
     chips.className = 'hg-chips';
-    chips.innerHTML = ['👆 Pull back, let go to fling', '🪓 Bowl over lumberjacks', '🛡 Knock axes away', '🐄 Keep the herd']
+    chips.innerHTML = ['👆 Pull back, let go to fling', '🪓 Bowl over lumberjacks', '🛡 Knock axes away', '🐂 Fill the meter: STAMPEDE!', '🐄 Keep the herd in the pen']
       .map((s) => `<span class="hg-chip">${s}</span>`).join('');
     sub.replaceWith(tag, chips);
     playScene(scene, el);
@@ -926,10 +1155,11 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
       kit.stop();
     },
     get state() {
-      return { score, wave, phase, over, cows: liveCows().length, jacks: activeJacks().length, axes: axes.length, knocked, blocked, combo, face: { ...fc } };
+      return { meter, stampede: !!stampede, score, wave, phase, over, cows: liveCows().length, jacks: activeJacks().length, axes: axes.length, knocked, blocked, combo, face: { ...fc } };
     },
     // For tests.
     fling, newRun, spawnJack,
-    get world() { return { jacks, cows, axes, face: fc }; },
+    get world() { return { jacks, cows, axes, face: fc, woods, pen, meter, stampede }; },
+    fill, startStampede,
   };
 }
