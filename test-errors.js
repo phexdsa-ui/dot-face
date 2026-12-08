@@ -3,12 +3,16 @@
 //   <script src="test-errors.js"></script>
 // Plain script on purpose: it must run even when a module fails to load.
 //
+// On pages with a <pre id="out"> log it also loads ui/out-console.js, which
+// shows the log in a short scroll box with a summary and a close button.
+//
 // It also catches a page that hangs without an error: if the page has not
 // finished loading after STALL_AFTER seconds, it fetches the page's modules
 // and everything they import, one by one, and reports any file that fails
 // or never answers.
 
 (function () {
+  const HERE = document.currentScript?.src || location.href;
   const STALL_AFTER = 8;  // seconds before a page that is still loading counts as stuck
   const FILE_TIMEOUT = 6; // seconds to wait for one file while checking
   let box = null;
@@ -125,6 +129,17 @@
   }
   // Started at once: a stuck module also holds back DOMContentLoaded.
   watchForStall();
+
+  // ---------- the #out log as a short scroll box ----------
+
+  function tidyLog() {
+    if (!document.getElementById('out')) return;
+    import(new URL('ui/out-console.js', HERE).href)
+      .then((m) => m.mountOutConsole())
+      .catch(() => {}); // the plain log still works without it
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tidyLog);
+  else tidyLog();
 
   window.addEventListener('unhandledrejection', (e) => {
     const err = e.reason;
