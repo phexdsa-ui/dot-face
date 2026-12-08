@@ -42,6 +42,7 @@ import impact from '../src/plugins/impact.js';
 import react from '../src/plugins/react.js';
 import { SAMPLES } from '../media/samples.js';
 import { createVoiceTrack } from '../ui/voice-track.js';
+import { splitVocals } from '../src/audio/split.js';
 import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../ui/dot-slider.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
 import { createCaptureGuide } from '../ui/capture-guide.js';
@@ -470,43 +471,71 @@ const bubble = createSpeechBubble({
 });
 function openLibrary(source) {
   songs ??= createLibrary({ app: appBridge, samples: SAMPLES });
-  library ??= createLibraryPanel({ library: songs, onSave: saveTrack, onSplit: splitTrack, app: appBridge, onPick: playTrack });
+  library ??= createLibraryPanel({ library: songs, onSave: saveTrack, onSplit: splitTrack, hasVoice: (t) => voices.has(t.id), app: appBridge, onPick: playTrack });
   library.open(source);
 }
 // ?library in the address (the floater's Music item): the Library opens at once.
 if (new URLSearchParams(location.search).has('library') && !liveChecks) openLibrary();
 globalThis.dotfaceLibrary = () => openLibrary(); // the app, when the singer is already open
 async function playTrack(track) {
-  if (track.source === 'samples') { // our own files: no fetching first, the pre-split voice comes along
+  if (track.source === 'samples' && (track.vocals || !voices.has(track.id))) { // our own files: no fetching first, the pre-split voice comes along
     playSong(track.url, { vocals: track.vocals });
     sayCredit(track);
     return;
   }
-  let blob = track.file;
-  if (!blob) {
-    blob = await songs.load(track, (p) => say(`loading "${track.title}" ${Math.round(p * 100)}%`, { hold: true }));
-  }
+  const blob = await bytesOf(track, (p) => say(`loading "${track.title}" ${Math.round(p * 100)}%`, { hold: true }));
   const url = track.file ? track.url : URL.createObjectURL(blob);
   const name = `${track.title}${track.artist ? ` - ${track.artist}` : ''}.mp3`.replace(/[\\/:*?"<>|]/g, '_');
-  playSong(url, { file: track.file ?? new File([blob], name, { type: blob.type || 'audio/mpeg' }) });
+  const voiceBlob = voices.get(track.id);
+  playSong(url, { file: track.file ?? new File([blob], name, { type: blob.type || 'audio/mpeg' }),
+    vocals: voiceBlob ? URL.createObjectURL(voiceBlob) : null });
   if (!track.file) libraryUrl = url;
   say(''); // the loading line goes; the credit is the face's to say
   sayCredit(track);
 }
-// ✂ in the Library: the song, then Split voice (which pauses everything and
-// shows its own progress cover); the mouth then follows only the voice.
-async function splitTrack(track) {
-  await playTrack(track);
-  setTimeout(() => voice.split(), 0); // after the Library has closed
+// The songs' bytes (a few, so a split or a save after ▶ does not fetch
+// again) and the voices split in the Library, by track id.
+const bytes = new Map();
+const voices = new Map();
+async function bytesOf(track, onProgress = () => {}) {
+  if (track.file) return track.file;
+  if (bytes.has(track.id)) return bytes.get(track.id);
+  const blob = track.source === 'samples' ? await (await fetch(track.url)).blob() : await songs.load(track, onProgress);
+  bytes.set(track.id, blob);
+  if (bytes.size > 3) bytes.delete(bytes.keys().next().value);
+  return blob;
+}
+
+// ✂ in the Library: the voice is split off right in the list (a progress
+// bar and ✕ in the song's row); the music pauses meanwhile. ▶ then sings
+// with the voice. ✕ stops it at once; the splitter checks for it between
+// pieces of the song.
+async function splitTrack(track, { onProgress, signal }) {
+  const stopped = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
+  const check = () => { if (signal.aborted) throw stopped(); };
+  const aborted = new Promise((_, fail) => signal.addEventListener('abort', () => fail(stopped()), { once: true }));
+  aborted.catch(() => {});
+  const blob = await Promise.race([bytesOf(track, (p) => { check(); onProgress({ stage: 'load', progress: p }); }), aborted]);
+  check();
+  audio.pause(); // the phone gives the split all it has
+  const { vocals } = await Promise.race([splitVocals(blob, { onProgress: (p) => { check(); onProgress(p); } }), aborted]);
+  check();
+  voices.set(track.id, vocals);
 }
 // ⬇ in the Library: a copy of the song on the phone. In the app it goes to
 // Music/Dot face (the Phone tab and music apps find it there); in a browser
 // to the browser's downloads. The name carries the credit.
+// A split song's voice is saved next to it ("... (voice).wav").
 async function saveTrack(track) {
-  const blob = track.source === 'samples' ? await (await fetch(track.url)).blob() : await songs.load(track);
+  const blob = await bytesOf(track);
   const ext = (blob.type.includes('ogg') ? 'ogg' : blob.type.includes('wav') ? 'wav' : 'mp3');
   const lic = track.licence?.label ? ` (${track.licence.label})` : '';
-  const name = `${track.artist ? `${track.artist} - ` : ''}${track.title}${lic}.${ext}`.replace(/[\\/:*?"<>|]/g, '_');
+  const base = `${track.artist ? `${track.artist} - ` : ''}${track.title}${lic}`.replace(/[\\/:*?"<>|]/g, '_');
+  const where = await keepFile(blob, `${base}.${ext}`);
+  if (voices.has(track.id)) await keepFile(voices.get(track.id), `${base} (voice).wav`);
+  return where;
+}
+async function keepFile(blob, name) {
   if (appBridge?.saveStart) return saveThroughApp(appBridge, null, name, { music: true, blob });
   const url = URL.createObjectURL(blob);
   Object.assign(document.createElement('a'), { href: url, download: name }).click();

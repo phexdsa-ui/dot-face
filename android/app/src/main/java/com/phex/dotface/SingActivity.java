@@ -23,6 +23,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -92,6 +93,16 @@ public class SingActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return WebAssets.openOutside(SingActivity.this, request); // links leave for the browser
             }
+            /**
+             * The page's process died (most often out of memory, as in a long
+             * Split voice): instead of taking the whole app down, the singer
+             * starts again on its Library.
+             */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                restartAfterCrash(view);
+                return true;
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) {
@@ -125,6 +136,15 @@ public class SingActivity extends Activity {
         if (web != null && intent.getBooleanExtra(EXTRA_LIBRARY, false)) {
             web.evaluateJavascript("window.dotfaceLibrary && dotfaceLibrary()", null);
         }
+    }
+
+    private void restartAfterCrash(WebView dead) {
+        if (dead.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) dead.getParent()).removeView(dead);
+        dead.destroy();
+        if (web == dead) web = null;
+        Toast.makeText(this, "The singer ran out of memory and restarted", Toast.LENGTH_LONG).show();
+        setIntent(getIntent().putExtra(EXTRA_LIBRARY, true));
+        recreate();
     }
 
     /** Edge to edge with the bars hidden; a swipe from an edge shows them for a moment. */
@@ -248,8 +268,9 @@ public class SingActivity extends Activity {
             web = null;
         }
         closeSave(false);
-        // The floater comes back (not when the singer moved over the apps).
-        if (OverlayService.running && !switching) {
+        // The floater comes back (not while the singer only restarts: recreate(),
+        // nor when it moved over the apps).
+        if (OverlayService.running && !isChangingConfigurations() && !switching) {
             startService(new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_SINGER_DONE));
         }
         super.onDestroy();

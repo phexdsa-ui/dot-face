@@ -15,6 +15,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -89,6 +90,15 @@ final class SingerOverlay {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return WebAssets.openOutside(context, request); // links leave for the browser
+            }
+            /** The page's process died (most often out of memory): the overlay goes, the app stays. */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view == web) {
+                    android.widget.Toast.makeText(context, "The singer ran out of memory and closed", android.widget.Toast.LENGTH_LONG).show();
+                    close();
+                }
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
