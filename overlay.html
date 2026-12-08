@@ -603,7 +603,7 @@ if (idle) {
       holdMood = Math.max(0, holdMood - dt);
       // Walking: the head turns where it goes and bobs with the steps.
       walk += (state.walkX - walk) * (1 - Math.exp(-dt / 0.4));
-      look.weight = state.me ? 0 : 1; // your own head turns instead
+      look.weight = state.me || game?.still ? 0 : 1; // your own head turns instead; a game may want it still (Sculpt)
       const step = state.wandering ? 1 : 0;
       look.set('headYaw', 0.18 * Math.sin(t * 0.37) * (1 - step * 0.7) + 0.06 * Math.sin(t * 1.1) + 0.4 * walk);
       look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1) + step * 0.04 * Math.abs(Math.sin(t * 5)));
