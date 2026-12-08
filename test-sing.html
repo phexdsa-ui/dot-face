@@ -37,6 +37,9 @@ import colors from './src/plugins/colors.js';
 import { createFullscreen } from './fullscreen-button.js';
 import { createLiveMenu } from './live-menu.js';
 import camview from './src/plugins/camview.js';
+import touch from './src/plugins/touch.js';
+import impact from './src/plugins/impact.js';
+import react from './src/plugins/react.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from './media/samples.js';
 import { createVoiceTrack } from './voice-track.js';
@@ -170,6 +173,11 @@ core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
 core.use(facetrack);
 core.use(lipsync);
+// Touch the face: a tap hits it, a fast long drag from it throws it, and an upset face
+// can be grabbed and thrown (plugins/touch.js); it reacts over the tracked face (react.js).
+core.use(react);
+core.use(impact);
+core.use(touch, { canvas });
 core.use(dots.system);
 core.use(person);
 core.use(colors);
@@ -526,8 +534,14 @@ showColours(dots.scheme, dots.schemes());
 // video with the dot face on a dark surface), the small preview, or off.
 const showView = (mode) => menu.choices('view', VIEWS.map((v) => ({ value: v, label: v, icon: `view${v[0].toUpperCase()}${v.slice(1)}` })), mode);
 let view = 'mask';
-core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); dimView(); });
+core.events.on('camview:changed', ({ mode }) => { view = mode; showView(mode); dimView(); setFly(); });
 showView('mask');
+// While the dots are lined up on the real face (or sit on the dark surface) a hit only dents,
+// sparks and makes faces: the head does not fly off.
+const linedUp = () => view === 'dark' || (cameraState === 'running' && ['mask', 'face', 'follow'].includes(view));
+const setFly = () => core.events.emit('impact:fly', { on: !linedUp() });
+core.events.on('facetrack:status', () => setFly());
+setFly();
 // Dimmed while the chosen view waits for the camera; off and dark wait for nothing.
 const dimView = () => menu.set('view', { dim: cameraState !== 'running' && waitsForCamera(view) });
 dimView();
@@ -576,6 +590,7 @@ core.use({
 });
 
 window.__params = core.ctx.params;
+window.__live = { core, camera, rig }; // for scripted touch tests
 applyMouth();
 core.start();
 
@@ -820,6 +835,26 @@ if (liveChecks) {
   stopView();
   check('the view hot switch goes face, follow, dark, small, off, mask', views.join() === 'face,follow,dark,small,off,mask');
   say('');
+
+  // Touch: hits fly the head only while the dots are not lined up on the real face.
+  {
+    let fly = null, hit = null, feeling = null;
+    const stops = [core.events.on('impact:fly', (e) => { fly = e.on; }),
+      core.events.on('impact:hit', (e) => { hit = e; }),
+      core.events.on('react:emotion', (e) => { feeling = e.name; })];
+    const flies = [];
+    core.events.emit('camview:mode', { mode: 'mask' });
+    fake('running'); flies.push(fly);
+    core.events.emit('camview:mode', { mode: 'small' }); flies.push(fly);
+    core.events.emit('camview:mode', { mode: 'dark' }); fake('stopped'); flies.push(fly);
+    core.events.emit('camview:mode', { mode: 'mask' }); flies.push(fly);
+    check(`throws fly only when the dots are not on the real face: mask+camera, small, dark, mask without camera = ${flies.join()}`,
+      flies.join() === 'false,true,false,true');
+    core.events.emit('touch:kick', { u: 0.5, v: 0.5, vx: 2, vy: 0, strength: 0.5 });
+    check(`a throw hits the face and it reacts (${hit?.dented} dots dented, ${feeling})`, hit?.dented > 0 && feeling === 'surprise');
+    stops.forEach((stop) => stop());
+    say('');
+  }
 
   // View small with a stand-in video element: the preview sits below the hot row. On a core of its own
   // with the page's option, so the live view and its camera are not touched.

@@ -478,6 +478,40 @@ const offHome = (f, i) => Math.hypot(
 }
 
 {
+  // React over a tracked face (an override layer above the expression, like
+  // facetrack): the emotion shows over it, the head pose stays the tracker's,
+  // and the tracked face comes back after.
+  const tracker = {
+    name: 'tracker', layer: { priority: 15, mode: 'override' },
+    params(out) { out.browRaise = 0; out.jawOpen = 0; out.headYaw = 0.3; },
+  };
+  const f = makeFace({ extra: [expression, tracker, react], impact: { sparks: { share: 0 } } });
+  f.run(0.5);
+  const p = f.core.ctx.params;
+  check(p.browRaise === 0 && p.headYaw === 0.3, 'a tracked face, before a hit');
+  f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, tap: true, strength: 0.7 });
+  f.run(1);
+  check(p.browRaise > 0.8 && p.headYaw === 0.3, `a hit's surprise shows over the tracked face (brows ${p.browRaise.toFixed(2)}), the head stays tracked`);
+  f.run(10);
+  check(p.browRaise === 0 && p.headYaw === 0.3, `after the reaction the tracked face is back (brows ${p.browRaise.toFixed(3)})`);
+}
+
+{
+  // Fly off (camview mask): a hit dents and reacts, the head stays put.
+  const f = makeFace({ extra: [expression, react], impact: { sparks: { share: 0 } } });
+  f.core.events.emit('impact:fly', { on: false });
+  f.run(0.5);
+  let hit = null, most = 0;
+  f.core.events.on('impact:hit', (e) => { hit = e; });
+  f.core.events.emit('touch:kick', { u: 0.5, v: 0.45, vx: 3, vy: 0, strength: 1 });
+  f.core.events.emit('touch:grab', { u: 0.5, v: 0.45, down: true });
+  f.core.events.emit('touch:grab', { u: 0.8, v: 0.45, down: true });
+  f.run(1, () => { most = Math.max(most, Math.hypot(...(f.rig.body?.offset ?? [0, 0, 0]))); });
+  check(hit && hit.dented > 50 && most === 0, `with fly off a hit dents (${hit?.dented} dots) but the head does not move (${most.toFixed(3)})`);
+  check(f.core.ctx.params.browRaise > 0.5, 'and the face still reacts');
+}
+
+{
   // React: emotions by strength and rhythm, then back to the earlier face.
   const story = (kicks, gap = 0.1) => {
     const f = makeFace({ extra: [expression, react], impact: { sparks: { share: 0 } } });
