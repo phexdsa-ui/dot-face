@@ -114,6 +114,8 @@ export const DEFAULTS = {
       fullSpeed: 5,     // a drag this fast throws at full strength
       window: 0.06,     // seconds of finger movement the speed is measured over
       repeat: 0.15,     // seconds between throws while the finger keeps going fast
+      holdTime: 0.2,    // a finger kept this still for this long presses a dent (poke)
+      holdSlop: 0.02,   // how far, in short sides, a still finger may wander
     },
     body: {
       stiffness: 40,    // spring back to the middle; 40 is about one bounce a second
@@ -127,6 +129,25 @@ export const DEFAULTS = {
       maxOffset: 3,     // farthest the head may go from the middle
       wallMargin: 0.5,  // the head bounces when its middle gets this close to a screen edge
       wallBounce: 0.6,  // share of speed kept by a bounce off an edge
+      carry: 1,         // share of the head's movement every dot takes at once (1: the face moves as one piece)
+    },
+    dent: {
+      radius: 0.15,     // reach of a hit around the finger, in screen short sides
+      push: 2.5,        // speed given to the dots at the finger, at full strength
+      depth: 0.7,       // how much of that goes into the face, against along the drag
+      wait: [0.04, 0.12], // seconds the hit dots fly free (more at the centre)
+      stiff: [2, 5],    // spring boost that snaps them back (more at the centre)
+    },
+    sparks: {
+      share: 0.3,       // share of the dots near the centre of a hit that fly off
+      core: 0.5,        // only dots this close to the finger (share of radius) may fly
+      speed: 1.2,       // their speed at full strength
+      max: 400,         // most sparks one hit makes
+    },
+    poke: {
+      radius: 0.12,     // reach of a pressing finger, in screen short sides
+      force: 9,         // how hard it presses (the dent is about force / 60 deep)
+      refresh: 0.2,     // seconds between gathering the dots near the finger again
     },
     camera: {
       follow: 0.5,      // share of the head's movement the camera follows

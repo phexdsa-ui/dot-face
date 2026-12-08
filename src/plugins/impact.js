@@ -1,26 +1,35 @@
 // Impact plugin: a throw sends the whole head flying, spinning and squashing,
-// and a spring brings it back. The camera follows on a slower spring and
-// shakes on hard throws.
+// and a spring brings it back. The dots under the finger dent in and snap
+// back, and some fly off as sparks. The camera follows on a slower spring
+// and shakes on hard throws. A finger held still presses a dent in.
 //
 // Commands (events it listens for):
 //   touch:kick  { u, v, vx, vy, strength }   from plugins/touch.js, or any page
+//   touch:poke  { u, v, down }
 // Announcements (events it emits):
-//   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z] }
+//   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z],
+//                     region (name of the face part hit, or null), dented, sparks }
 //   impact:wall     { edge: 'left' | 'right' | 'top' | 'bottom', speed }
 //   impact:settled  {}   once everything is back at rest
 //
-// Needs ctx.camera and ctx.rig. Settings: config.impact.body and .camera.
+// Needs ctx.camera and ctx.rig; dents, sparks and pokes also ctx.dots.
+// Settings: config.impact.body, .dent, .sparks, .poke and .camera.
 // At rest it hands the rig no body and the camera a zero offset, so the
 // face is exactly as it would be without this plugin.
 
 const BODY = {
   stiffness: 40, damping: 0.3, push: 7, depth: 0.6, spin: 0.5,
   spinStiffness: 30, spinDamping: 0.3, squash: 0.25,
-  maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6,
+  maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6, carry: 1,
 };
+const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
+const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
+const POKE = { radius: 0.12, force: 9, refresh: 0.2 };
 const CAMERA = { follow: 0.5, stiffness: 15, damping: 0.6, shake: 0.04, shakeDecay: 1.5, roll: 0.3 };
 const MAX_STEP = 1 / 120;
 const REST = 2e-3;      // below this (and speeds below 10x) the head snaps to rest, under a pixel
+
+import { REGIONS, REGION_COUNT } from '../face/regions.js';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len = (a) => Math.sqrt(dot(a, a));
@@ -45,6 +54,14 @@ export default {
     this.ctx = ctx;
     this.body = { ...BODY, ...ctx.config.impact?.body };
     this.cam = { ...CAMERA, ...ctx.config.impact?.camera };
+    this.dent = { ...DENT, ...ctx.config.impact?.dent };
+    this.sparks = { ...SPARKS, ...ctx.config.impact?.sparks };
+    this.press = { ...POKE, ...ctx.config.impact?.poke };
+    this.regionWeight = new Float64Array(REGION_COUNT);
+    this.near = null;          // dots near a pressing finger (Int32Array), gathered on demand
+    this.nearCount = 0;
+    this.poking = null;        // { u, v } while a finger presses
+    this.gathered = 0;         // seconds since the near list was gathered
 
     this.pos = [0, 0, 0];      // head offset, world units
     this.vel = [0, 0, 0];
@@ -61,6 +78,10 @@ export default {
     this.p = [0, 0, 0, 0];     // projection scratch
 
     ctx.events.on('touch:kick', (e = {}) => this.kick(e));
+    ctx.events.on('touch:poke', (e = {}) => {
+      this.poking = e.down ? { u: e.u ?? 0.5, v: e.v ?? 0.5 } : null;
+      this.gathered = Infinity; // gather again at the new place
+    });
   },
 
   // The camera's right, up and back (towards the viewer) in world axes.
@@ -110,9 +131,119 @@ export default {
     for (let i = 0; i < 3; i++) this.spin[i] += spin[i];
 
     this.trauma = Math.min(1, this.trauma + 0.6 * strength);
+    if (this.resting) this.carry(true);
     this.resting = false;
-    this.ctx.events.emit('impact:hit', { strength, u, v, dir, spin });
+    const local = this.hit(u, v, dir, strength);
+    this.ctx.events.emit('impact:hit', { strength, u, v, dir, spin, ...local });
     return true;
+  },
+
+  // Is dot i on the face (not unborn, arriving or holding)?
+  live(i) {
+    const st = this.ctx.dots.state[i];
+    return st === 2 || st === 3; // STATE.ARRIVING, STATE.HOLDING
+  },
+
+  // Screen distance of dot i from the pixel (px, py), or -1 if the dot is
+  // behind the camera or on the far half of the head (farther than `far`).
+  distance(i, px, py, far = Infinity) {
+    const pos = this.ctx.dots.position;
+    const o = i * 3;
+    if (!this.ctx.camera.project(this.p, pos[o], pos[o + 1], pos[o + 2])) return -1;
+    if (this.p[3] > far) return -1;
+    return Math.hypot(this.p[0] - px, this.p[1] - py);
+  },
+
+  // View distance beyond which a dot is on the far half of the head.
+  far() {
+    const at = this.screen();
+    return at ? this.p[3] : Infinity;
+  },
+
+  // The local part of a throw: dent the dots near the finger, let some fly.
+  hit(u, v, dir, strength) {
+    const dots = this.ctx.dots;
+    if (!dots) return { region: null, dented: 0, sparks: 0 };
+    const cam = this.ctx.camera;
+    const dt = this.dent, sp = this.sparks;
+    const px = u * cam.width, py = v * cam.height;
+    const reach = dt.radius * Math.min(cam.width, cam.height);
+    const [, , back] = this.axes();
+    const p = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    const vel = dots.velocity;
+    const rng = this.ctx.rng;
+    const weights = this.regionWeight.fill(0);
+    const far = this.far();
+    let dented = 0, sparks = 0;
+
+    for (let i = 0; i < dots.capacity; i++) {
+      if (!this.live(i)) continue;
+      const d = this.distance(i, px, py, far);
+      if (d < 0 || d >= reach) continue;
+      const w = (1 - d / reach) ** 2;
+      weights[dots.region[i]] += w;
+      const o = i * 3;
+      const fly = sparks < sp.max && d < reach * sp.core && rng.next() < sp.share * strength;
+      if (fly) {
+        // A spark: off the face, towards the viewer and along the throw.
+        const s = sp.speed * strength * (0.6 + 0.8 * rng.next());
+        dots.retire(i);
+        for (let k = 0; k < 3; k++) {
+          vel[o + k] += (back[k] * 0.8 + dir[k] / p + (rng.next() - 0.5)) * s;
+        }
+        sparks++;
+        continue;
+      }
+      // A dent: pushed into the face and along the throw, then snapped back.
+      const s = dt.push * strength * w;
+      for (let k = 0; k < 3; k++) {
+        vel[o + k] += (-back[k] * dt.depth + (dir[k] / p) * (1 - dt.depth)) * s;
+      }
+      dots.release(i, dt.wait[0] + (dt.wait[1] - dt.wait[0]) * w, dt.stiff[0] + (dt.stiff[1] - dt.stiff[0]) * w);
+      dented++;
+    }
+
+    let best = -1;
+    for (let r = 0; r < REGION_COUNT; r++) if (weights[r] > 0 && (best < 0 || weights[r] > weights[best])) best = r;
+    return { region: best < 0 ? null : REGIONS[best], dented, sparks };
+  },
+
+  // A pressing finger pushes the dots near it into the face, every frame.
+  forces(dots) {
+    const poke = this.poking;
+    if (!poke || !dots) return;
+    const cam = this.ctx.camera;
+    const px = poke.u * cam.width, py = poke.v * cam.height;
+    const reach = this.press.radius * Math.min(cam.width, cam.height);
+    const N = dots.capacity;
+
+    // Gather the dots within reach (with room to spare) now and then.
+    if (this.gathered >= this.press.refresh) {
+      if (!this.near) this.near = new Int32Array(N);
+      let n = 0;
+      const far = this.far();
+      for (let i = 0; i < N; i++) {
+        if (!this.live(i)) continue;
+        const d = this.distance(i, px, py, far);
+        if (d >= 0 && d < reach * 1.5) this.near[n++] = i;
+      }
+      this.nearCount = n;
+      this.gathered = 0;
+    }
+
+    const [, , back] = this.axes();
+    const force = dots.force;
+    for (let n = 0; n < this.nearCount; n++) {
+      const i = this.near[n];
+      if (!this.live(i)) continue;
+      const d = this.distance(i, px, py);
+      if (d < 0 || d >= reach) continue;
+      const w = (1 - d / reach) ** 2 * this.press.force;
+      const o = i * 3;
+      force[o] -= back[0] * w;
+      force[o + 1] -= back[1] * w;
+      force[o + 2] -= back[2] * w;
+    }
   },
 
   // Keeps the head's middle on screen: bounce off the edges, and a hard limit.
@@ -160,6 +291,7 @@ export default {
   },
 
   update(dt) {
+    this.gathered += dt;
     if (this.resting || !(dt > 0)) return;
     const n = Math.max(1, Math.ceil(dt / MAX_STEP));
     for (let s = 0; s < n; s++) this.step(dt / n);
@@ -213,8 +345,24 @@ export default {
     off.roll = -c.roll * dot(this.turn, back) + shake * Math.sin(t * 47 + 4);
   },
 
+  // While thrown, every part of the face takes the same share of the body's
+  // movement. Normally the mouth and jaw follow more closely than the rest
+  // (physics.follow), which would tear the face in two during a throw.
+  carry(on) {
+    const follow = this.ctx.dots?.physics?.follow;
+    if (!follow) return;
+    if (on) {
+      this.savedFollow = Float32Array.from(follow);
+      follow.fill(this.body.carry);
+    } else if (this.savedFollow) {
+      follow.set(this.savedFollow);
+      this.savedFollow = null;
+    }
+  },
+
   // Everything back to exactly zero.
   rest() {
+    this.carry(false);
     for (const a of [this.pos, this.vel, this.turn, this.spin, this.camPos, this.camVel]) a.fill(0);
     this.trauma = 0;
     this.resting = true;
