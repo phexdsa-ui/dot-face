@@ -338,7 +338,6 @@ const menu = createLiveMenu({
           core.events.emit('lipsync:stop');
     }),
     library: action('library', 'Library', () => openLibrary()),
-    split: action('split', 'Split voice', () => voice.split()),
     save: action('save', 'Save voice', () => {
       const link = Object.assign(document.createElement('a'), { href: voiceFile.url, download: voiceFile.name });
       link.click();
@@ -365,7 +364,7 @@ const menu = createLiveMenu({
   hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
-    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'split', 'save', 'mouth'] },
+    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
     { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
@@ -455,7 +454,7 @@ const bubble = createSpeechBubble({
 });
 function openLibrary(source) {
   songs ??= createLibrary({ app: appBridge, samples: SAMPLES });
-  library ??= createLibraryPanel({ library: songs, onSave: saveTrack, app: appBridge, onPick: playTrack });
+  library ??= createLibraryPanel({ library: songs, onSave: saveTrack, onSplit: splitTrack, app: appBridge, onPick: playTrack });
   library.open(source);
 }
 // ?library in the address (the floater's Music item): the Library opens at once.
@@ -477,6 +476,12 @@ async function playTrack(track) {
   if (!track.file) libraryUrl = url;
   say(''); // the loading line goes; the credit is the face's to say
   sayCredit(track);
+}
+// ✂ in the Library: the song, then Split voice (which pauses everything and
+// shows its own progress cover); the mouth then follows only the voice.
+async function splitTrack(track) {
+  await playTrack(track);
+  setTimeout(() => voice.split(), 0); // after the Library has closed
 }
 // ⬇ in the Library: a copy of the song on the phone. In the app it goes to
 // Music/Dot face (the Phone tab and music apps find it there); in a browser
@@ -530,13 +535,11 @@ let voiceFile = {};
 let splitting = false;
 core.events.on('voice:status', ({ state: s, text, canSplit, saveUrl, saveName }) => {
   voiceFile = { url: saveUrl, name: saveName };
-  menu.set('split', { disabled: !canSplit, busy: s === 'splitting' });
   menu.set('save', { hidden: !saveUrl });
   if (s === 'splitting' || splitting) say(text, { hold: s === 'splitting' }); // the end result fades
   splitting = s === 'splitting';
 });
 // voice-track announced its first state before this listener; this is the same state.
-menu.set('split', { disabled: !voice.canSplit });
 
 // The camera: lit while it runs, busy while it loads. An error goes to the status line.
 core.events.on('facetrack:status', ({ state: s, error }) => {
