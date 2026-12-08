@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Mic in the menu: the mouth follows your own voice. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- WebView (Chromium) opens no microphone without it: NotReadableError. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Listen in the menu: the mouth follows what other apps play (Android asks each time). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
