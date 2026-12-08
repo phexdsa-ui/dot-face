@@ -25,7 +25,8 @@
   Over apps, see-through above every app; its Float button folds it into a face-only floater, a long press opens it again;
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball;
-  Memory: repeat the face's moods in order, games/mood-memory.js),
+  Memory: repeat the face's moods in order, games/mood-memory.js;
+  Catch: tilt or drag the face to eat falling dots, games/face-catch.js),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -106,6 +107,7 @@ import person from './src/plugins/person.js';
 import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
+import { createFaceCatch } from './games/face-catch.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
@@ -339,7 +341,7 @@ function openSinger(overApps = false, what = '') {
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
-const GAMES = { pool: createPool, memory: createMoodMemory };
+const GAMES = { pool: createPool, memory: createMoodMemory, catch: createFaceCatch };
 let game = null;
 const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
 const bump = (side, strength) => {
@@ -506,6 +508,7 @@ const RINGS = {
   games: [
     { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
     { icon: '🧠', label: 'Memory', act: () => startGame('memory'), keepOpen: true },
+    { icon: '🌠', label: 'Catch', act: () => startGame('catch'), keepOpen: true },
     back,
   ],
 };
