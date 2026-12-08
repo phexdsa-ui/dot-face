@@ -16,8 +16,10 @@ export const FEATURED = [
     kind: 'apk',
     title: 'Floating face for Android',
     about: 'The dot face floats over your other apps. Tap, flick and hold it for the menu.',
-    href: `${REPO}/releases/download/overlay/dot-face-overlay.apk`,
-    release: `${REPO}/releases/tag/overlay`,
+    // GitHub releases, tried in order: the build from main, then the
+    // preview build from a branch. The card links the first that exists.
+    releases: ['overlay', 'overlay-preview'],
+    asset: 'dot-face-overlay.apk',
     note: 'Android 8 or newer. Allow installing from your browser when the phone asks.',
   },
   {

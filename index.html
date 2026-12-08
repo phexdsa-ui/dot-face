@@ -252,8 +252,7 @@ for (const f of FEATURED) {
   const a = document.createElement('a');
   a.className = 'feature';
   if (f.kind === 'apk') {
-    a.href = f.href;
-    a.setAttribute('download', '');
+    a.href = `${REPO}/releases/download/${f.releases[0]}/${f.asset}`;
     a.innerHTML = `<div class="apk-pic"><span>📱</span></div><div class="body"><span class="kind">Android app</span>
       <b></b><span class="about"></span><span class="go"><span class="btn">Download APK</span><small></small></span></div>`;
     a.querySelector('small').textContent = f.note ?? '';
@@ -266,9 +265,9 @@ for (const f of FEATURED) {
   a.querySelector('b').textContent = f.title;
   a.querySelector('.about').textContent = f.about ?? '';
   $('featured').append(a);
-  if (f.release) {
+  if (f.releases) {
     const more = document.createElement('a');
-    more.href = f.release;
+    more.href = `${REPO}/releases`;
     more.textContent = 'all builds';
     more.target = '_blank';
     more.style.cssText = 'font-size:12px;color:var(--dim);margin-left:auto';
@@ -277,6 +276,26 @@ for (const f of FEATURED) {
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:4px';
     a.replaceWith(wrap);
     wrap.append(a, more);
+    findRelease(f, a);
+  }
+}
+
+// Links the APK card to the first of its releases that exists, and says so
+// when that is a preview build. Offline, the card keeps the first link.
+async function findRelease(f, a) {
+  const api = REPO.replace('https://github.com/', 'https://api.github.com/repos/');
+  for (const [i, tag] of f.releases.entries()) {
+    let res;
+    try { res = await fetch(`${api}/releases/tags/${tag}`); } catch { return; }
+    if (!res.ok) continue;
+    const release = await res.json();
+    const asset = release.assets?.find((x) => x.name === f.asset);
+    if (!asset) continue;
+    a.href = asset.browser_download_url;
+    const when = new Date(asset.updated_at ?? release.published_at)
+      .toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    a.querySelector('.kind').textContent = i ? `Android app · preview build, ${when}` : `Android app · ${when}`;
+    return;
   }
 }
 
