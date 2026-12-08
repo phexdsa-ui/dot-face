@@ -5,6 +5,12 @@
 // pull is a hard shot too: for a cue ball close to the border, where there is
 // no room to pull back far.
 //
+// 👤/👥 switches between one player and two players on one phone (simple
+// 8-ball): the first ball potted gives that player solids (1-7) or stripes
+// (9-15); potting one of yours keeps your turn, anything else (a miss, the
+// other's ball, the face in a pocket) passes it. The 8 wins once your group
+// is cleared and loses before that.
+//
 //   const game = createPool({ host, face, events });
 //   game.stop();
 //
@@ -37,7 +43,10 @@ export function createPool({ host, face, events = {} }) {
     b.addEventListener('pointerdown', (e) => e.stopPropagation());
     return b;
   };
-  bar.append(button('↺', () => rack()), button('✕', () => events.exit?.()));
+  let players = 1;   // 1, or 2 taking turns on one phone
+  const who = button('👤', () => { players = players === 1 ? 2 : 1; who.textContent = players === 1 ? '👤' : '👥'; rack(); });
+  who.setAttribute('aria-label', 'One or two players');
+  bar.append(who, button('↺', () => rack()), button('✕', () => events.exit?.()));
   // The power scaler: the pull times scale, up to full power.
   let scale = 1;
   const scaler = document.createElement('label');
@@ -66,6 +75,11 @@ export function createPool({ host, face, events = {} }) {
   let aim = null;     // { x, y } of the finger while pulling back
   let shots = 0;
   let won = false;
+  let turn = 0;          // two players: whose turn, 0 or 1
+  let groups = [null, null]; // 'solids' | 'stripes' per player, once the first ball drops
+  let winner = -1;       // two players: who won
+  let shot = null;       // the shot in play: { potted: [ball numbers], scratch }
+  let note = '';         // a short line about the last shot (two players)
   let lastHit = 0;
   let raf = 0;
   let last = performance.now();
@@ -90,6 +104,7 @@ export function createPool({ host, face, events = {} }) {
     balls = [];
     won = false;
     shots = 0;
+    turn = 0; groups = [null, null]; winner = -1; shot = null; note = '';
     // A triangle of 15 in the top third, the 8 (black) in the middle.
     const order = [0, 9, 1, 10, 7, 2, 11, 3, 12, 4, 13, 5, 14, 6, 8];
     const top = H * 0.33;
@@ -200,16 +215,44 @@ export function createPool({ host, face, events = {} }) {
     if (b.cue) {
       events.pocket?.(true);
       scratchAt = performance.now() + 1200;
+      if (shot) shot.scratch = true;
     } else {
       events.pocket?.(false);
-      if (balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); }
+      if (shot) shot.potted.push(b.n);
+      if (players === 1 && balls.every((o) => o.cue || o.sunk)) { won = true; events.won?.(); }
     }
+  }
+
+  // ---------- two players: whose turn after a shot ----------
+  const groupOf = (n) => (n < 8 ? 'solids' : n > 8 ? 'stripes' : null);
+  const leftOf = (group) => balls.filter((b) => !b.cue && !b.sunk && groupOf(b.n) === group).length;
+  function judge({ potted, scratch }) {
+    const me = turn, other = 1 - turn;
+    const name = (p) => `Player ${p + 1}`;
+    if (potted.includes(8)) {
+      const cleared = groups[me] && leftOf(groups[me]) === 0;
+      winner = cleared && !scratch ? me : other;
+      won = true;
+      note = winner === me ? `${name(me)} sinks the 8!` : `${name(me)} sank the 8 too early`;
+      events.won?.();
+      return;
+    }
+    const own = potted.filter((n) => groupOf(n));
+    if (!groups[me] && own.length && !scratch) { // the first ball potted picks the groups
+      groups[me] = groupOf(own[0]);
+      groups[other] = groups[me] === 'solids' ? 'stripes' : 'solids';
+    }
+    const mine = groups[me] ? own.filter((n) => groupOf(n) === groups[me]).length : own.length;
+    if (scratch) { note = `Face in the pocket: ${name(other)}'s turn`; turn = other; return; }
+    if (mine > 0) { note = `${name(me)} again`; return; }
+    note = `${name(me)} potted none of theirs`;
+    turn = other;
   }
 
   // ---------- touch: pull back from the face, let go to shoot ----------
   const maxPull = () => Math.min(W, H) * 0.35;
   canvas.addEventListener('pointerdown', (e) => {
-    if (cue.sunk || moving()) return;
+    if (cue.sunk || moving() || shot || (players === 2 && won)) return;
     if (Math.hypot(e.clientX - cue.x, e.clientY - cue.y) > RC * 3) return;
     aim = { x: e.clientX, y: e.clientY };
     canvas.setPointerCapture?.(e.pointerId);
@@ -227,6 +270,7 @@ export function createPool({ host, face, events = {} }) {
     const d = Math.hypot(dx, dy);
     cue.vx = (dx / d) * speed; cue.vy = (dy / d) * speed;
     shots++;
+    if (players === 2) shot = { potted: [], scratch: false };
   };
   canvas.addEventListener('pointerup', (e) => { e.stopPropagation(); release(e, true); });
   canvas.addEventListener('pointercancel', (e) => release(e, false));
@@ -297,7 +341,18 @@ export function createPool({ host, face, events = {} }) {
     g.font = '14px system-ui';
     g.textAlign = 'left'; g.textBaseline = 'top';
     const left = balls.filter((b) => !b.cue && !b.sunk).length;
-    g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · pull back from the face`, RAIL + 8, RAIL + 8);
+    if (players === 1) {
+      g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · pull back from the face`, RAIL + 8, RAIL + 8);
+    } else {
+      const tag = (p) => `P${p + 1}${groups[p] ? ` ${groups[p]} ${7 - leftOf(groups[p])}/7` : ''}`;
+      g.fillText(won ? `Player ${winner + 1} wins! ↺ for another` : `${tag(0)} · ${tag(1)}`, RAIL + 8, RAIL + 8);
+      if (!won) {
+        g.font = 'bold 16px system-ui';
+        g.fillStyle = turn === 0 ? 'rgba(130, 200, 255, 0.95)' : 'rgba(255, 170, 120, 0.95)';
+        g.fillText(`Player ${turn + 1}'s turn`, RAIL + 8, RAIL + 28);
+      }
+      if (note) { g.font = '13px system-ui'; g.fillStyle = 'rgba(205, 221, 238, 0.75)'; g.fillText(note, RAIL + 8, RAIL + 50); }
+    }
   }
 
   function frame(now) {
@@ -311,6 +366,8 @@ export function createPool({ host, face, events = {} }) {
       Object.assign(cue, { sunk: false, fade: 1, x: W / 2, y: H * 0.72, vx: 0, vy: 0 });
       for (const b of balls) if (!b.sunk && !b.cue && Math.hypot(b.x - cue.x, b.y - cue.y) < b.r + RC) b.y -= (b.r + RC) * 2;
     }
+    // Two players: once everything stands still (and the face is back), the turn is decided.
+    if (shot && !moving() && !cue.sunk) { const done = shot; shot = null; judge(done); }
     events.rolled?.(Math.max(-1, Math.min(1, cue.vx / (R * 40))));
     placeFace();
     draw();
