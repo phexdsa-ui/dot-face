@@ -195,6 +195,20 @@ public class OverlayService extends Service {
         lp.x = prefs.x() >= 0 ? prefs.x() : sw - lp.width - dp(12);
         lp.y = prefs.y() >= 0 ? prefs.y() : sh / 3;
 
+        frame = new DragFrame(this);
+        makeWeb();
+        wm.addView(frame, lp);
+        load();
+
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screen, f);
+        running = true;
+    }
+
+    /** The floater's page, in the window's frame. Made again if its process dies. */
+    private void makeWeb() {
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
         web.setVerticalScrollBarEnabled(false);
@@ -230,21 +244,26 @@ public class OverlayService extends Service {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return WebAssets.openOutside(OverlayService.this, request); // links leave for the browser
             }
+            /**
+             * The app's pages share one process: when it dies (out of memory,
+             * say in a long Split voice) the floater's page goes too. It is
+             * made again instead of taking the app down.
+             */
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (view != web || frame == null) return true;
+                frame.removeView(view);
+                view.destroy();
+                loadedUrl = null;
+                makeWeb();
+                load();
+                return true;
+            }
         });
 
         web.addJavascriptInterface(new Bridge(), "Android");
-
-        frame = new DragFrame(this);
         frame.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        wm.addView(frame, lp);
-        load();
-
-        IntentFilter f = new IntentFilter();
-        f.addAction(Intent.ACTION_SCREEN_OFF);
-        f.addAction(Intent.ACTION_SCREEN_ON);
-        registerReceiver(screen, f);
-        running = true;
     }
 
     /** Files in the app's assets, with the types that modules and WebAssembly need. */

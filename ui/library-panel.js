@@ -10,8 +10,11 @@
 // song's page. With onSave, each song that is not on the phone already gets
 // a ⬇ button that keeps a copy (the page saves it). With onSplit, each song
 // that is not just a voice already (Vocals, a sample with its voice file)
-// gets a ✂ button: the page sings it with the voice split off; the panel
-// closes like after a tap on ▶. "Free licences only" (on by default) hides NC and ND songs.
+// gets a ✂ button that splits its voice off right in the list:
+//   onSplit(track, { onProgress({ stage, progress }), signal }) -> Promise
+// The row shows a progress bar and a ✕ that aborts (signal); the song's
+// other buttons are locked meanwhile, and one split runs at a time. Once
+// split, the row says so (hasVoice(track) tells the panel after a new search). "Free licences only" (on by default) hides NC and ND songs.
 // app: window.AndroidSing in the Android app, for the phone's own songs
 // (songs(), askSongs()); a browser lists picked files under Phone instead.
 
@@ -50,6 +53,12 @@ const STYLE = `
   background: #2a4; color: #fff; }
 .lib-badge.nc, .lib-badge.nd { background: #b82; }
 .lib-list a { color: #8cf; flex: none; padding: 6px; text-decoration: none; }
+.lib-list li { flex-wrap: wrap; }
+.lib-progress { flex: 1 0 100%; display: flex; align-items: center; gap: 8px; font-size: 11px; }
+.lib-progress[hidden] { display: none; }
+.lib-progress progress { flex: 1; height: 8px; accent-color: #6af; }
+.lib-progress button { width: 32px; height: 32px; border-radius: 50%; padding: 0; flex: none; }
+.lib-voice { color: #9e9; font-size: 11px; margin-left: 4px; }
 .lib-list .lib-save, .lib-list .lib-split { flex: none; width: 36px; height: 36px; border-radius: 50%; padding: 0; }
 .lib-note { min-height: 1.2em; font-size: 12px; margin: 0 2px; }
 .lib-more { align-self: center; }
@@ -57,7 +66,7 @@ const STYLE = `
 
 const clock = (s) => (s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : '');
 
-export function createLibraryPanel({ library, onPick, onSave = null, onSplit = null, app = null, parent = document.body }) {
+export function createLibraryPanel({ library, onPick, onSave = null, onSplit = null, hasVoice = () => false, app = null, parent = document.body }) {
   if (!document.getElementById(STYLE_ID)) {
     document.head.append(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: STYLE }));
   }
@@ -92,7 +101,10 @@ export function createLibraryPanel({ library, onPick, onSave = null, onSplit = n
   const tabs = SOURCES.map((s) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: s.label, title: s.about });
     b.setAttribute('role', 'tab');
-    b.onclick = () => { source = s.id; showTabs(); run(); };
+    b.onclick = () => {
+      if (splitting) { note.textContent = 'a split is running: wait for it or press ✕'; return; }
+      source = s.id; showTabs(); run();
+    };
     $('.lib-tabs').append(b);
     return [s.id, b];
   });
@@ -120,10 +132,11 @@ export function createLibraryPanel({ library, onPick, onSave = null, onSplit = n
     li.append(play, textBox);
     if (onSplit && !track.voiceOnly && !track.vocals) {
       const split = Object.assign(document.createElement('button'), { className: 'lib-split', textContent: '✂', type: 'button' });
-      split.setAttribute('aria-label', `Sing ${track.title} with the voice split off`);
-      split.title = 'Split voice: the mouth follows only the singing';
-      split.onclick = () => pick(track, split, onSplit);
+      split.setAttribute('aria-label', `Split the voice of ${track.title}`);
+      split.title = 'Split voice: the mouth then follows only the singing';
+      split.onclick = () => splitRow(track, li);
       li.append(split);
+      if (hasVoice(track)) markSplit(li);
     }
     if (onSave && track.source !== 'phone') {
       const save = Object.assign(document.createElement('button'), { className: 'lib-save', textContent: '⬇', type: 'button' });
@@ -138,6 +151,63 @@ export function createLibraryPanel({ library, onPick, onSave = null, onSplit = n
     }
     li.track = track;
     return li;
+  }
+
+  // ---------- ✂ in the row ----------
+  let splitting = null; // { li, controller } while a split runs
+  const STAGES = { download: 'getting the splitter', decode: 'reading the song', split: 'splitting', encode: 'saving', load: 'loading the song' };
+
+  function markSplit(li) {
+    const title = li.querySelector('.lib-title');
+    if (!title.querySelector('.lib-voice')) title.append(Object.assign(document.createElement('span'), { className: 'lib-voice', textContent: '· voice split' }));
+    const split = li.querySelector('.lib-split');
+    if (split) { split.dataset.done = '1'; split.disabled = true; split.title = 'The voice is split: ▶ sings with it'; }
+  }
+
+  function lockRow(li, on) {
+    for (const b of li.querySelectorAll('.lib-play, .lib-save, .lib-split')) b.disabled = on || (b.classList.contains('lib-split') && b.dataset.done === '1');
+  }
+
+  async function splitRow(track, li) {
+    if (splitting) { note.textContent = 'one split at a time: wait for it or press ✕'; return; }
+    const controller = new AbortController();
+    splitting = { li, controller };
+    const bar = document.createElement('div');
+    bar.className = 'lib-progress';
+    const label = document.createElement('span');
+    const meter = Object.assign(document.createElement('progress'), { max: 1, value: 0 });
+    const stop = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕' });
+    stop.setAttribute('aria-label', 'Stop splitting');
+    stop.onclick = () => controller.abort();
+    bar.append(label, meter, stop);
+    li.append(bar);
+    lockRow(li, true);
+    li.querySelector('.lib-split')?.classList.add('lib-busy');
+    label.textContent = 'starting';
+    note.textContent = '';
+    const started = performance.now();
+    try {
+      await onSplit(track, {
+        signal: controller.signal,
+        onProgress: ({ stage, progress }) => {
+          label.textContent = `${STAGES[stage] ?? stage} ${Math.round((progress ?? 0) * 100)}%`;
+          if (Number.isFinite(progress)) meter.value = progress; else meter.removeAttribute('value');
+        },
+      });
+      bar.remove();
+      lockRow(li, false);
+      const split = li.querySelector('.lib-split');
+      if (split) split.dataset.done = '1';
+      markSplit(li);
+      note.textContent = `voice of "${track.title}" split in ${Math.round((performance.now() - started) / 1000)} s: ▶ sings with it`;
+    } catch (err) {
+      bar.remove();
+      lockRow(li, false);
+      note.textContent = controller.signal.aborted ? 'splitting stopped' : `split failed: ${err?.message ?? err}`;
+    } finally {
+      li.querySelector('.lib-split')?.classList.remove('lib-busy');
+      splitting = null;
+    }
   }
 
   async function pick(track, button, run = onPick) {
@@ -189,6 +259,7 @@ export function createLibraryPanel({ library, onPick, onSave = null, onSplit = n
 
   async function run({ append = false } = {}) {
     const mine = ++turn;
+    if (splitting && !append) { note.textContent = 'a split is running: wait for it or press ✕'; return; } // its row would go
     if (!append) { page = 1; list.replaceChildren(); }
     more.hidden = true;
     const q = input.value;
@@ -237,18 +308,20 @@ export function createLibraryPanel({ library, onPick, onSave = null, onSplit = n
   addEventListener('android-songs', onSongs);
 
   function open(which = source) {
+    el.hidden = false;
+    if (splitting) return; // the list stays as it is while a split runs
     source = which;
     showTabs();
-    el.hidden = false;
     run();
   }
-  function close() { el.hidden = true; }
+  function close() { el.hidden = true; } // a running split goes on; its row shows it when the Library opens again
 
   showTabs();
   return {
     open, close, el, run,
     get opened() { return !el.hidden; },
     get source() { return source; },
+    get splitting() { return !!splitting; },
     dispose() { removeEventListener('keydown', onKey, true); removeEventListener('android-songs', onSongs); el.remove(); },
   };
 }
