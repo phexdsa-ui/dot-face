@@ -294,6 +294,8 @@ public class OverlayService extends Service {
                 for (String r : request.getResources()) {
                     if (!pageMay(r)) {
                         request.deny();
+                        String why = whyNot(r);
+                        main.post(() -> Toast.makeText(OverlayService.this, why, Toast.LENGTH_LONG).show());
                         return;
                     }
                 }
@@ -360,6 +362,17 @@ public class OverlayService extends Service {
 
     private boolean micAllowed() {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Why pageMay said no, for a toast (so a refusal on a phone can be told apart). */
+    private String whyNot(String resource) {
+        boolean cam = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource);
+        boolean mic = PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource);
+        if (!cam && !mic) return "Blocked: " + resource;
+        String what = cam ? "camera" : "microphone";
+        if (cam ? !cameraAllowed() : !micAllowed()) return "The " + what + " is not allowed for Dot face yet";
+        return "The floater runs without the " + what + " type (Android " + Build.VERSION.SDK_INT
+                + "): open the app once from its icon, then try again";
     }
 
     /** May a page here use this WebView resource now (camera or microphone)? */

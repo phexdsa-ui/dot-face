@@ -245,11 +245,11 @@ function mic(on) {
   stopSinging();
   core.events.emit('lipsync:mic', { on: true });
 }
-core.events.on('lipsync:status', ({ state: s, source }) => {
+core.events.on('lipsync:status', ({ state: s, source, error }) => {
   state.mic = s === 'listening' && source === 'mic';
   state.listen = s === 'listening' && source === 'apps';
   core.events.emit('facetrack:mouth', { on: !state.mic && !state.listen });
-  if (s === 'error' && !state.singing && !state.listen) app?.toast?.('The microphone did not open');
+  if (s === 'error' && !state.singing && !state.listen) app?.toast?.(`The microphone did not open: ${error?.name ?? ''} ${error?.message ?? error ?? ''}`.trim());
 });
 
 // ---------- listen: the mouth follows what other apps play ----------
