@@ -20,8 +20,9 @@
   The menu (main ring): You (Me: the front camera, the face copies yours;
   My face: the dots take your shape and colours, with the capture guide;
   Plain goes back), Mood (every expression), Action (Sing the sample song lip
-  synced; Sleep, a tap wakes it; Wander, app only), Hook (the full Sing along page: in the app it opens full screen and the
-  floater waits hidden until Back), Look (a button per dot colour, Darkness),
+  synced; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
+  Over apps, see-through above every app; its Float button folds it into a face-only floater, a long press opens it again;
+  the floater waits hidden until Back), Look (a button per dot colour, Darkness),
   Games (Pool: the table fills the screen and the face is the cue ball),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
@@ -42,10 +43,11 @@
                   dotface.kick(vx, vy)           the window was flicked (screen short sides a second)
                   dotface.wall(edge, speed)      the thrown window hit 'left', 'right', 'top' or 'bottom'
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
-                  dotface.singerDone()           back from the singer (Hook): the floater shows again
+                  dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.toast(text),
                   Android.game(name), Android.gameOver(),
-                  Android.wander(on), Android.setDarkness(percent), Android.singer()
+                  Android.wander(on), Android.setDarkness(percent), Android.singer(),
+                  Android.singerOverlay(), Android.singerLibrary() (Music)
   In a plain browser the page does all of it itself.
 -->
 <style>
@@ -267,17 +269,23 @@ async function myFace() {
   closeMenu();
 }
 
-// ---------- hook: the singer ----------
+// ---------- the singer ----------
 // The whole Sing along page (tests/test-sing.html). The app opens it full
 // screen in its own screen (SingActivity) and hides the floater until it is
 // left; the floater lets go of the camera and its song first. A browser
-// just goes to the page.
-function hook() {
+// just goes to the page. overApps: the same page in a see-through window over
+// every app (SingerOverlay.java); its Float button folds it into a
+// face-only floater (drag to move), a long press on that opens it again.
+// what = 'library': the singer opens on its music Library (Android.singerLibrary,
+// from the music library work; until the app has it, the plain singer opens).
+function openSinger(overApps = false, what = '') {
   if (state.me) me(false);
   stopSinging();
   sleep(false);
-  if (app?.singer) app.singer();
-  else location.href = new URL('tests/test-sing.html', location.href).href;
+  if (overApps && app?.singerOverlay) app.singerOverlay();
+  else if (what === 'library' && app?.singerLibrary) app.singerLibrary();
+  else if (app?.singer) app.singer();
+  else location.href = new URL('tests/test-sing.html' + (what === 'library' ? '?library' : ''), location.href).href;
 }
 
 // ---------- games ----------
@@ -395,8 +403,9 @@ const RINGS = {
     { icon: '🎬', label: 'Action', ring: 'action' },
     { icon: '🎨', label: 'Look', ring: 'look' },
     { icon: '🎮', label: 'Games', ring: 'games' },
-    // Hook: the singer (Sing along, everything of tests/test-sing.html).
-    { icon: '🪝', label: 'Hook', act: hook },
+    // Singer: Sing along, everything of tests/test-sing.html.
+    { icon: '🎤', label: 'Singer', ring: 'singer' },
+    { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library') }, // the singer's song Library
     { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
@@ -429,6 +438,12 @@ const RINGS = {
       on: () => dots.scheme === name, act: () => core.events.emit('colors:scheme', { name }), stay: true,
     })),
     { icon: '🌗', label: () => `Dark ${Math.round(darkness * 100)}%`, act: nextDarkness, stay: true },
+    back,
+  ],
+  // Singer: full screen, or see-through over every app (app only).
+  singer: [
+    { icon: '🖥️', label: 'Full screen', act: () => openSinger() },
+    { icon: '🫧', label: 'Over apps', act: () => openSinger(true), app: true },
     back,
   ],
   // Games: each starts with act; keepOpen, as the game takes over the window.

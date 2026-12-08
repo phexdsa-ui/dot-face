@@ -43,7 +43,7 @@ import java.io.OutputStream;
 
 /**
  * The singer: the whole Sing along page (tests/test-sing.html, bundled in
- * the app) on a full screen of its own. Hook in the floater's menu opens it;
+ * the app) on a full screen of its own. Singer in the floater's menu opens it;
  * the floater hides meanwhile and comes back when this closes (Back, or Back
  * to the floater in the page's menu).
  *

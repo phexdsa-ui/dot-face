@@ -197,6 +197,74 @@ core.use(backdrop, { canvas });
 // View small: the preview goes below the hot row (8 px gap), not under it.
 const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
 core.use(camview, { canvas, mode: 'mask', small: smallPreview });
+// ?overlay: the app shows this page see-through over every app (SingerOverlay.java):
+// no black page and no black canvas, only the face and the controls.
+const overApps = new URLSearchParams(location.search).has('overlay');
+if (overApps) {
+  document.documentElement.style.background = document.body.style.background = 'transparent';
+  core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
+  // Float (in the hot row) folds it into a floater: only the face (and what is
+  // behind it) stays. A long press on the floater brings it to the middle of
+  // the screen with a ring: Singer (full screen again), Small (the singer
+  // closes, the plain floater comes back), Stay (abort: stays the small singer
+  // face, also a tap beside the ring) and Close (held 1 s: the app ends). The app calls
+  // singerFloat('full' | 'small' | 'menu') as its window changes.
+  const style = document.createElement('style');
+  style.textContent = `
+    html.dotface-floater body > *:not(canvas):not([data-dotface-layer]):not(.float-ring) { display: none !important; }
+    .float-ring { position: fixed; inset: 0; display: none; z-index: 50; }
+    html.float-menu .float-ring { display: block; }
+    .float-ring button { position: absolute; width: 64px; height: 64px; margin: -32px; border-radius: 50%;
+      border: 1px solid rgba(102, 170, 255, 0.55); background: rgba(8, 14, 28, 0.82); color: #dde;
+      font: 11px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 2px; padding: 0; touch-action: none; animation: ring-pop 0.22s ease-out; }
+    .float-ring button b { font-size: 22px; font-weight: normal; line-height: 1; }
+    @keyframes ring-pop { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }`;
+  document.head.append(style);
+  const ring = document.createElement('div');
+  ring.className = 'float-ring';
+  // [icon, label, where (fractions of the window), run, held seconds]
+  const ITEMS = [
+    ['🎤', 'Singer', [0.15, 0.3], () => appBridge?.unfold?.()],
+    ['🙂', 'Small', [0.5, 0.12], () => appBridge?.close?.()],
+    ['✕', 'Close', [0.85, 0.3], () => appBridge?.quit?.(), 1],
+    ['↩', 'Stay', [0.5, 0.88], () => appBridge?.fold?.()],
+  ];
+  for (const [icon, label, [x, y], run, hold] of ITEMS) {
+    const b = document.createElement('button');
+    b.innerHTML = `<b>${icon}</b>${label}`;
+    b.style.left = `${x * 100}%`;
+    b.style.top = `${y * 100}%`;
+    if (!hold) b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
+    else { // held, so it is not hit by accident: it fills red as you hold
+      let t0 = 0, raf = 0;
+      const show = (k) => { b.style.background = k > 0 ? `conic-gradient(rgba(230,60,60,.95) ${k * 360}deg, rgba(8,14,28,.82) 0)` : ''; };
+      const stop = () => { cancelAnimationFrame(raf); raf = 0; show(0); };
+      b.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        t0 = performance.now();
+        const step = () => {
+          const k = (performance.now() - t0) / 1000 / hold;
+          if (k >= 1) { stop(); run(); return; }
+          show(k);
+          raf = requestAnimationFrame(step);
+        };
+        raf = requestAnimationFrame(step);
+      });
+      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
+      b.addEventListener('click', (e) => e.stopPropagation());
+    }
+    ring.append(b);
+  }
+  ring.addEventListener('click', () => appBridge?.fold?.()); // a tap beside the ring: back to small
+  document.body.append(ring);
+  globalThis.singerFloat = (mode) => {
+    if (mode === true) mode = 'small'; else if (mode === false) mode = 'full';
+    if (mode !== 'full') menu.open(null);
+    document.documentElement.classList.toggle('dotface-floater', mode !== 'full');
+    document.documentElement.classList.toggle('float-menu', mode === 'menu');
+  };
+}
 
 // Swaps in a field of another size while the page runs. The person and the
 // scheme move over; the camera, the song and the colours stay. Returns false
@@ -316,6 +384,7 @@ const menu = createLiveMenu({
     }),
     fullscreen: toggle('fullscreen', 'Fullscreen', fs.toggle),
     floater: action('face', 'Back to the floater', () => appBridge?.close()),
+    float: action('viewSmall', 'Float: only the face, over your apps', () => appBridge?.fold?.()),
     checks: toggle('checks', 'Show the checks', () => showChecks(document.getElementById('out').hidden)),
     // Shown with the list when the live checks did not run: the same page again, with ?checks (the dot count stays).
     rerun: action('checks', 'Run the live checks', () => {
@@ -324,12 +393,12 @@ const menu = createLiveMenu({
       location.href = url;
     }),
   },
-  hot: ['camera', 'me', 'play', 'colour', 'view', appBridge ? 'floater' : 'fullscreen'],
+  hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
     { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
-    { id: 'screen', icon: 'screen', label: 'Screen', items: [appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
+    { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
   bars: [
     { id: 'song', icon: 'play', label: 'Song position', min: 0, max: 1, step: 0.001,
