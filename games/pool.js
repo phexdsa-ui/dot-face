@@ -1,6 +1,6 @@
 // Pool for the floating face (overlay.html): the table is the whole screen,
-// see-through, and the dot face is the cue ball. Pull back from the face and
-// let go to shoot. Pocket every ball to win. The face feels every bump.
+// see-through, and the dot face is the cue ball. Pull back from the face (or
+// drag anywhere on the table, like a slingshot) and let go to shoot. Pocket every ball to win. The face feels every bump.
 // The power scaler at the bottom (×1 to ×4) multiplies the pull, so a short
 // pull is a hard shot too: for a cue ball close to the border, where there is
 // no room to pull back far.
@@ -72,7 +72,7 @@ export function createPool({ host, face, events = {} }) {
   let W = 0, H = 0, R = 10, RC = 15, POCKET = 20, RAIL = 12;
   let balls = [];     // { x, y, vx, vy, r, color, stripe, n, cue, sunk, fade }
   let cue = null;
-  let aim = null;     // { x, y } of the finger while pulling back
+  let aim = null;     // { sx, sy, x, y }: where the finger went down and where it is now
   let shots = 0;
   let won = false;
   let turn = 0;          // two players: whose turn, 0 or 1
@@ -253,14 +253,17 @@ export function createPool({ host, face, events = {} }) {
   const maxPull = () => Math.min(W, H) * 0.35;
   canvas.addEventListener('pointerdown', (e) => {
     if (cue.sunk || moving() || shot || (players === 2 && won)) return;
-    if (Math.hypot(e.clientX - cue.x, e.clientY - cue.y) > RC * 3) return;
-    aim = { x: e.clientX, y: e.clientY };
+    // Anywhere on the table: the drag itself is the pull (like a slingshot), so a
+    // face against the rail is shot by pulling back anywhere there is room.
+    // A drag that starts on the face is the same as before: pull back from it.
+    const onFace = Math.hypot(e.clientX - cue.x, e.clientY - cue.y) <= RC * 3;
+    aim = { sx: onFace ? cue.x : e.clientX, sy: onFace ? cue.y : e.clientY, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture?.(e.pointerId);
   });
   canvas.addEventListener('pointermove', (e) => { if (aim) { aim.x = e.clientX; aim.y = e.clientY; } });
   const release = (e, shoot) => {
     if (!aim) return;
-    const dx = cue.x - aim.x, dy = cue.y - aim.y;
+    const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
     const raw = Math.hypot(dx, dy);
     aim = null;
     if (!shoot || raw < RC * 0.6) return;
@@ -291,7 +294,12 @@ export function createPool({ host, face, events = {} }) {
     }
     // The aim: a line where the cue ball goes, longer with more pull.
     if (aim) {
-      const dx = cue.x - aim.x, dy = cue.y - aim.y;
+      const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
+      if (aim.sx !== cue.x || aim.sy !== cue.y) { // pulled away from the face: show the drag too
+        g.strokeStyle = 'rgba(255, 200, 120, 0.45)';
+        g.lineWidth = 2;
+        g.beginPath(); g.arc(aim.sx, aim.sy, 6, 0, Math.PI * 2); g.moveTo(aim.sx, aim.sy); g.lineTo(aim.x, aim.y); g.stroke();
+      }
       const d = Math.hypot(dx, dy) || 1;
       const pull = Math.min(d * scale, maxPull()); // as hard as the shot will be
       const len = RC + pull * 2.2;
@@ -342,7 +350,7 @@ export function createPool({ host, face, events = {} }) {
     g.textAlign = 'left'; g.textBaseline = 'top';
     const left = balls.filter((b) => !b.cue && !b.sunk).length;
     if (players === 1) {
-      g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · pull back from the face`, RAIL + 8, RAIL + 8);
+      g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · drag back to shoot`, RAIL + 8, RAIL + 8);
     } else {
       const tag = (p) => `P${p + 1}${groups[p] ? ` ${groups[p]} ${7 - leftOf(groups[p])}/7` : ''}`;
       g.fillText(won ? `Player ${winner + 1} wins! ↺ for another` : `${tag(0)} · ${tag(1)}`, RAIL + 8, RAIL + 8);
