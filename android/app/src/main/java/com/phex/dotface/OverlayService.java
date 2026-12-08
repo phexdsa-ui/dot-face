@@ -368,11 +368,16 @@ public class OverlayService extends Service {
 
     // ---------- the singer (Hook) ----------
 
-    /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
-    private void openSinger() { openSinger(false); }
+    private boolean libraryNext; // the singer opens with its music Library showing (Music in the menu)
 
-    /** library: the singer opens with its music Library showing (the floater's Music item). */
-    private void openSinger(boolean library) {
+    private boolean takeLibrary() {
+        boolean was = libraryNext;
+        libraryNext = false;
+        return was;
+    }
+
+    /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
+    private void openSinger() {
         if (frame == null) return;
         setWander(false);
         stopFlying();
@@ -384,7 +389,7 @@ public class OverlayService extends Service {
         wm.updateViewLayout(frame, lp);
         try {
             startActivity(new Intent(this, SingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(SingActivity.EXTRA_LIBRARY, library));
+                    .putExtra(SingActivity.EXTRA_LIBRARY, takeLibrary()));
         } catch (RuntimeException e) {
             comeBack();
             Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -534,7 +539,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void singer() { main.post(OverlayService.this::openSinger); }
         /** The singer with its music Library open (Music in the menu). */
-        @JavascriptInterface public void singerLibrary() { main.post(() -> openSinger(true)); }
+        @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
         @JavascriptInterface public void setDarkness(int percent) {
             main.post(() -> {
