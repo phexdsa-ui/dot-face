@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "dot-face-overlay"
+rootProject.name = "pointella-overlay"
 include(":app")

@@ -76,12 +76,12 @@ jobs:
         run: gradle -p android assembleDebug --no-daemon
 
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk dot-face-overlay.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk pointella-overlay.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dot-face-overlay
-          path: dot-face-overlay.apk
+          name: pointella-overlay
+          path: pointella-overlay.apk
 
       - name: Publish for download
         env:
@@ -93,6 +93,6 @@ jobs:
             SLUG=$(echo "${GITHUB_REF_NAME#claude/}" | tr -c 'A-Za-z0-9._\n-' '-'); TAG="preview-${SLUG}"; TITLE="Pointella overlay (preview from ${GITHUB_REF_NAME})"; PRE="--prerelease"
           fi
           gh release delete "$TAG" --cleanup-tag --yes || true
-          gh release create "$TAG" dot-face-overlay.apk $PRE --latest=false \
+          gh release create "$TAG" pointella-overlay.apk $PRE --latest=false \
             --target "$GITHUB_SHA" --title "$TITLE" \
-            --notes "Built from ${GITHUB_SHA::7}. On the phone: download dot-face-overlay.apk, open it and allow installing from this source. Then open Pointella, tap Start and allow \"display over other apps\"."
+            --notes "Built from ${GITHUB_SHA::7}. On the phone: download pointella-overlay.apk, open it and allow installing from this source. Then open Pointella, tap Start and allow \"display over other apps\"."

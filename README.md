@@ -1,6 +1,6 @@
 # Pointella
 
-_Formerly "Dot Face". The repository is still called `dot-face`._
+_Formerly "Dot Face" (repository `dot-face`). Live at https://phexdsa-ui.github.io/pointella/._
 
 A procedural 3D face rendered as dots in WebGL2, with plugins for expressions,
 webcam face tracking (MediaPipe) and lip sync to music. Open `index.html` to
