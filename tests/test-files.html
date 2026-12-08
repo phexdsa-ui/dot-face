@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface file check</title>
+<pre id="out"></pre>
+<script type="module">
+// Ordered so that a file comes after everything it imports.
+const files = [
+  'src/config.js',
+  'src/core/events.js',
+  'src/core/rng.js',
+  'src/core/layers.js',
+  'src/core/core.js',
+  'src/render/camera.js',
+  'src/render/shaders.js',
+  'src/render/renderer.js',
+  'src/face/params.js',
+  'src/face/regions/names.js',
+  'src/face/regions/layout.js',
+  'src/face/regions/shapes.js',
+  'src/face/regions/curves.js',
+  'src/face/regions/masks.js',
+  'src/face/regions/density.js',
+  'src/face/regions/sampler.js',
+  'src/face/regions.js',
+  'src/face/rig/head.js',
+  'src/face/rig/relief.js',
+  'src/face/rig/surface.js',
+  'src/face/rig/slots.js',
+  'src/face/rig/bind.js',
+  'src/face/rig/pose.js',
+  'src/face/rig/jaw.js',
+  'src/face/rig/deformers/eyes.js',
+  'src/face/rig/deformers/brows.js',
+  'src/face/rig/deformers/mouth.js',
+  'src/face/rig/deformers/midface.js',
+  'src/face/rig.js',
+  'src/face/person/anchors.js',
+  'src/face/person/canonical.js',
+  'src/face/person/interp.js',
+  'src/face/person/fit.js',
+  'src/face/person/bake.js',
+  'src/face/person/person.js',
+  'src/dots/store.js',
+  'src/dots/physics.js',
+  'src/dots/lifecycle.js',
+  'src/dots/look.js',
+  'src/dots/actions.js',
+  'src/dots/field.js',
+  'src/plugins/presets.js',
+  'src/plugins/expression.js',
+  'src/plugins/lipsync.js',
+  'src/plugins/facetrack.js',
+  'src/plugins/camview.js',
+  'src/plugins/backdrop.js',
+  'src/plugins/person.js',
+  'src/plugins/colors.js',
+  'src/plugins/touch.js',
+  'src/plugins/impact.js',
+  'src/plugins/react.js',
+  'src/audio/split.js',
+];
+
+const out = document.getElementById('out');
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let missing = 0;
+let shaky = 0;
+
+for (const file of files) {
+  let loaded = false;
+  let lastError = '';
+  let tries = 0;
+
+  while (!loaded && tries < 4) {
+    tries++;
+    try {
+      // The query makes each retry a fresh request.
+      await import('../' + file + (tries > 1 ? `?try=${tries}` : ''));
+      loaded = true;
+    } catch (err) {
+      lastError = err.message;
+      await wait(300);
+    }
+  }
+
+  if (loaded && tries === 1) {
+    out.textContent += `ok     ${file}\n`;
+  } else if (loaded) {
+    shaky++;
+    out.textContent += `RETRY  ${file}  (worked on try ${tries})\n`;
+  } else {
+    missing++;
+    // Ask the server directly, to see what it answers.
+    let answer = 'no answer from the server';
+    try {
+      const res = await fetch('../' + file, { cache: 'no-store' });
+      answer = `server answers ${res.status} ${res.statusText}, type "${res.headers.get('content-type')}"`;
+    } catch (err) {
+      answer = `request failed: ${err.message}`;
+    }
+    out.textContent += `FAIL   ${file}\n       ${lastError}\n       ${answer}\n`;
+  }
+}
+
+out.textContent += '\n';
+if (missing) out.textContent += `${missing} file(s) could not be loaded at all: see the server's answer above.\n`;
+if (shaky) out.textContent += `${shaky} file(s) only loaded on a retry: the server is dropping requests.\n`;
+if (!missing && !shaky) out.textContent += `all ${files.length} files load on the first try\n`;
+</script>

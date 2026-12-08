@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface masks test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  pre { position: fixed; margin: 0; font: 11px monospace; color: #cde; background: #000a; padding: 4px; }
+  #out { left: 8px; top: 8px; }
+  #probe { right: 8px; top: 8px; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out"></pre>
+<pre id="probe">move the pointer over the map</pre>
+<script type="module">
+import { REGIONS, REGION_COUNT, REGION_COLOR as C } from '../src/face/regions/names.js';
+import { LAYOUT as L } from '../src/face/regions/layout.js';
+import { CURVES, curveAt } from '../src/face/regions/curves.js';
+import { regionWeights, regionAt } from '../src/face/regions/masks.js';
+
+// ---------- checks ----------
+const problems = [];
+const w = new Float32Array(REGION_COUNT);
+const w2 = new Float32Array(REGION_COUNT);
+
+let worstSum = 0;
+let worstMirror = 0;
+let negative = false;
+for (let u = -1.2; u <= 1.2; u += 0.05) {
+  for (let v = -1; v <= 1; v += 0.05) {
+    regionWeights(w, u, v);
+    regionWeights(w2, -u, v);
+    let sum = 0;
+    for (let i = 0; i < REGION_COUNT; i++) {
+      sum += w[i];
+      if (w[i] < 0) negative = true;
+      worstMirror = Math.max(worstMirror, Math.abs(w[i] - w2[i]));
+    }
+    worstSum = Math.max(worstSum, Math.abs(sum - 1));
+  }
+}
+if (worstSum > 1e-5) problems.push(`weights do not add up to 1 (off by ${worstSum})`);
+if (worstMirror > 1e-6) problems.push('left and right halves differ');
+if (negative) problems.push('negative weight found');
+
+// Landmarks must fall into the expected region.
+const expected = [
+  ['eye centre', L.eye.center, 'eye'],
+  ['brow inner', L.brow.inner, 'brow'],
+  ['brow peak', L.brow.peak, 'brow'],
+  ['nose tip', L.nose.tip, 'nose'],
+  ['nose wing', L.nose.wing, 'nose'],
+  ['mouth centre', L.mouth.center, 'mouth'],
+  ['mouth corner', L.mouth.corner, 'mouth'],
+  ['chin point', L.chin.point, 'jaw'],
+  ['jaw corner', L.jaw.corner, 'jaw'],
+  ['cheek bone', L.cheek.bone, 'cheek'],
+  ['cheek hollow', L.cheek.hollow, 'cheek'],
+  ['temple', L.skull.temple, 'skull'],
+  ['forehead', [0, 0.45], 'skull'],
+];
+for (const [label, [u, v], region] of expected) {
+  for (const side of [1, -1]) {
+    const got = REGIONS[regionAt(u * side, v)];
+    if (got !== region) problems.push(`${label} (u=${u * side}): expected ${region}, got ${got}`);
+  }
+}
+
+// Every curve should run through its own region.
+const p = [0, 0];
+let text = 'curve          inside its region\n';
+for (const c of CURVES) {
+  let hits = 0;
+  const N = 33;
+  for (let i = 0; i < N; i++) {
+    curveAt(p, c, i / (N - 1));
+    if (regionAt(p[0], p[1]) === c.region) hits++;
+  }
+  const share = hits / N;
+  text += `${c.name.padEnd(14)} ${(share * 100).toFixed(0).padStart(3)}%\n`;
+  if (share < 0.9) problems.push(`${c.name}: only ${(share * 100).toFixed(0)}% lies in "${REGIONS[c.region]}"`);
+}
+text += '\n' + (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems');
+document.getElementById('out').textContent = text;
+
+// ---------- drawing ----------
+const canvas = document.getElementById('c');
+const g = canvas.getContext('2d');
+const RGB = REGIONS.map((name) => [1, 3, 5].map((i) => parseInt(C[name].slice(i, i + 2), 16)));
+const CELL = 3; // pixels per sample
+let toU = () => 0;
+let toV = () => 0;
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = (canvas.width = Math.round(canvas.clientWidth * dpr));
+  const H = (canvas.height = Math.round(canvas.clientHeight * dpr));
+  const S = Math.min(W / (2.7 * L.aspect), H / 2.3);
+  const X = (u) => W / 2 + u * S * L.aspect;
+  const Y = (v) => H / 2 - v * S;
+  toU = (x) => (x * dpr - W / 2) / (S * L.aspect);
+  toV = (y) => (H / 2 - y * dpr) / S;
+
+  // Region colours, blended by weight, at reduced resolution.
+  const cols = Math.ceil(W / CELL);
+  const rows = Math.ceil(H / CELL);
+  const image = new ImageData(cols, rows);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const u = ((col + 0.5) * CELL - W / 2) / (S * L.aspect);
+      const v = (H / 2 - (row + 0.5) * CELL) / S;
+      const k = (row * cols + col) * 4;
+      image.data[k + 3] = 255;
+      if (Math.abs(u) > 1.3 || Math.abs(v) > 1) continue; // outside the map: black
+      regionWeights(w, u, v);
+      for (let i = 0; i < REGION_COUNT; i++) {
+        image.data[k] += w[i] * RGB[i][0] * 0.6;
+        image.data[k + 1] += w[i] * RGB[i][1] * 0.6;
+        image.data[k + 2] += w[i] * RGB[i][2] * 0.6;
+      }
+    }
+  }
+  const small = document.createElement('canvas');
+  small.width = cols;
+  small.height = rows;
+  small.getContext('2d').putImageData(image, 0, 0);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(small, 0, 0, cols * CELL, rows * CELL);
+
+  // Curves on top, for reference.
+  g.strokeStyle = '#fff';
+  g.lineWidth = dpr;
+  for (const c of CURVES) {
+    g.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      curveAt(p, c, i / 64);
+      if (i) g.lineTo(X(p[0]), Y(p[1]));
+      else g.moveTo(X(p[0]), Y(p[1]));
+    }
+    g.stroke();
+  }
+}
+
+canvas.addEventListener('pointermove', (ev) => {
+  const u = toU(ev.clientX);
+  const v = toV(ev.clientY);
+  regionWeights(w, u, v);
+  let readout = `u ${u.toFixed(3)}  v ${v.toFixed(3)}\n`;
+  REGIONS.forEach((name, i) => {
+    if (w[i] > 0.005) readout += `${name.padEnd(6)} ${w[i].toFixed(2)}\n`;
+  });
+  document.getElementById('probe').textContent = readout;
+});
+
+window.addEventListener('resize', draw);
+draw();
+</script>

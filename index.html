@@ -183,7 +183,7 @@ function peek(on) {
 function route() {
   const m = /^#open=(.+)$/.exec(location.hash);
   const file = m && decodeURIComponent(m[1]);
-  if (file && /^[\w.-]+\.html(\?[^#]*)?$/.test(file)) {
+  if (file && /^(?:[\w-]+\/)?[\w.-]+\.html(\?[^#]*)?$/.test(file)) {
     if (page?.dataset.file !== file) {
       // A new frame rather than a new src: changing a frame's src adds a
       // history entry, and back would then step inside the frame.
@@ -368,7 +368,8 @@ function judge({ box, out }, finished) {
   if (box) return { kind: 'bad', text: box.split('\n').filter(Boolean).slice(1).join(' ').slice(0, 300) };
   const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
   // Case matters: "FAIL" marks a failed check, "a failed start" is a check's name.
-  const bad = lines.filter((l) => /^FAIL\b|\bFAILED\b|\bproblem\(s\)|\bmissing\b/.test(l));
+  // A line starting "ok" is a passed check, even when its name says "missing".
+  const bad = lines.filter((l) => !/^ok\b/.test(l) && /^FAIL\b|\bFAILED\b|\bproblem\(s\)|\bmissing\b/.test(l));
   const good = lines.filter((l) => /all passed|no problems|load on the first try/i.test(l));
   if (bad.length) {
     // "1 problem(s):" is followed by the problem itself.

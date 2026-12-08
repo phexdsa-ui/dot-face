@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface lifecycle test</title>
+<pre id="out">running...</pre>
+<script type="module">
+import { createConfig } from '../src/config.js';
+import { createRng } from '../src/core/rng.js';
+import { PARAMS } from '../src/face/params.js';
+import { REGION_ID } from '../src/face/regions.js';
+import { createRig } from '../src/face/rig.js';
+import { createField } from '../src/dots/field.js';
+
+const rig = createRig();
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+const DT = 1 / 60;
+const N = 2000;
+
+const make = (dotOptions = {}) => createField({
+  config: createConfig({ seed: 5, dots: { count: N, ...dotOptions } }),
+  rig,
+  rng: createRng(5),
+});
+const run = (dots, seconds, each) => {
+  const frames = Math.round(seconds / DT);
+  for (let i = 0; i < frames; i++) {
+    dots.step(DT, neutral);
+    if (each) each(dots);
+  }
+};
+const dist = (p, q, i) => Math.hypot(p[i * 3] - q[i * 3], p[i * 3 + 1] - q[i * 3 + 1], p[i * 3 + 2] - q[i * 3 + 2]);
+const count = (dots, st) => dots.state.reduce((n, s) => n + (s === st ? 1 : 0), 0);
+
+const lines = [];
+let failed = 0;
+const check = (label, ok) => {
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+};
+const between = (x, lo, hi) => x >= lo && x <= hi;
+
+// ---------- assembling at start ----------
+const dots = make();
+const S = dots.STATE;
+dots.step(0, neutral);
+check('at start no dot is born and none is visible',
+  count(dots, S.UNBORN) === N && dots.fade.every((f) => f === 0));
+
+// Watch newly placed dots during the intro.
+let nearest = Infinity;
+let farthest = 0;
+let newHeat = 0;
+let newCount = 0;
+run(dots, 2, (d) => {
+  for (let i = 0; i < N; i++) {
+    if (d.state[i] === S.ARRIVING && d.age[i] === 0) {
+      const gap = dist(d.position, d.home, i);
+      nearest = Math.min(nearest, gap);
+      farthest = Math.max(farthest, gap);
+      newHeat += d.heat[i];
+      newCount++;
+    }
+  }
+});
+check('after two seconds every dot has been born', count(dots, S.UNBORN) === 0 && dots.stats.unborn === 0);
+check(`new dots start off the surface (${nearest.toFixed(3)} to ${farthest.toFixed(3)} away)`,
+  nearest > 0.015 && farthest < 0.2);
+check('...and start hot', newCount > 0 && newHeat / newCount > 0.8);
+
+// ---------- steady churn ----------
+run(dots, 4);
+const before = { a: dots.a.slice(), b: dots.b.slice() };
+let flightSum = 0;
+let frames = 0;
+let spawnSum = 0;
+run(dots, 5, (d) => { flightSum += d.stats.inFlight; spawnSum += d.stats.spawns; frames++; });
+const share = flightSum / frames;
+check(`a steady share of dots is in flight (${(share * 100).toFixed(0)}%)`, between(share, 0.15, 0.4));
+check(`dots keep respawning (${(spawnSum / frames).toFixed(1)} per frame)`, spawnSum / frames > 3);
+
+let changed = 0;
+for (let i = 0; i < N; i++) if (dots.a[i] !== before.a[i] || dots.b[i] !== before.b[i]) changed++;
+check(`most dots have moved to a new place within 5 seconds (${((changed / N) * 100).toFixed(0)}%)`, changed / N > 0.5);
+
+const total = [S.UNBORN, S.FRESH, S.ARRIVING, S.HOLDING, S.LEAVING].reduce((n, st) => n + count(dots, st), 0);
+check('every dot is in exactly one state', total === N);
+check('fade stays between 0 and 1', dots.fade.every((f) => f >= 0 && f <= 1));
+
+let holdingVisible = true;
+let coolSum = 0;
+let coolCount = 0;
+let mouthLife = 0, mouthN = 0, otherLife = 0, otherN = 0;
+for (let i = 0; i < N; i++) {
+  if (dots.state[i] === S.HOLDING) {
+    if (dots.fade[i] !== 1) holdingVisible = false;
+    if (dots.age[i] > 0.6) { coolSum += dots.heat[i]; coolCount++; }
+  }
+  if (dots.region[i] === REGION_ID.mouth) { mouthLife += dots.life[i]; mouthN++; }
+  else { otherLife += dots.life[i]; otherN++; }
+}
+check('holding dots are fully visible', holdingVisible);
+check('settled dots are cool', coolCount > 0 && coolSum / coolCount < 0.15);
+const ratio = (mouthLife / mouthN) / (otherLife / otherN);
+check(`mouth dots live about half as long (${(ratio * 100).toFixed(0)}%)`, between(ratio, 0.4, 0.6));
+
+// Records must match the place each dot currently has.
+const probe = new Float32Array(rig.recordSize);
+let stale = 0;
+for (let i = 0; i < N; i += 40) {
+  rig.bind(probe, 0, dots.feature[i], dots.a[i], dots.b[i]);
+  for (let k = 0; k < 8; k++) if (probe[k] !== dots.record[i * rig.recordSize + k]) { stale++; break; }
+}
+check('every dot is bound to its current place', stale === 0);
+
+// ---------- spawn limit ----------
+{
+  const limited = make({ maxSpawnsPerFrame: 20 });
+  let most = 0;
+  run(limited, 6, (d) => { most = Math.max(most, d.stats.spawns); });
+  check(`the spawn limit is respected (at most ${most} per frame)`, most <= 20);
+  check('...and all dots are still born', limited.stats.unborn === 0);
+}
+
+// ---------- instant start ----------
+{
+  const quick = make({ intro: 'instant' });
+  quick.step(0, neutral);
+  let pinned = 0;
+  let aged = 0;
+  for (let i = 0; i < N; i++) {
+    pinned = Math.max(pinned, dist(quick.position, quick.home, i));
+    if (quick.age[i] > 0) aged++;
+  }
+  check('instant start: all dots hold, visible, on their home positions',
+    count(quick, S.HOLDING) === N && quick.fade.every((f) => f === 1) && pinned === 0);
+  check('instant start: ages are staggered', aged > N * 0.9);
+}
+
+// ---------- same seed, same result ----------
+{
+  const one = make();
+  const two = make();
+  run(one, 2);
+  run(two, 2);
+  let worst = 0;
+  for (let i = 0; i < N * 3; i++) worst = Math.max(worst, Math.abs(one.position[i] - two.position[i]));
+  check('the same seed gives the same motion', worst === 0);
+}
+
+lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+document.getElementById('out').textContent = lines.join('\n');
+</script>

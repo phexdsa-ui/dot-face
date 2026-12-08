@@ -1,0 +1,342 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface lip sync test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #out { position: fixed; left: 8px; top: 8px; margin: 0; padding: 4px;
+         font: 11px monospace; color: #cde; background: #000a; pointer-events: none; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 8px; text-align: center;
+         background: #000c; color: #cde; font: 12px monospace; }
+  #bar button, #bar label { margin: 2px; padding: 4px 10px; }
+  #bar audio { vertical-align: middle; height: 32px; max-width: 100%; }
+  #live { position: fixed; right: 12px; top: 12px; margin: 0; color: #cde; font: 11px monospace; }
+  #meter { display: inline-block; width: 80px; height: 8px; border: 1px solid #6af; vertical-align: middle; }
+  #meter div { height: 100%; background: #6af; width: 0; }
+</style>
+<canvas id="c"></canvas>
+<pre id="out">running...</pre>
+<pre id="live"></pre>
+<div id="bar">
+  <label>Music file <input id="file" type="file" accept="audio/*"></label>
+  <button id="sample">Sample song</button>
+  <button id="demo">Demo singer</button>
+  <button id="stop">Stop</button>
+  <span id="meter"><div></div></span> <span id="status">stopped</span><br>
+  <audio id="audio" controls></audio>
+</div>
+<script type="module">
+import { createCore } from '../src/core/core.js';
+import { createConfig } from '../src/config.js';
+import { createCamera } from '../src/render/camera.js';
+import { createRenderer } from '../src/render/renderer.js';
+import { PARAMS } from '../src/face/params.js';
+import { createRig } from '../src/face/rig.js';
+import { createField } from '../src/dots/field.js';
+import expression from '../src/plugins/expression.js';
+import lipsync, { features, shape, follow } from '../src/plugins/lipsync.js';
+import { encodeWav } from '../src/audio/split.js';
+import { startSinger } from './test-singer.js';
+import { SAMPLES } from '../media/samples.js';
+import { createVoiceTrack } from '../voice-track.js';
+import { dotOptions, addDotSlider } from '../dot-slider.js';
+import backdrop from '../src/plugins/backdrop.js';
+import { addBackdropButton } from '../backdrop-button.js';
+import { addFullscreenButton } from '../fullscreen-button.js';
+
+// ---------- checks, with made-up spectra instead of audio ----------
+{
+  const lines = [];
+  let failed = 0;
+  const check = (label, ok) => {
+    if (!ok) failed++;
+    lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  };
+  const near = (x, y, eps = 1e-3) => Math.abs(x - y) <= eps;
+
+  const binHz = 44100 / 2048;
+  // A spectrum in dB: a floor, plus peaks [hz, dB] about 100 Hz wide.
+  function spectrum(peaks = [], floor = -110) {
+    const s = new Float32Array(1024).fill(floor);
+    for (const [hz, db] of peaks) {
+      for (let i = 0; i < s.length; i++) {
+        if (Math.abs(i * binHz - hz) < 50) s[i] = Math.max(s[i], db);
+      }
+    }
+    return s;
+  }
+  // A sung vowel: harmonics of f0, falling 6 dB per octave, shaped by three
+  // formant resonances (textbook values for an adult voice).
+  function vowel([F1, F2, F3], f0 = 200, db0 = -20) {
+    const s = spectrum();
+    const res = (f, F, B) => (F * F) / Math.hypot(F * F - f * f, f * B);
+    for (let h = 1; h * f0 < 10000; h++) {
+      const f = h * f0;
+      const bin = Math.round(f / binHz);
+      if (bin < s.length) s[bin] = db0 + 20 * Math.log10((1 / h) * res(f, F1, 90) * res(f, F2, 110) * res(f, F3, 170));
+    }
+    return s;
+  }
+  const FORMANTS = { ah: [730, 1090, 2440], oh: [570, 840, 2410], oo: [300, 870, 2240], ee: [270, 2290, 3010], eh: [530, 1840, 2480] };
+  const voiced = (v, f0 = 200, db = 0) =>
+    v === 'ss' ? spectrum([[6000, -18 + db], [7500, -18 + db], [2500, -45 + db]]) : vowel(FORMANTS[v], f0, -20 + db);
+
+  // pure helpers
+  const fLow = features(spectrum([[300, -20]]), null, binHz);
+  const fBright = features(spectrum([[2500, -20]]), null, binHz);
+  check('a 300 Hz tone counts as a closed first formant only', fLow.close > 0.05 && fLow.open < 1e-3 && fLow.bright < 1e-3);
+  check('a 2500 Hz tone counts as bright only', fBright.bright > 0.05 && fBright.close < 1e-3 && fBright.open < 1e-3);
+  check('both are in the voice band', fLow.voice > 0.05 && fBright.voice > 0.05);
+
+  const centre = spectrum([[700, -20]]);
+  const panned = spectrum([[700, -20]]);
+  check('focus removes what is as loud in the side as in the mid',
+    features(centre, panned, binHz, 1).voice < 1e-3 && features(centre, panned, binHz, 0).voice > 0.05);
+  check('focus keeps a centred voice',
+    near(features(centre, spectrum(), binHz, 1).voice, features(centre, null, binHz).voice, 1e-4));
+
+  for (const f0 of [110, 220, 330]) {
+    const sh = (v) => shape(features(voiced(v, f0), null, binHz), 1);
+    const at = ` (pitch ${f0} Hz)`;
+    check('"ah" opens the jaw wide, neither wide nor round' + at,
+      sh('ah').jawOpen > 0.9 && sh('ah').mouthWide < 0.2 && sh('ah').mouthRound < 0.2);
+    check('"oh" is round with the jaw open' + at, sh('oh').mouthRound > 0.6 && sh('oh').jawOpen > 0.7 && sh('oh').mouthWide < 0.1);
+    check('"oo" is round with the jaw nearly shut' + at, sh('oo').mouthRound > 0.8 && sh('oo').jawOpen < 0.6 && sh('oo').mouthWide < 0.1);
+    check('"ee" is wide, not round, jaw nearly shut' + at, sh('ee').mouthWide > 0.4 && sh('ee').mouthRound < 0.1 && sh('ee').jawOpen < 0.6);
+    check('"eh" is wide, not round' + at, sh('eh').mouthWide > 0.8 && sh('eh').mouthRound < 0.1);
+  }
+  const ss = shape(features(voiced('ss'), null, binHz), 1);
+  check('"ss" keeps the jaw nearly shut', ss.jawOpen < 0.25 && ss.mouthWide > 0.3);
+  check('silence (level 0) is a closed mouth', Object.values(shape(features(spectrum(), null, binHz), 0)).every((v) => v === 0));
+
+  // plugin, fed spectra frame by frame
+  let current = spectrum();
+  const config = createConfig({ seed: 1 });
+  const core = createCore({ config, schema: PARAMS });
+  core.use(expression);
+  core.use(lipsync, { readSpectra: () => ({ mid: current, side: null, binHz }) });
+  const P = core.ctx.params;
+  const tick = (seconds) => {
+    const frames = Math.round(seconds * 120);
+    for (let i = 0; i < frames; i++) core.tick(1 / 120);
+  };
+  const sing = (v, db = 0) => { current = voiced(v, 200, db); };
+
+  tick(0.5);
+  check('silence: the mouth stays shut', P.jawOpen === 0 && P.mouthWide === 0 && P.mouthRound === 0);
+  sing('ah');
+  tick(0.06);
+  check('the jaw opens within 60 ms of a note', P.jawOpen > 0.8);
+  tick(0.3);
+  check('"ah" holds the jaw open', P.jawOpen > 0.9);
+  sing('ee');
+  tick(0.3);
+  check('"ee" turns wide', P.mouthWide > 0.4 && P.mouthRound < 0.1);
+  sing('oo');
+  tick(0.3);
+  check('"oo" turns round', P.mouthRound > 0.8 && P.mouthWide < 0.1);
+  current = spectrum();
+  tick(0.4);
+  check('a pause closes the mouth again within 0.4 s', P.jawOpen < 0.05);
+
+  sing('ah', -30);
+  tick(0.3);
+  check('right after a loud part, a much quieter note barely moves the mouth', P.jawOpen < 0.15);
+  tick(10);
+  check('...but after a while the quieter level is used in full', P.jawOpen > 0.85);
+
+  core.events.emit('expression:set', { name: 'joy', duration: 0 });
+  sing('ee');
+  tick(0.5);
+  check('singing adds to the expression: the smile stays', near(P.smile, 0.9) && P.mouthWide > 0.3);
+
+  const states = [];
+  core.events.on('lipsync:status', (e) => states.push(e.state));
+  core.events.emit('lipsync:stop');
+  tick(0.5);
+  check('stop announces it and closes the mouth', states.join() === 'stopped' && P.jawOpen < 0.15 && P.mouthWide < 0.05);
+
+  core.events.emit('lipsync:play', {}); // prints one error in the console, as intended
+  check('play without an element reports an error', states.at(-1) === 'error');
+
+  // ---- a separated voice track ----
+  // follow(): the silent voice copy keeps in step with the song.
+  const fake = () => {
+    const el = new EventTarget();
+    Object.assign(el, { currentTime: 0, paused: true, playbackRate: 1 });
+    el.play = () => { el.paused = false; el.dispatchEvent(new Event('play')); return Promise.resolve(); };
+    el.pause = () => { el.paused = true; el.dispatchEvent(new Event('pause')); };
+    return el;
+  };
+  const song = fake(), copy = fake();
+  const unfollow = follow(song, copy);
+  song.currentTime = 12.5; song.play();
+  check('the voice copy starts with the song, at the same place', !copy.paused && copy.currentTime === 12.5);
+  song.currentTime = 40; song.dispatchEvent(new Event('seeked'));
+  song.playbackRate = 1.5; song.dispatchEvent(new Event('ratechange'));
+  check('...follows a seek and a speed change', copy.currentTime === 40 && copy.playbackRate === 1.5);
+  song.pause();
+  check('...and pauses with it', copy.paused);
+  unfollow();
+  song.play();
+  check('after unfollow it is left alone', copy.paused);
+
+  // encodeWav: a valid mono 16-bit file of the right length.
+  const wav = new DataView(await encodeWav(new Float32Array([0, 1, -1, 0.5]), 44100).arrayBuffer());
+  const tag = (at) => String.fromCharCode(...[0, 1, 2, 3].map((i) => wav.getUint8(at + i)));
+  check('the voice is saved as a WAV file',
+    tag(0) === 'RIFF' && tag(8) === 'WAVE' && wav.getUint16(22, true) === 1 && wav.getUint32(24, true) === 44100 &&
+    wav.getUint32(40, true) === 8 && wav.getInt16(46, true) === 32767 && wav.getInt16(48, true) === -32768);
+
+  // lipsync:play with vocals: the voice is analysed on its own, no mid/side trick.
+  {
+    const c3 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c3.use(lipsync);
+    const tone = URL.createObjectURL(encodeWav(new Float32Array(44100), 44100));
+    const a = new Audio(tone), v = new Audio(tone);
+    const seen = [];
+    c3.events.on('lipsync:status', (e) => seen.push(e.state));
+    c3.events.emit('lipsync:play', { element: a, vocals: v });
+    check('play with a voice track listens to it', seen.at(-1) === 'listening');
+    c3.events.emit('lipsync:play', { element: a });
+    check('play without one goes back to the song', seen.at(-1) === 'listening' && seen.length === 2);
+    // The browser has not let the sound start (no tap yet). Removing the
+    // plugin closes its audio context; that must not leave a rejected promise.
+    let rejected = 0;
+    const count = () => rejected++;
+    window.addEventListener('unhandledrejection', count, true);
+    c3.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    window.removeEventListener('unhandledrejection', count, true);
+    check('removing the plugin before the sound could start leaves no error', rejected === 0);
+  }
+
+  // lipsync:volume: a gain on the way to the speakers only; the mouth hears the song before it.
+  // On a fake context that records the graph: a render (even an offline one) waits on real time,
+  // which a headless run with virtual time does not give.
+  {
+    const edges = [];
+    const fakeContext = { sampleRate: 44100 };
+    const node = (kind, more = {}) => ({ kind, context: fakeContext, ...more,
+      connect(to) { edges.push([this, to]); return to; }, disconnect() {} });
+    Object.assign(fakeContext, {
+      destination: node('destination'),
+      resume: () => Promise.resolve(),
+      createGain: () => node('gain', { gain: { value: 1 } }),
+      createChannelSplitter: () => node('splitter'),
+      createAnalyser: () => node('analyser', { frequencyBinCount: 1024 }),
+      createMediaElementSource: () => node('source'),
+    });
+    const c4 = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+    c4.use(lipsync, { audioContext: fakeContext });
+    c4.events.emit('lipsync:volume', { value: 0.5 }); // before any play: kept for later
+    c4.events.emit('lipsync:play', { element: new Audio() });
+    const speakers = edges.find(([, to]) => to === fakeContext.destination)?.[0];
+    const before = speakers?.gain.value;
+    c4.events.emit('lipsync:volume', { value: 0.1 });
+    check(`volume: the gain to the speakers is 0.5 as sent before play, then follows the command (${before}, ${speakers?.gain.value})`,
+      speakers?.kind === 'gain' && before === 0.5 && speakers.gain.value === 0.1);
+    // What the analysers hear: every node reached from the song without passing the speakers' gain.
+    const source = edges.find(([from]) => from.kind === 'source')?.[0];
+    const reach = (from, seen = new Set()) => {
+      for (const [a, b] of edges) if (a === from && b !== speakers && !seen.has(b)) { seen.add(b); reach(b, seen); }
+      return seen;
+    };
+    const heard = [...reach(source)].filter((n) => n.kind === 'analyser');
+    const afterVolume = [...reach(speakers ?? {})].filter((n) => n.kind === 'analyser');
+    check(`...while both analysers take the song before that gain (${heard.length} reached), so the mouth does not shrink with the volume`,
+      heard.length === 2 && afterVolume.length === 0);
+    c4.dispose();
+  }
+
+  lines.push('', failed ? `${failed} of ${lines.length} checks FAILED` : `${lines.length} checks, all passed`);
+  document.getElementById('out').textContent = lines.join('\n');
+  window.__checks = { failed, total: lines.length - 2 };
+}
+
+// ---------- live face, singing along ----------
+const canvas = document.getElementById('c');
+const config = createConfig({ seed: 3, dots: dotOptions() });
+addDotSlider();
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+camera.attachPointer(canvas);
+const rig = createRig();
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(lipsync);
+core.use(dots.system);
+core.use(renderer.system);
+core.use(backdrop, { canvas });
+addBackdropButton({ core });
+addFullscreenButton();
+
+const audio = document.getElementById('audio');
+const status = document.getElementById('status');
+const meter = document.querySelector('#meter div');
+const live = document.getElementById('live');
+const sync = core.ctx; // for the readout
+let demo = null;
+
+core.events.on('lipsync:status', ({ state, error }) => {
+  status.textContent = error ? `${state}: ${error.message ?? error}` : state;
+});
+
+document.getElementById('file').addEventListener('change', (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  stopDemo();
+  voice.setSong(URL.createObjectURL(file), { file });
+  audio.play();
+});
+// The mouth follows the separated voice when there is one, else the song.
+const voice = createVoiceTrack({ core, audio });
+audio.addEventListener('play', () => voice.play());
+
+document.getElementById('stop').onclick = () => {
+  audio.pause();
+  stopDemo();
+  core.events.emit('lipsync:stop');
+};
+
+// A made-up singer (test-singer.js), to try the lip sync without music.
+// A real song from media/ (see media/LICENSE.md).
+const sample = SAMPLES[0];
+document.getElementById('sample').title = `${sample.title}, ${sample.artist} (${sample.year})`;
+document.getElementById('sample').onclick = () => {
+  stopDemo();
+  voice.setSong(sample.file, { vocals: sample.vocals });
+  audio.play();
+};
+
+document.getElementById('demo').onclick = async () => {
+  audio.pause();
+  stopDemo();
+  demo = await startSinger();
+  window.__demo = demo;
+  core.events.emit('lipsync:attach', { node: demo.out });
+};
+
+function stopDemo() {
+  if (!demo) return;
+  demo.stop();
+  demo = null;
+}
+
+core.use({
+  name: 'lipsync-readout',
+  afterRender() {
+    const P = sync.params;
+    meter.style.width = `${Math.round(P.jawOpen * 100)}%`;
+    live.textContent = ['jawOpen', 'mouthWide', 'mouthRound']
+      .map((k) => `${k.padEnd(11)} ${P[k].toFixed(2)}`).join('\n');
+  },
+});
+
+window.__params = core.ctx.params;
+core.start();
+</script>

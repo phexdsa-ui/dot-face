@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>dotface midface test</title>
+<pre id="out"></pre>
+<script type="module">
+import { LAYOUT as L, FEATURE_ID as F, SKIN } from '../src/face/regions.js';
+import { PARAMS } from '../src/face/params.js';
+import { HEAD_FORM } from '../src/face/rig/head.js';
+import { createRig } from '../src/face/rig.js';
+import { MIDFACE } from '../src/face/rig/deformers/midface.js';
+
+const rig = createRig();
+const SIZE = rig.recordSize;
+const mm = 115 / HEAD_FORM.scale; // millimetres per world unit, for a 230 mm head
+const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));
+const [cheekU, cheekV] = MIDFACE.cheekAt;
+
+// name: [feature, a, b]
+const probes = {
+  wingR: [F.nostrilR, 1 / 3, 0], // the widest point of the nostril wing
+  wingL: [F.nostrilL, 1 / 3, 0],
+  noseTip: [SKIN, 0, L.nose.tip[1]],
+  noseRoot: [SKIN, 0, L.nose.top[1]],
+  bridgeSide: [SKIN, L.nose.bridgeHalfWidth + 0.035, -0.05],
+  cheekR: [SKIN, cheekU, cheekV],
+  cheekL: [SKIN, -cheekU, cheekV],
+  lowerLid: [F.lowerLidR, 0.5, 0],
+  underEye: [SKIN, L.eye.center[0], L.eye.center[1] - L.eye.lower - 0.03],
+  upperLid: [F.upperLidR, 0.5, 0],
+  browPeak: [F.browR, 0.5, 0],
+  upperLip: [F.upperLipEdge, 0.5, 0],
+  mouthCorner: [F.upperLipSeam, 1, 0],
+  chin: [SKIN, 0, L.chin.point[1]],
+};
+const names = Object.keys(probes);
+const index = Object.fromEntries(names.map((name, i) => [name, i]));
+const record = new Float32Array(names.length * SIZE);
+names.forEach((name, i) => rig.bind(record, i * SIZE, ...probes[name]));
+
+const posed = (change) => {
+  const out = new Float32Array(names.length * 3);
+  rig.pose({ ...neutral, ...change });
+  rig.placeAll(out, record, names.length);
+  return out;
+};
+const rest = posed({});
+const at = (set, name) => set.subarray(index[name] * 3, index[name] * 3 + 3);
+const moved = (set, name) => Math.hypot(...[0, 1, 2].map((k) => at(set, name)[k] - at(rest, name)[k])) * mm;
+const up = (set, name) => (at(set, name)[1] - at(rest, name)[1]) * mm;
+const right = (set, name) => (at(set, name)[0] - at(rest, name)[0]) * mm;
+
+const problems = [];
+const expect = (ok, message) => { if (!ok) problems.push(message); };
+const between = (x, lo, hi) => x >= lo && x <= hi;
+const still = (set, list, label) => {
+  for (const name of list) expect(moved(set, name) < 0.2, `${label}: ${name} should not move`);
+};
+const mirrored = (set, l, r, label) => {
+  const error = Math.hypot(
+    at(set, l)[0] + at(set, r)[0], at(set, l)[1] - at(set, r)[1], at(set, l)[2] - at(set, r)[2],
+  ) * mm;
+  expect(error < 0.01, `${label}: left should mirror right`);
+};
+
+expect(rig.slotsInUse === 16, `${rig.slotsInUse} of 16 slots have a deformer: check the change to rig.js`);
+
+// ---------- noseWrinkle ----------
+const wrinkle = posed({ noseWrinkle: 1 });
+expect(between(up(wrinkle, 'wingR'), 1.5, 5), 'wrinkle: nostril wing should rise by 1.5 to 5 mm');
+expect(between(right(wrinkle, 'wingR'), 0.5, 3), 'wrinkle: right wing should flare 0.5 to 3 mm outwards');
+expect(right(wrinkle, 'wingL') < -0.5, 'wrinkle: left wing should flare outwards too');
+expect(between(up(wrinkle, 'noseTip'), 0.5, 3), 'wrinkle: tip should rise a little');
+expect(up(wrinkle, 'noseTip') < up(wrinkle, 'wingR'), 'wrinkle: tip should rise less than the wings');
+expect(between(moved(wrinkle, 'bridgeSide'), 0.7, 3), 'wrinkle: skin beside the bridge should bunch');
+mirrored(wrinkle, 'wingL', 'wingR', 'wrinkle');
+still(wrinkle, ['noseRoot', 'upperLid', 'lowerLid', 'browPeak', 'upperLip', 'mouthCorner', 'chin'], 'wrinkle');
+const halfWrinkle = posed({ noseWrinkle: 0.5 });
+expect(between(up(halfWrinkle, 'wingR') / up(wrinkle, 'wingR'), 0.45, 0.55), 'wrinkle: half strength should lift halfway');
+
+// ---------- cheekRaise ----------
+const cheeks = posed({ cheekRaise: 1 });
+expect(between(up(cheeks, 'cheekR'), 2.5, 6), 'cheek raise: cheek should rise by 2.5 to 6 mm');
+expect(moved(cheeks, 'cheekR') > up(cheeks, 'cheekR') + 0.3, 'cheek raise: cheek should also push outwards');
+expect(between(up(cheeks, 'lowerLid'), 0.4, 2), 'cheek raise: lower lid should be nudged up');
+expect(between(up(cheeks, 'underEye'), 0.5, 3), 'cheek raise: skin under the eye should rise');
+mirrored(cheeks, 'cheekL', 'cheekR', 'cheek raise');
+still(cheeks, ['upperLid', 'browPeak', 'upperLip', 'mouthCorner', 'chin', 'noseRoot'], 'cheek raise');
+
+let text = 'movement in mm            up     right    total\n';
+const row = (label, set, name) => {
+  text += `${label.padEnd(22)} ${up(set, name).toFixed(1).padStart(6)} ${right(set, name).toFixed(1).padStart(8)} ${moved(set, name).toFixed(1).padStart(8)}\n`;
+};
+row('wrinkle: wing', wrinkle, 'wingR');
+row('wrinkle: tip', wrinkle, 'noseTip');
+row('wrinkle: bridge side', wrinkle, 'bridgeSide');
+row('cheeks: cheek', cheeks, 'cheekR');
+row('cheeks: lower lid', cheeks, 'lowerLid');
+row('cheeks: under eye', cheeks, 'underEye');
+text += '\n' + (problems.length ? `${problems.length} problem(s):\n${problems.join('\n')}` : 'no problems');
+document.getElementById('out').textContent = text;
+</script>
