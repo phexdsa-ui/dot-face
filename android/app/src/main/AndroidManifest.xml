@@ -29,7 +29,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The singer (Hook in the floater's menu): Sing along, full screen. -->
+        <!-- The singer (Singer in the floater's menu): Sing along, full screen. -->
         <activity
             android:name=".SingActivity"
             android:exported="false"

@@ -366,9 +366,9 @@ public class OverlayService extends Service {
         moving.start();
     }
 
-    // ---------- the singer (Hook) ----------
+    // ---------- the singer (Singer in the menu) ----------
 
-    /** Hook in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
+    /** Singer in the menu: the floater hides and the singer opens full screen. The page closes the menu itself. */
     private void openSinger() {
         if (frame == null) return;
         setWander(false);
