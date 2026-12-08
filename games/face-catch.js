@@ -1,7 +1,14 @@
 // Face catch: dots rain down and the face catches them. Tilt the phone (or
 // drag a finger anywhere) to slide the face left and right. Every bright dot
-// it eats makes it a little bigger; a red spiky one hurts and costs a heart.
-// Three hearts; it rains faster as you go. The best score is kept.
+// it eats makes it a little bigger and scores; catches in a row build a
+// streak, and the streak raises a multiplier (x2 at 5, x3 at 10, x4 at 20,
+// x5 at 35). A red star hit, or three bright dots in a row missed, ends it. A red spiky
+// dot hurts and costs a heart; three hearts.
+//
+// Kick: flick up from the face and it flies fast to the top along the flick's
+// angle, bounces off the sides, falls back and lands. It is immune to red
+// stars while flying and for 5 seconds after landing (it glows), and it eats
+// what it meets on the way. The next kick is ready once the glow is gone.
 //
 //   const game = createFaceCatch({ host, face, events, act });
 //   game.stop();
@@ -11,6 +18,9 @@
 // events: { exit() }
 
 import { createKit } from './kit.js';
+
+export const SHIELD = 5;  // seconds of immunity after landing
+export const multiplierFor = (streak) => (streak >= 35 ? 5 : streak >= 20 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1);
 
 export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.random }) {
   const kit = createKit({ host, face, name: 'face-catch' });
@@ -23,12 +33,16 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   let x = 0, vx = 0, size = 1;   // face centre x, its speed, its growth (1 = start)
   let target = null;            // finger x while dragging
   let tilt = 0;                 // -1..1 from the phone's tilt
-  let drops = [];               // { x, y, vy, r, bad, hue }
-  let score = 0, hearts = 3, best = kit.best(0);
+  let drops = [];               // { x, y, vx, vy, r, bad, hue, spin }
+  let score = 0, caught = 0, streak = 0, missed = 0, bestStreak = 0, hearts = 3, best = kit.best(0);
   let t = 0, nextDrop = 0, over = false, overAt = 0;
   let raf = 0, last = performance.now();
   let surprised = false;        // the face opened wide for a coming dot
-  let pops = [];                // little bursts where a dot was eaten { x, y, t, bad }
+  let pops = [];                // bursts and floating scores { x, y, t, bad, hue, label }
+  // The kick: flying (h is the face's height above its ground place), then a shield.
+  let fly = null;               // { vx, vy, h, spin, turn } while in the air
+  let shieldUntil = 0;          // t when the shield ends (after landing)
+  let press = null;             // { x, y, t } a finger down, to tell a flick from a drag
 
   function fit() {
     W = innerWidth; H = innerHeight;
@@ -38,26 +52,46 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   }
 
   const faceW = () => base * size;
-  const faceY = () => H - faceW() * 0.75 - 24;
+  const groundY = () => H - faceW() * 0.75 - 24;
+  const faceY = () => groundY() - (fly?.h ?? 0);
+  const shielded = () => !!fly || t < shieldUntil;
+  const kickReady = () => !fly && t >= shieldUntil;
+  const multiplier = () => multiplierFor(streak);
 
   function newRun() {
     fit();
     x = W / 2; vx = 0; size = 1;
     drops = []; pops = [];
-    score = 0; hearts = 3; t = 0; nextDrop = 0.6; over = false;
+    score = 0; caught = 0; streak = 0; missed = 0; bestStreak = 0; hearts = 3; t = 0; nextDrop = 0.6; over = false;
+    fly = null; shieldUntil = 0;
     act.mood?.('joy', 0.5, 3);
   }
 
-  // ---------- steering ----------
+  // ---------- steering, and the flick that kicks ----------
   canvas.addEventListener('pointerdown', (e) => {
     if (over && performance.now() - overAt > 800) { newRun(); return; }
+    press = { x: e.clientX, y: e.clientY, t: performance.now() };
     target = e.clientX;
     canvas.setPointerCapture?.(e.pointerId);
   });
-  canvas.addEventListener('pointermove', (e) => { if (target !== null) target = e.clientX; });
-  const lift = (e) => { e.stopPropagation(); target = null; };
-  canvas.addEventListener('pointerup', lift);
-  canvas.addEventListener('pointercancel', lift);
+  canvas.addEventListener('pointermove', (e) => {
+    if (target === null) return;
+    // A fast upward stroke is a flick, not steering: the face stays put for it.
+    if (press && press.y - e.clientY > 25 && performance.now() - press.t < 250) return;
+    target = e.clientX;
+  });
+  const lift = (e, up) => {
+    e.stopPropagation();
+    target = null;
+    if (!up || !press) return;
+    const dx = e.clientX - press.x, dy = e.clientY - press.y;
+    const ms = performance.now() - press.t;
+    press = null;
+    // Up, quick and long enough: a kick, at the stroke's angle.
+    if (dy < -50 && ms < 350 && -dy > Math.abs(dx) * 0.5) kick(dx, dy);
+  };
+  canvas.addEventListener('pointerup', (e) => lift(e, true));
+  canvas.addEventListener('pointercancel', (e) => lift(e, false));
   const onTilt = (e) => {
     if (e.gamma == null) return;
     // Portrait: gamma is left/right tilt. Landscape turns it into beta.
@@ -66,6 +100,39 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     tilt = Math.max(-1, Math.min(1, a / 25));
   };
   addEventListener('deviceorientation', onTilt);
+
+  const GRAVITY = () => H * 3.2;
+  function kick(dx, dy) {
+    if (over || !kickReady()) return;
+    // Fast enough to reach the top, whatever the angle (at most 60° off straight up).
+    const a = Math.max(-Math.PI / 3, Math.min(Math.PI / 3, Math.atan2(dx, -dy)));
+    const rise = groundY() - faceW() * 0.6;
+    const up = Math.sqrt(2 * GRAVITY() * rise) * 1.05;
+    fly = { vx: up * Math.tan(a), vy: up, h: 0, spin: 0, turn: Math.sign(a || 1) * 9 };
+    act.mood?.('surprise', 1, 1.5);
+    kit.tone(300, 0.25, 'triangle', 0.08);
+    setTimeout(() => kit.tone(700, 0.2, 'triangle', 0.06), 90);
+  }
+
+  function flyStep(dt) {
+    fly.vy -= GRAVITY() * dt;
+    fly.h += fly.vy * dt;
+    x += fly.vx * dt;
+    fly.spin += fly.turn * dt;
+    const half = faceW() * 0.4;
+    if (x < half) { x = half; fly.vx = Math.abs(fly.vx) * 0.8; fly.turn = -fly.turn; act.kick?.(0.15, 0.5, 0.5); }
+    if (x > W - half) { x = W - half; fly.vx = -Math.abs(fly.vx) * 0.8; fly.turn = -fly.turn; act.kick?.(0.85, 0.5, 0.5); }
+    const top = groundY() - faceW() * 0.6;
+    if (fly.h > top) { fly.h = top; fly.vy = -Math.abs(fly.vy) * 0.3; act.kick?.(0.5, 0.1, 0.6); }
+    if (fly.h <= 0) { // landed
+      fly = null;
+      shieldUntil = t + SHIELD;
+      vx = 0;
+      act.kick?.(0.5, 0.9, 0.5);
+      act.mood?.('joy', 1, 2);
+      kit.tone(180, 0.15, 'sine', 0.1);
+    }
+  }
 
   // ---------- the rain ----------
   function drop() {
@@ -82,39 +149,73 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
 
   function step(dt) {
     t += dt;
-    // Steering: a finger pulls the face to it; else the tilt pushes it.
-    if (target !== null) vx = (target - x) * 12;
-    else vx += (tilt * W * 2.2 - vx) * Math.min(1, dt * 6);
-    x = Math.min(W - faceW() * 0.4, Math.max(faceW() * 0.4, x + vx * dt));
+    if (fly) flyStep(dt);
+    else {
+      // Steering: a finger pulls the face to it; else the tilt pushes it.
+      if (target !== null) vx = (target - x) * 12;
+      else vx += (tilt * W * 2.2 - vx) * Math.min(1, dt * 6);
+      x = Math.min(W - faceW() * 0.4, Math.max(faceW() * 0.4, x + vx * dt));
+    }
     if (over) return;
     if (t > nextDrop) drop();
     const fy = faceY(), fw = faceW();
-    // The mouth area: the lower middle of the face.
-    const mx = x, my = fy + fw * 0.15, reach = fw * 0.38;
+    // The mouth area: the lower middle of the face; the whole head while flying.
+    const mx = x, my = fly ? fy : fy + fw * 0.15, reach = fly ? fw * 0.5 : fw * 0.38;
     for (const d of drops) {
       d.y += d.vy * dt; d.x += d.vx * dt; d.spin += dt * 4;
       if (d.gone) continue;
       if (Math.hypot(d.x - mx, d.y - my) < reach + d.r) {
+        if (d.bad === 'gone') continue;
+        if (d.bad && shielded()) { deflect(d); continue; }
         d.gone = true;
         pops.push({ x: d.x, y: d.y, t: 0, bad: d.bad, hue: d.hue });
         if (d.bad) hurt(d); else eat(d);
-      } else if (d.y > H + 30) d.gone = true;
+      } else if (d.y > H + 30) {
+        d.gone = true;
+        if (!d.bad && ++missed >= 3) breakStreak();
+      }
     }
-    drops = drops.filter((d) => !d.gone);
+    drops = drops.filter((d) => !d.gone && d.x > -60 && d.x < W + 60 && d.y > -200);
     // Wide open as a dot comes near.
-    const near = drops.some((d) => !d.bad && d.y < my && my - d.y < fw * 1.2 && Math.abs(d.x - mx) < fw * 0.7);
+    const near = !fly && drops.some((d) => !d.bad && d.y < my && my - d.y < fw * 1.2 && Math.abs(d.x - mx) < fw * 0.7);
     if (near && !surprised) { surprised = true; act.mood?.('surprise', 0.7, 1); }
     if (!near) surprised = false;
   }
 
+  // A red star bounces off the shield, harmless from then on.
+  function deflect(d) {
+    const nx = d.x - x, ny = d.y - faceY(), n = Math.hypot(nx, ny) || 1;
+    const sp = Math.max(H * 0.6, Math.hypot(d.vx, d.vy));
+    d.vx = (nx / n) * sp; d.vy = (ny / n) * sp - H * 0.2;
+    d.bad = 'gone'; // drawn dim, can't hurt any more
+    kit.tone(1500, 0.06, 'square', 0.04);
+  }
+
   function eat() {
-    score++;
+    missed = 0;
+    streak++;
+    bestStreak = Math.max(bestStreak, streak);
+    const m = multiplier();
+    const points = 10 * m;
+    score += points;
+    caught++;
     size = Math.min(2.2, size + 0.03);
-    kit.tone(500 + Math.min(score, 40) * 15, 0.1);
-    act.mood?.('joy', 0.9, 1.2);
+    kit.tone(500 + Math.min(streak, 40) * 15, 0.1);
+    pops.push({ x, y: faceY() - faceW() * 0.6, t: 0, label: `+${points}`, hue: 50 });
+    if (m > multiplierFor(streak - 1)) { // a new multiplier
+      pops.push({ x, y: faceY() - faceW() * 0.95, t: -0.2, label: `×${m}!`, hue: 30, big: true });
+      kit.tone(1046, 0.25);
+      act.mood?.('joy', 1, 2);
+    } else act.mood?.('joy', 0.9, 1.2);
+  }
+  function breakStreak() {
+    if (streak >= 5) pops.push({ x, y: faceY() - faceW() * 0.6, t: 0, label: 'streak lost', hue: 0 });
+    streak = 0;
+    missed = 0;
   }
   function hurt(d) {
     hearts--;
+    breakStreak();
     size = Math.max(1, size - 0.15);
     kit.tone(150, 0.3, 'square', 0.07);
     const u = 0.5 + Math.max(-0.3, Math.min(0.3, (d.x - x) / faceW()));
@@ -137,7 +238,7 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     for (const d of drops) {
       if (d.bad) {
         g.save(); g.translate(d.x, d.y); g.rotate(d.spin);
-        g.fillStyle = '#ff3b3b';
+        g.fillStyle = d.bad === 'gone' ? 'rgba(255, 120, 120, 0.35)' : '#ff3b3b';
         g.beginPath();
         for (let k = 0; k < 16; k++) {
           const rr = k % 2 ? d.r * 0.55 : d.r * 1.25, a = (k / 16) * Math.PI * 2;
@@ -153,15 +254,59 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
         g.beginPath(); g.arc(d.x, d.y, d.r * 2, 0, Math.PI * 2); g.fill();
       }
     }
+    // The shield: a glow around the face, flickering in its last second.
+    if (shielded()) {
+      const left = fly ? SHIELD : shieldUntil - t;
+      if (left > 1 || Math.sin(t * 30) > 0) {
+        const fy = faceY(), r = faceW() * 0.62;
+        const glow = g.createRadialGradient(x, fy, r * 0.6, x, fy, r * 1.15);
+        glow.addColorStop(0, 'rgba(120, 220, 255, 0)');
+        glow.addColorStop(0.7, 'rgba(120, 220, 255, 0.35)');
+        glow.addColorStop(1, 'rgba(120, 220, 255, 0)');
+        g.fillStyle = glow;
+        g.beginPath(); g.arc(x, fy, r * 1.15, 0, Math.PI * 2); g.fill();
+        if (!fly) { // what is left of it, as an arc
+          g.strokeStyle = 'rgba(150, 230, 255, 0.8)'; g.lineWidth = 3;
+          g.beginPath(); g.arc(x, fy, r, -Math.PI / 2, -Math.PI / 2 + (left / SHIELD) * Math.PI * 2); g.stroke();
+        }
+      }
+    }
     for (const p of pops) {
+      if (p.t < 0) continue;
+      if (p.label) {
+        const k = p.t / 0.9;
+        g.globalAlpha = Math.max(0, 1 - k);
+        g.fillStyle = `hsl(${p.hue}, 100%, 70%)`;
+        g.font = `bold ${p.big ? 28 : 16}px system-ui`;
+        g.textAlign = 'center';
+        g.fillText(p.label, p.x, p.y - k * 40);
+        g.globalAlpha = 1;
+        continue;
+      }
       const k = p.t / 0.35;
       g.strokeStyle = p.bad ? `rgba(255, 60, 60, ${1 - k})` : `hsla(${p.hue}, 100%, 75%, ${1 - k})`;
       g.lineWidth = 2;
       g.beginPath(); g.arc(p.x, p.y, 6 + k * 30, 0, Math.PI * 2); g.stroke();
     }
+    // Score, streak and multiplier, top left; the kick's state under them.
+    g.textAlign = 'left';
+    g.shadowColor = 'rgba(0, 0, 0, 0.8)'; g.shadowBlur = 4; // readable over any app
+    if (!over) {
+      g.fillStyle = '#fff';
+      g.font = 'bold 26px system-ui';
+      g.fillText(String(score), 14, 72);
+      const m = multiplier();
+      g.font = '15px system-ui';
+      g.fillStyle = m > 1 ? `hsl(${40 - m * 8}, 100%, 65%)` : 'rgba(205, 221, 238, 0.9)';
+      g.fillText(`streak ${streak}  ×${m}`, 14, 96);
+      g.fillStyle = 'rgba(205, 221, 238, 0.8)';
+      g.font = '13px system-ui';
+      g.fillText(fly ? '🛡 flying' : shielded() ? `🛡 ${Math.ceil(shieldUntil - t)} s` : '⤴ flick up to kick', 14, 118);
+    }
+    g.shadowBlur = 0;
     text.textContent = over
-      ? `Caught ${score} · best ${best} · tap to play again`
-      : `${'❤️'.repeat(hearts)}${'🖤'.repeat(3 - hearts)}  ${score} caught · tilt or drag`;
+      ? `Score ${score} · ${caught} caught · best streak ${bestStreak} · best ${best} · tap to play again`
+      : `${'❤️'.repeat(hearts)}${'🖤'.repeat(3 - hearts)}`;
   }
 
   function frame(now) {
@@ -171,8 +316,8 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     if (innerWidth !== W || innerHeight !== H) fit();
     step(dt);
     for (const p of pops) p.t += dt;
-    pops = pops.filter((p) => p.t < 0.35);
-    kit.placeFace(x, faceY(), faceW());
+    pops = pops.filter((p) => p.t < (p.label ? 0.9 : 0.35));
+    kit.placeFace(x, faceY(), faceW(), { transform: fly ? `rotate(${fly.spin.toFixed(2)}rad)` : '' });
     draw();
   }
 
@@ -185,6 +330,9 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
       removeEventListener('deviceorientation', onTilt);
       kit.stop();
     },
-    get state() { return { score, hearts, size, over, drops: drops.length, x }; },
+    get state() {
+      return { score, caught, streak, multiplier: multiplier(), hearts, size, over, drops: drops.length, x, flying: !!fly, shielded: shielded(), kickReady: kickReady() };
+    },
+    kick, // for tests
   };
 }
