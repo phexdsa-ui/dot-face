@@ -7,25 +7,27 @@
 //   game.stop();
 //
 // face:   the element holding the dot face (the game centres it, big)
-// act:    { pose(values | null), mood(name), kick(u, v, strength) } from overlay.html;
-//         pose holds face parameters (src/face/params.js) over the moods
+// act:    { pose(values | null), tint(regions | null, rgb, mix), mood(name), kick(u, v, strength) }
+//         from overlay.html; pose holds face parameters (src/face/params.js) over the moods,
+//         tint lights the dots of face regions (the part being moulded)
 // app:    window.Android in the overlay app (savePicture), else nothing
 // events: { exit() }
 
 import { createKit } from './kit.js';
 import { PARAMS } from '../src/face/params.js';
+import { REGIONS, REGION_COLOR } from '../src/face/regions.js';
 
 // Which part of the face is under the finger, from where it touched inside
-// the face's box (u across, v down, 0..1). The dots fill about the middle
-// 70% of the box across and 85% down.
+// the face's box (u across, v down, 0..1). The head's dots fill about the
+// middle 48% of the box across and 64% down (measured on the overlay).
 export function partAt(u, v) {
-  const cu = (u - 0.5) / 0.36, cv = (v - 0.5) / 0.44; // -1..1 over the head
-  if (Math.hypot(cu, cv) > 1.08) return 'head';
-  if (cv < -0.55) return 'top';
-  if (cv < -0.28) return 'brows';
-  if (cv < -0.05) return 'eyes';
-  if (cv < 0.2) return Math.abs(cu) < 0.3 ? 'nose' : 'cheeks';
-  if (cv < 0.55) return Math.abs(cu) > 0.25 ? 'corners' : 'mouth';
+  const cu = (u - 0.5) / 0.24, cv = (v - 0.52) / 0.32; // -1..1 over the head
+  if (Math.hypot(cu, cv) > 1.12) return 'head';
+  if (cv < -0.47) return 'top';
+  if (cv < -0.2) return 'brows';
+  if (cv < 0.14) return 'eyes';
+  if (cv < 0.47) return Math.abs(cu) < 0.28 ? 'nose' : 'cheeks';
+  if (cv < 0.78) return Math.abs(cu) > 0.24 ? 'corners' : 'mouth';
   return 'jaw';
 }
 
@@ -44,6 +46,14 @@ const MOULD = {
   jaw: (dx, dy) => ({ jawOpen: dy * 4, headYaw: dx * 0.8 }),
   head: (dx, dy) => ({ headYaw: dx * 1.6, headPitch: dy * 1.2 }),
 };
+
+// The face regions (src/face/regions) each part moves, lit while it is held.
+export const PART_REGIONS = {
+  top: ['skull'], brows: ['brow'], eyes: ['eye'], nose: ['nose'], cheeks: ['cheek'],
+  corners: ['mouth', 'cheek'], mouth: ['mouth'], jaw: ['jaw', 'mouth'], head: REGIONS,
+};
+const PART_COLOR = { ...Object.fromEntries(Object.entries(PART_REGIONS).map(([p, r]) => [p, REGION_COLOR[r[0]]])), head: '#ffffff' };
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min, v));
 
@@ -87,6 +97,9 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     pad.setPointerCapture?.(e.pointerId);
     Object.assign(mark.style, { display: 'block', left: `${e.clientX}px`, top: `${e.clientY}px` });
     mark.textContent = part;
+    mark.style.borderColor = PART_COLOR[part];
+    mark.style.color = PART_COLOR[part];
+    act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
     say(`Moulding: ${part}`);
   });
   pad.addEventListener('pointermove', (e) => {
@@ -111,6 +124,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     }
     grab = null;
     mark.style.display = 'none';
+    act.tint?.(null);
     say(HINT);
   };
   pad.addEventListener('pointerup', lift);
