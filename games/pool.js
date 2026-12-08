@@ -279,22 +279,29 @@ export function createPool({ host, face, events = {} }) {
 
   // ---------- touch: pull back from the face, let go to shoot ----------
   const maxPull = () => Math.min(W, H) * 0.35;
+  // A shot is called off by sliding back into the ring where the drag began
+  // (it shows ✕ and lights up) and lifting there, or by a second finger.
+  const cancelR = () => Math.max(30, RC * 0.9);
+  const inCancel = () => aim && Math.hypot(aim.x - aim.sx, aim.y - aim.sy) < cancelR();
+  let cancelled = -Infinity; // when a shot was last called off, for a short "cancelled" flash
   canvas.addEventListener('pointerdown', (e) => {
+    if (aim && e.pointerId !== aim.id) { aim = null; cancelled = performance.now(); return; } // a second finger
     if (cue.sunk || moving() || shot || (players === 2 && won)) return;
     // Anywhere on the table: the drag itself is the pull (like a slingshot), so a
     // face against the rail is shot by pulling back anywhere there is room.
     // A drag that starts on the face is the same as before: pull back from it.
     const onFace = Math.hypot(e.clientX - cue.x, e.clientY - cue.y) <= RC * 3;
-    aim = { sx: onFace ? cue.x : e.clientX, sy: onFace ? cue.y : e.clientY, x: e.clientX, y: e.clientY };
-    canvas.setPointerCapture?.(e.pointerId);
+    aim = { sx: onFace ? cue.x : e.clientX, sy: onFace ? cue.y : e.clientY, x: e.clientX, y: e.clientY, id: e.pointerId };
+    try { canvas.setPointerCapture?.(e.pointerId); } catch { /* a pointer the browser no longer has */ }
   });
-  canvas.addEventListener('pointermove', (e) => { if (aim) { aim.x = e.clientX; aim.y = e.clientY; } });
+  canvas.addEventListener('pointermove', (e) => { if (aim && e.pointerId === aim.id) { aim.x = e.clientX; aim.y = e.clientY; } });
   const release = (e, shoot) => {
-    if (!aim) return;
+    if (!aim || e.pointerId !== aim.id) return;
     const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
     const raw = Math.hypot(dx, dy);
+    const off = inCancel();
     aim = null;
-    if (!shoot || raw < RC * 0.6) return;
+    if (!shoot || off) { if (off) cancelled = performance.now(); return; }
     const power = Math.min(1, (raw * scale) / maxPull()); // the scaler: a short pull can be a hard shot
     const pull = power * maxPull();
     const speed = power * R * 85;
@@ -322,6 +329,18 @@ export function createPool({ host, face, events = {} }) {
     }
     // The aim: a line where the cue ball goes, longer with more pull.
     if (aim) {
+      // The cancel ring where the drag began: lit while the finger is back in it.
+      const lit = inCancel();
+      g.lineWidth = 2;
+      g.strokeStyle = lit ? 'rgba(255, 110, 110, 0.95)' : 'rgba(255, 255, 255, 0.35)';
+      g.fillStyle = lit ? 'rgba(255, 80, 80, 0.25)' : 'rgba(0, 0, 0, 0)';
+      g.beginPath(); g.arc(aim.sx, aim.sy, cancelR(), 0, Math.PI * 2); g.fill(); g.stroke();
+      g.fillStyle = lit ? '#fff' : 'rgba(255, 255, 255, 0.55)';
+      g.font = `bold ${lit ? 15 : 12}px system-ui`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(lit ? '✕ cancel' : '✕', aim.sx, aim.sy + cancelR() + 12);
+    }
+    if (aim && !inCancel()) {
       const dx = aim.sx - aim.x, dy = aim.sy - aim.y;
       if (aim.sx !== cue.x || aim.sy !== cue.y) { // pulled away from the face: show the drag too
         g.strokeStyle = 'rgba(255, 200, 120, 0.45)';
@@ -372,6 +391,12 @@ export function createPool({ host, face, events = {} }) {
       g.strokeStyle = 'rgba(200, 225, 255, 0.35)';
       g.lineWidth = 1.5;
       g.beginPath(); g.arc(cue.x, cue.y, RC, 0, Math.PI * 2); g.stroke();
+    }
+    if (performance.now() - cancelled < 900) {
+      g.fillStyle = 'rgba(255, 150, 150, 0.9)';
+      g.font = 'bold 16px system-ui';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('Shot cancelled', W / 2, H * 0.55);
     }
     g.fillStyle = 'rgba(205, 221, 238, 0.85)';
     g.font = '14px system-ui';
