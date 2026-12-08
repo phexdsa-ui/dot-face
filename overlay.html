@@ -24,7 +24,8 @@
   apps play, like Spotify, with the voice split off live; Sleep, a tap wakes it; Wander, app only), Singer (the full Sing along page: Full screen, or
   Over apps, see-through above every app; its Float button folds it into a face-only floater, a long press opens it again;
   the floater waits hidden until Back), Look (a button per dot colour, Darkness),
-  Games (Pool: the table fills the screen and the face is the cue ball),
+  Games (Pool: the table fills the screen and the face is the cue ball;
+  Memory: repeat the face's moods in order, games/mood-memory.js),
   Settings and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -104,6 +105,7 @@ import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
 import person from './src/plugins/person.js';
 import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
+import { createMoodMemory } from './games/mood-memory.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
@@ -337,7 +339,7 @@ function openSinger(overApps = false, what = '') {
 // ---------- games ----------
 // The app first makes its window fill the screen (Android.game), then calls
 // dotface.gameStart. A game ends with Android.gameOver, like closing the menu.
-const GAMES = { pool: createPool };
+const GAMES = { pool: createPool, memory: createMoodMemory };
 let game = null;
 const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
 const bump = (side, strength) => {
@@ -366,6 +368,12 @@ function gameStart(name) {
       won: () => setFace('joy', 1, 8),
       rolled: (vx) => { state.walkX = vx; },
       exit: endGame,
+    },
+    // What any game may do with the face.
+    act: {
+      mood: (name, intensity = 1, seconds = 3) => setFace(name, intensity, seconds),
+      kick: (u, v, strength = 0.6) => core.events.emit('touch:kick', { u, v, tap: true, strength }),
+      bump,
     },
   });
 }
@@ -420,7 +428,7 @@ if (idle) {
       look.set('headYaw', 0.18 * Math.sin(t * 0.37) * (1 - step * 0.7) + 0.06 * Math.sin(t * 1.1) + 0.4 * walk);
       look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1) + step * 0.04 * Math.abs(Math.sin(t * 5)));
       look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2) + step * 0.05 * Math.sin(t * 5));
-      if (t > nextMood && !holdMood && !menuOpen && !state.sleeping && !state.singing && !state.me) {
+      if (t > nextMood && !holdMood && !menuOpen && !game && !state.sleeping && !state.singing && !state.me) {
         nextMood = t + 6 + rng.next() * 8;
         const calm = rng.next() < 0.4;
         core.events.emit('expression:mood', {
@@ -497,6 +505,7 @@ const RINGS = {
   // Games: each starts with act; keepOpen, as the game takes over the window.
   games: [
     { icon: '🎱', label: 'Pool', act: () => startGame('pool'), keepOpen: true },
+    { icon: '🧠', label: 'Memory', act: () => startGame('memory'), keepOpen: true },
     back,
   ],
 };
