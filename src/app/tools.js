@@ -19,6 +19,7 @@
 const PAGE = 7; // games per ring in the picker
 const ACCOUNTS = 6; // accounts per page in the Tools ring
 const KEY = 'dotface:tools:accounts'; // the accounts, so the ring has them before the app answers
+const ORDER = 'dotface:tools:order'; // Phex's order of the accounts (long press moves one between pages)
 const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
 
 const SHIZUKU = {
@@ -49,12 +50,25 @@ export function createTools({ app, say, react, repaint, relayout }) {
   const can = !!app?.toolsState;
   let kept = [];
   let keptGame = null;
+  let order = [];
+  try { order = JSON.parse(localStorage.getItem(ORDER)) || []; } catch { /* none yet */ }
   try { kept = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* none yet */ }
   try { keptGame = JSON.parse(localStorage.getItem(GAME)); } catch { /* none yet */ }
   const st = { shizuku: 'missing', top: null, picked: keptGame, games: [], page: 0, onlyGames: true,
     accounts: kept, accountPage: 0, lastAccount: '' };
 
   const target = () => st.picked ?? st.top;
+  // The accounts in Phex's order: those moved come where they were put, new ones after.
+  const sorted = () => [...order.filter((e) => st.accounts.includes(e)), ...st.accounts.filter((e) => !order.includes(e))];
+  // Long press: on page 1 an account goes to the end (page 2 on); elsewhere to the front (page 1).
+  function move(email) {
+    const list = sorted().filter((e) => e !== email);
+    const onFirst = sorted().indexOf(email) < ACCOUNTS;
+    order = onFirst ? [...list, email] : [email, ...list];
+    try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch { /* private */ }
+    say(onFirst ? `${email.split('@')[0]}: moved back` : `${email.split('@')[0]}: moved to page 1`);
+    relayout('tools');
+  }
   const ready = () => st.shizuku === 'ready';
 
   // The menu opened: what state Shizuku is in, and which app is under the floater.
@@ -117,9 +131,11 @@ export function createTools({ app, say, react, repaint, relayout }) {
         ring: 'toolGames', act: loadGames,
       },
       // One tap: restart the game as that account.
-      ...st.accounts.slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
+      // Hold one to move it between page 1 and the rest.
+      ...sorted().slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
         icon: badge(email), label: esc(short(email.split('@')[0])), on: () => st.lastAccount === email,
         act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
+        long: () => move(email),
       })),
       ...(st.accounts.length > ACCOUNTS ? [{
         icon: '⏭️', label: `More ${st.accountPage + 1}/${Math.ceil(st.accounts.length / ACCOUNTS)}`,
