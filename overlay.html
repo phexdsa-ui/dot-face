@@ -18,7 +18,7 @@
   between moods.
 
   The menu (main ring): You (Me: the front camera, the face copies yours;
-  Male, Female: the built-in face, which also drops your own;
+  Neutral, Male, Female, Elder: the built-in face, which also drops your own;
   My face: the dots take your shape and colours, with the capture guide),
   Mood (every expression), Action (Sing the sample song lip
   synced; Mic, the mouth follows your own voice; Listen, the mouth follows the singing in what other
@@ -110,6 +110,7 @@ import lipsync from './src/plugins/lipsync.js';
 import facetrack, { MEDIAPIPE } from './src/plugins/facetrack.js';
 import person from './src/plugins/person.js';
 import faces from './src/plugins/faces.js';
+import { FACES } from './src/face/faces.js';
 import { createCaptureGuide } from './ui/capture-guide.js';
 import { createPool } from './games/pool.js';
 import { createMoodMemory } from './games/mood-memory.js';
@@ -160,7 +161,7 @@ core.use(camview, { canvas, mode: 'dark', fit: false });
 core.use(lipsync);
 core.use(facetrack);
 core.use(person, { keep: true }); // your face stays for the next start
-core.use(faces, { keep: true }); // so does the built-in face picked (male, female)
+core.use(faces, { keep: true }); // so does the built-in face picked (face/faces.js)
 
 // The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
 // the camera face works offline there. A plain browser loads them from the web.
@@ -178,7 +179,7 @@ core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHE
 // while after an expression was picked in the menu.
 let menuOpen = false;
 let holdMood = 0; // seconds left before the drift may change the mood again
-const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false, face: 'male', mic: false, listen: false };
+const state = { sleeping: false, singing: false, wandering: false, walkX: 0, me: false, person: false, face: 'neutral', mic: false, listen: false };
 const setFace = (name, intensity = 1, hold = 25) => {
   holdMood = hold;
   core.events.emit('expression:set', { name, intensity, duration: 0.3 });
@@ -546,10 +547,8 @@ const RINGS = {
   you: [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
     // The face: a built-in one (a tap on it also drops your own), or yours from the camera.
-    { icon: '👨', label: 'Male', on: () => !state.person && state.face === 'male',
-      act: () => core.events.emit('face:set', { name: 'male' }), stay: true },
-    { icon: '👩', label: 'Female', on: () => !state.person && state.face === 'female',
-      act: () => core.events.emit('face:set', { name: 'female' }), stay: true },
+    ...Object.entries(FACES).map(([name, f]) => ({ icon: f.emoji, label: f.label,
+      on: () => !state.person && state.face === name, act: () => core.events.emit('face:set', { name }), stay: true })),
     { icon: '📸', label: 'My face', on: () => state.person, act: () => myFace(), stay: true },
     back,
   ],

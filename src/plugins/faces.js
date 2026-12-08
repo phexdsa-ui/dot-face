@@ -1,5 +1,5 @@
 // Faces plugin: chooses the built-in face the dots take (face/faces.js), such
-// as the male or the female one. Needs the dots (provided as "dots"). A
+// as the neutral, male, female or elder one. Needs the dots (provided as "dots"). A
 // person's own face (person.js) goes over the built-in one while it is set.
 //
 //   core.use(faces)
@@ -32,10 +32,10 @@ export default {
     this.ctx = ctx;
     this.keep = ctx.options.keep === true;
     this.person = false;
-    let start = ctx.options.face ?? ctx.config.faces?.default ?? 'male';
+    let start = ctx.options.face ?? ctx.config.faces?.default ?? 'neutral';
     if (this.keep) { try { start = storage()?.getItem(KEY) ?? start; } catch { /* nothing kept */ } }
     this.name = null;
-    this.use(FACES[start] ? start : 'male');
+    this.use(FACES[start] ? start : 'neutral');
     this.started = false; // face:changed once on the first update, so the page listens already
 
     ctx.events.on('face:set', ({ name } = {}) => this.set(name));

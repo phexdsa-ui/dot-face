@@ -43,7 +43,7 @@ export const NEWS_SHOWN = 6;
 
 export const NEWS = [
   // ---- newest first: add new entries here ----
-  { date: '2026-12-08', text: 'A female face: pick Male, Female or your own face in the floater\'s You ring and the singer\'s You sheet.', page: 'tests/test-faces.html' },
+  { date: '2026-12-08', text: 'More faces: pick Neutral, Male, Female, Elder or your own face in the floater\'s You ring and the singer\'s You sheet.', page: 'tests/test-faces.html' },
   { date: '2026-12-08', text: 'A demo video on the start page: the singer and the floating face on a phone.' },
   { date: '2026-12-08', text: 'Listen along: the floating face sings with what other apps play, like Spotify. Pick a light filter, an AI filter or both to take the voice out of the song.' },
   { date: '2026-12-08', text: 'New start page: a menu on top, featured cards, news, visuals and tests. Pages open fullscreen inside it.' },

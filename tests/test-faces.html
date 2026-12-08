@@ -43,11 +43,12 @@ const limit = createConfig().person.limit;
 const o = [0, 0, 0];
 
 // ---- the data ----
-check('faces: male and female', FACE_IDS.includes('male') && FACE_IDS.includes('female'));
+check('faces: neutral, male, female and elder', ['neutral', 'male', 'female', 'elder'].every((id) => FACE_IDS.includes(id)));
 check('faces: every one has a label', FACE_IDS.every((id) => typeof FACES[id].label === 'string'));
 const names = new Set(ANCHORS.map((a) => a.name.replace(/[LR]$/, '')));
 check('faces: every shift names an anchor', FACE_IDS.every((id) => Object.keys(FACES[id].shift).every((n) => names.has(n))));
-check('faces: male is the neutral face (no offset)', faceOffset('male', { reach }) === null);
+check('faces: neutral is the face as drawn (no offset)', faceOffset('neutral', { reach }) === null);
+check('faces: every other face has an offset', FACE_IDS.filter((id) => id !== 'neutral').every((id) => typeof faceOffset(id, { reach }) === 'function'));
 check('faces: an unknown face has no offset', faceOffset('nobody', { reach }) === null);
 
 const female = faceOffset('female', { reach });
@@ -69,6 +70,21 @@ for (let u = -1.4; u <= 1.4; u += 0.02) for (let v = -1.2; v <= 1.1; v += 0.02) 
 }
 check(`female: no place moves farther than a person may (${most.toFixed(3)} <= ${limit})`, most <= limit);
 check('female: symmetric everywhere', odd === 0);
+for (const id of FACE_IDS.filter((x) => x !== 'neutral' && x !== 'female')) {
+  const fn = faceOffset(id, { reach });
+  let far = 0, bad = 0;
+  for (let u = -1.4; u <= 1.4; u += 0.02) for (let v = -1.2; v <= 1.1; v += 0.02) {
+    fn(o, u, v);
+    far = Math.max(far, Math.hypot(o[0], o[1], o[2]));
+    const r = [...o]; fn(o, -u, v);
+    if (Math.abs(r[0] + o[0]) > 1e-5 || Math.abs(r[1] - o[1]) > 1e-5 || Math.abs(r[2] - o[2]) > 1e-5) bad++;
+  }
+  check(`${id}: symmetric, no place farther than a person may (${far.toFixed(3)} <= ${limit})`, bad === 0 && far <= limit);
+}
+const jawAt = (id) => { const a = ANCHORS.find((x) => x.name === 'jawCornerR'); return faceOffset(id, { reach })(o, a.u, a.v)[0]; };
+check('male: the jaw goes out', jawAt('male') > 0.02);
+const lipOf = (id) => { const a = ANCHORS.find((x) => x.name === 'upperLipDip'); return faceOffset(id, { reach })(o, a.u, a.v)[2]; };
+check('elder: thinner lips than neutral', lipOf('elder') < -0.005);
 female(o, 3, 3);
 check('female: nothing far from the face', Math.hypot(...o) === 0);
 
@@ -104,9 +120,9 @@ function plugged(options = {}) {
   return { core, got };
 }
 let { core, got } = plugged();
-check('plugin: starts with the male face', got.face.length === 1 && got.face[0] === null);
+check('plugin: starts with the neutral face', got.face.length === 1 && got.face[0] === null);
 core.tick(0.016);
-check('plugin: says the face once at the start', got.said.length === 1 && got.said[0].name === 'male'
+check('plugin: says the face once at the start', got.said.length === 1 && got.said[0].name === 'neutral'
   && got.said[0].names.join() === FACE_IDS.join());
 core.events.emit('face:set', { name: 'female' });
 check('plugin: face:set female sets an offset', typeof got.face.at(-1) === 'function' && got.said.at(-1).name === 'female');
