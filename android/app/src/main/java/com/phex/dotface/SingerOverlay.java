@@ -49,6 +49,7 @@ final class SingerOverlay {
         boolean pageMay(String resource); // camera or microphone, as the floater may
         void singerOverlayClosed();
         void quit(); // Close in the floater's ring: the whole app ends
+        void singerFullScreen(); // after Full screen: open the full screen singer instead
     }
 
     private final Context context;
@@ -169,14 +170,17 @@ final class SingerOverlay {
     }
 
     /** Takes the overlay away; the floater comes back. */
-    void close() {
+    void close() { close(true); }
+
+    /** Takes the overlay away; with back, the floater comes back (else the host shows what is next). */
+    private void close(boolean back) {
         if (web == null) return;
         try { wm.removeView(frame); } catch (IllegalArgumentException ignored) { }
         web.destroy();
         web = null;
         frame = null;
         mode = FULL;
-        host.singerOverlayClosed();
+        if (back) host.singerOverlayClosed();
     }
 
     interface Mover { void moveBy(float dx, float dy); }
@@ -244,6 +248,10 @@ final class SingerOverlay {
     /** What the page may ask (window.AndroidSing, as in SingActivity; no saving here). */
     private class Bridge {
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
+        /** Full screen in the page: the singer moves to its own screen (SingActivity). */
+        @JavascriptInterface public void fullScreen() {
+            main.post(() -> { SingerOverlay.this.close(false); host.singerFullScreen(); });
+        }
         /** Float in the page, Stay in the floater's ring: only the face, small. */
         @JavascriptInterface public void fold() { main.post(() -> setMode(SMALL)); }
         /** Singer in the floater's ring: full screen with its menus again. */
