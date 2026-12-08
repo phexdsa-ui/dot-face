@@ -280,17 +280,17 @@ public class SingActivity extends Activity {
 
     private void openSave(String name, String mime) throws IOException { openSave(name, mime, false); }
 
-    /** music: into the phone's Music/Dot face folder (a Library song), else Downloads. */
+    /** music: into the phone's Music/Pointella folder (a Library song), else Downloads. */
     private void openSave(String name, String mime, boolean music) throws IOException {
         closeSave(false);
         String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        savingName = (music ? "Music/Dot face/" : "Downloads/") + safe;
+        savingName = (music ? "Music/Pointella/" : "Downloads/") + safe;
         if (Build.VERSION.SDK_INT >= 29) {
             ContentValues v = new ContentValues();
             v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
             v.put(MediaStore.Downloads.MIME_TYPE, mime);
             v.put(MediaStore.Downloads.IS_PENDING, 1);
-            if (music) v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Dot face");
+            if (music) v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Pointella");
             savingUri = getContentResolver().insert(music ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                     : MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (savingUri == null) throw new IOException(music ? "Music is not available" : "Downloads is not available");
@@ -350,7 +350,7 @@ public class SingActivity extends Activity {
         @JavascriptInterface public void toast(String text) {
             main.post(() -> Toast.makeText(SingActivity.this, text, Toast.LENGTH_LONG).show());
         }
-        /** Like saveStart, for a Library song: it goes to Music/Dot face, where music apps and the Phone tab find it. */
+        /** Like saveStart, for a Library song: it goes to Music/Pointella, where music apps and the Phone tab find it. */
         @JavascriptInterface public synchronized void saveMusicStart(String name, String mime) {
             try {
                 openSave(name == null || name.isEmpty() ? "dotface-song.mp3" : name, mime == null ? "audio/mpeg" : mime, true);

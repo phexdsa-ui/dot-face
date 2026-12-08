@@ -169,7 +169,7 @@ public class OverlayService extends Service {
                 new Intent(this, OverlayService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         Notification note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_face)
-                .setContentTitle("Dot face is floating")
+                .setContentTitle("Pointella is floating")
                 .setContentText("Drag to move, pinch to resize, hold for the menu")
                 .setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null, "Close", close).build())
@@ -370,7 +370,7 @@ public class OverlayService extends Service {
         boolean mic = PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource);
         if (!cam && !mic) return "Blocked: " + resource;
         String what = cam ? "camera" : "microphone";
-        if (cam ? !cameraAllowed() : !micAllowed()) return "The " + what + " is not allowed for Dot face yet";
+        if (cam ? !cameraAllowed() : !micAllowed()) return "The " + what + " is not allowed for Pointella yet";
         return "The floater runs without the " + what + " type (Android " + Build.VERSION.SDK_INT
                 + "): open the app once from its icon, then try again";
     }
@@ -693,21 +693,21 @@ public class OverlayService extends Service {
         }
     };
 
-    /** Writes a PNG to the phone's Pictures/Dot face (gallery apps find it there). */
+    /** Writes a PNG to the phone's Pictures/Pointella (gallery apps find it there). */
     private String savePng(String name, byte[] png) throws IOException {
         String safe = (name == null || name.isEmpty() ? "dotface.png" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
         if (Build.VERSION.SDK_INT >= 29) {
             android.content.ContentValues v = new android.content.ContentValues();
             v.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, safe);
             v.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
-            v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Dot face");
+            v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Pointella");
             android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (uri == null) throw new IOException("Pictures is not available");
             try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IOException("Pictures is not available");
                 out.write(png);
             }
-            return "Pictures/Dot face/" + safe;
+            return "Pictures/Pointella/" + safe;
         }
         // Before Android 10, without asking for storage: the app's own Pictures folder.
         java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
@@ -729,7 +729,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         /** The game ended: back to the floater, as when the menu closes. */
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
-        /** A picture from a game (Dot sculpt): a PNG, base64, into Pictures/Dot face. Says where, or "". */
+        /** A picture from a game (Dot sculpt): a PNG, base64, into Pictures/Pointella. Says where, or "". */
         @JavascriptInterface public String savePicture(String name, String base64) {
             try {
                 String where = savePng(name, android.util.Base64.decode(base64, android.util.Base64.DEFAULT));

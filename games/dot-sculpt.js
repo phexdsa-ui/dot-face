@@ -1,7 +1,7 @@
 // Dot sculpt: mould the face. Grab a part of it and drag: brows up and down,
 // eyes wide or shut, the nose wrinkled, the mouth corners into a grin or a
 // frown, the jaw open, the head turned. 🎲 makes a random silly face, ↺ a
-// plain one, 📸 saves a picture (Pictures/Dot face in the app).
+// plain one, 📸 saves a picture (Pictures/Pointella in the app).
 //
 //   const game = createDotSculpt({ host, face, events, act, app });
 //   game.stop();
