@@ -19,6 +19,9 @@ jobs:
   fetch:
     runs-on: ubuntu-latest
     steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Download from Drive
         run: |
           curl -fsSL -o original.mp4 "https://drive.usercontent.google.com/download?id=${DRIVE_ID}&export=download&confirm=t"
