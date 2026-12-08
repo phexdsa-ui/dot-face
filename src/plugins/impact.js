@@ -7,6 +7,8 @@
 //   touch:kick  { u, v, vx, vy, strength, tap }   from plugins/touch.js, or any page:
 //               a tap hits the face at (u, v); a drag (vx, vy) kicks it along
 //   touch:poke  { u, v, down }
+//   touch:grab  { u, v, down }   the head follows the finger (from where it was
+//               grabbed) until down: false; it keeps its speed when let go
 // Announcements (events it emits):
 //   impact:hit      { strength, u, v, dir: [x, y, z], spin: [x, y, z],
 //                     region (name of the face part hit, or null), dented, sparks }
@@ -27,7 +29,7 @@ const BODY = {
   stiffness: 40, damping: 0.3, push: 7, depth: 0.6, spin: 0.5,
   spinStiffness: 30, spinDamping: 0.3, squash: 0.25,
   maxOffset: 3, wallMargin: 0.5, wallBounce: 0.6, carry: 1,
-  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 1,
+  tapPush: 3, tapSpin: 3, reach: 1.1, drag: 1, grab: 300,
 };
 const DENT = { radius: 0.15, push: 2.5, depth: 0.7, wait: [0.04, 0.12], stiff: [2, 5] };
 const SPARKS = { share: 0.3, core: 0.5, speed: 1.2, max: 400 };
@@ -48,7 +50,7 @@ export const JOLTS = {
 };
 const GLANCE = 4; // gaze speed against the throw, at full strength
 
-const CAMERA = { follow: 0.5, stiffness: 15, damping: 0.6, shake: 0.04, shakeDecay: 1.5, roll: 0.3 };
+const CAMERA = { follow: 0.3, stiffness: 15, damping: 0.6, shake: 0.04, shakeDecay: 1.5, roll: 0.3 };
 const MAX_STEP = 1 / 120;
 const REST = 2e-3;      // below this (and speeds below 10x) the head snaps to rest, under a pixel
 
@@ -105,6 +107,7 @@ export default {
     this.springs = new Map(); // parameter -> { x, v }
 
     ctx.events.on('touch:kick', (e = {}) => this.kick(e));
+    ctx.events.on('touch:grab', (e = {}) => this.grab(e.u ?? 0.5, e.v ?? 0.5, !!e.down));
     ctx.events.on('touch:poke', (e = {}) => {
       this.poking = e.down ? { u: e.u ?? 0.5, v: e.v ?? 0.5 } : null;
       this.gathered = Infinity; // gather again at the new place
@@ -176,6 +179,30 @@ export default {
     const local = this.hit(u, v, dir, strength);
     this.jolt(local.region, strength, ux, uy);
     this.ctx.events.emit('impact:hit', { strength, u, v, dir, spin, ...local });
+    return true;
+  },
+
+  // The head follows a finger: the first call (down) grabs it where it is,
+  // later ones move the target, down: false lets go. On screen the head
+  // moves with the finger, the camera's follow taken into account.
+  grab(u, v, down) {
+    const cam = this.ctx.camera;
+    const px = u * cam.width, py = v * cam.height;
+    if (!down) { this.grabbing = null; return false; }
+    if (!this.grabbing) {
+      const at = this.screen();
+      if (!at) return false;
+      this.grabbing = { fx: px, fy: py, from: [...this.pos], ppu: at.ppu, target: [...this.pos] };
+      if (this.resting) this.carry(true);
+      this.resting = false;
+    }
+    const g = this.grabbing;
+    const [right, up] = this.axes();
+    const k = 1 / (g.ppu * Math.max(0.2, 1 - this.cam.follow));
+    const dx = (px - g.fx) * k, dy = -(py - g.fy) * k;
+    for (let i = 0; i < 3; i++) g.target[i] = g.from[i] + right[i] * dx + up[i] * dy;
+    const l = len(g.target);
+    if (l > this.body.maxOffset) for (let i = 0; i < 3; i++) g.target[i] *= this.body.maxOffset / l;
     return true;
   },
 
@@ -347,8 +374,11 @@ export default {
     const k = b.stiffness, d = 2 * b.damping * Math.sqrt(k);
     const kr = b.spinStiffness, dr = 2 * b.spinDamping * Math.sqrt(kr);
     const kc = c.stiffness, dc = 2 * c.damping * Math.sqrt(kc);
+    const g = this.grabbing;
+    const kg = b.grab, dg = 2 * Math.sqrt(kg);
     for (let i = 0; i < 3; i++) {
-      this.vel[i] += (-k * this.pos[i] - d * this.vel[i]) * h;
+      if (g) this.vel[i] += (kg * (g.target[i] - this.pos[i]) - dg * this.vel[i]) * h;
+      else this.vel[i] += (-k * this.pos[i] - d * this.vel[i]) * h;
       this.pos[i] += this.vel[i] * h;
       this.spin[i] += (-kr * this.turn[i] - dr * this.spin[i]) * h;
       this.turn[i] += this.spin[i] * h;
@@ -362,6 +392,7 @@ export default {
     if (this.resting || !(dt > 0)) return;
     const n = Math.max(1, Math.ceil(dt / MAX_STEP));
     for (let s = 0; s < n; s++) this.step(dt / n);
+    if (this.grabbing) { this.pose(); return; } // held: no walls, never at rest
     this.walls();
     this.clock += dt;
     this.trauma = Math.max(0, this.trauma - this.cam.shakeDecay * dt);
@@ -432,6 +463,7 @@ export default {
   // Everything back to exactly zero.
   rest() {
     this.carry(false);
+    this.grabbing = null;
     this.springs.clear();
     for (const a of [this.pos, this.vel, this.turn, this.spin, this.camPos, this.camVel]) a.fill(0);
     this.trauma = 0;

@@ -104,6 +104,18 @@ const info = (text) => lines.push(`     ${text}`);
     check(play([['down', 4, 0.5, 0.5, 3], ['up', 4, 3.1]], g) === 'tap',
       'a moment later a tap hits again');
   }
+  {
+    const g = createGesture(settings);
+    g.upset = true;
+    check(play([['down', 1, 0.2, 0.2, 0, OFF], ['move', 1, 0.3, 0.2, 0.1], ['move', 1, 0.4, 0.2, 0.2], ['up', 1, 0.21]], g) === 'drag+grab,grab,letGo+kick',
+      'while the face is upset, any drag grabs it and throws it on lifting');
+    check(play([['down', 1, 0.5, 0.5, 1], ['move', 1, 0.6, 0.5, 1.1], ['move', 1, 0.62, 0.5, 1.6], ['up', 1, 1.9]], g) === 'drag+grab,grab,letGo',
+      'a grab let go slowly just drops the face');
+    check(play([['down', 1, 0.5, 0.5, 2], ['up', 1, 2.1]], g) === 'tap', 'right after, a tap still hits (no turning grace)');
+    g.upset = false;
+    check(play([['down', 1, 0.5, 0.5, 5], ['move', 1, 0.6, 0.5, 5.1], ['up', 1, 5.4]], g) === 'drag',
+      'back to normal, drags turn the view again');
+  }
 }
 
 // Rig body: null leaves homes as they were; a body moves them as one.
@@ -402,6 +414,24 @@ const offHome = (f, i) => Math.hypot(
     return most;
   })();
   check(drag > 0.3, `a kick by drag throws the face along (${drag.toFixed(2)} at most)`);
+}
+
+{
+  // Grab: the head follows the finger, and springs back after letting go.
+  const f = makeFace({ impact: { sparks: { share: 0 } } });
+  f.run(0.5);
+  const q = [0, 0, 0, 0];
+  const where = () => { const o = f.rig.body?.offset ?? [0, 0, 0]; f.camera.project(q, o[0], o[1], o[2]); return [q[0] / f.camera.width, q[1] / f.camera.height]; };
+  const [u0, v0] = where();
+  f.core.events.emit('touch:grab', { u: 0.5, v: 0.5, down: true });
+  for (let i = 1; i <= 10; i++) { f.core.events.emit('touch:grab', { u: 0.5 + i * 0.02, v: 0.5 + i * 0.01, down: true }); f.run(1 / 30); }
+  f.run(0.3);
+  const [u1, v1] = where();
+  check(Math.abs(u1 - u0 - 0.2) < 0.04 && Math.abs(v1 - v0 - 0.1) < 0.03,
+    `a grabbed face follows the finger on screen (moved ${(u1 - u0).toFixed(2)}, ${(v1 - v0).toFixed(2)} for 0.20, 0.10)`);
+  f.core.events.emit('touch:grab', { u: 0.7, v: 0.6, down: false });
+  f.run(5);
+  check(f.rig.body === null, 'let go, it springs back and comes to rest');
 }
 
 // ---------- phase 3: parts wobble, the face reacts ----------
