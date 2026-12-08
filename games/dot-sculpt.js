@@ -35,7 +35,7 @@ const uvOf = (...names) => [
 ];
 
 // ---------- Mood mode ----------
-// What a drag does to each part: dx, dy in face heights (right, down);
+// What a drag does to each part: dx, dy in head heights (right, down);
 // side is -1 on the viewer's left half of the face, 1 on the right.
 const MOULD = {
   top: (dx, dy) => ({ browRaise: -dy * 2, headRoll: -dx * 1.2 }),
@@ -44,8 +44,10 @@ const MOULD = {
     : { browFurrow: dy * 3, browRaise: -dy * 2, browInnerUp: -dx * side * 3 }),
   eyes: (dx, dy) => (dy < 0 ? { eyeWide: -dy * 4, eyeClose: dy * 4, gazeX: dx * 4 } : { eyeClose: dy * 4, eyeWide: -dy * 3, gazeX: dx * 4 }),
   nose: (dx, dy) => ({ noseWrinkle: -dy * 4, upperLipRaise: -dy * 3 }),
-  cheeks: (dx, dy) => ({ cheekRaise: -dy * 4, eyeSquint: -dy * 2 }),
-  bones: (dx, dy, side) => ({ cheekbones: dx * side * 4, cheekboneHeight: -dy * 4 }),
+  // Cheeks show little from the front on their own: up lifts them with a
+  // bit of a smile and squint, sideways makes them full or hollow.
+  cheeks: (dx, dy, side) => ({ cheekRaise: -dy * 7, eyeSquint: -dy * 3, smile: -dy * 2.5, cheekbones: dx * side * 6 }),
+  bones: (dx, dy, side) => ({ cheekbones: dx * side * 7, cheekboneHeight: -dy * 7 }),
   corners: (dx, dy, side) => ({ smile: -dy * 4, mouthWide: dx * side * 4, mouthRound: -dx * side * 4 }),
   mouth: (dx, dy) => (dy > 0 ? { jawOpen: dy * 4 } : { jawOpen: dy * 4, lipPress: -dy * 4 }),
   jaw: (dx, dy) => ({ jawOpen: dy * 4, headYaw: dx * 0.8 }),
@@ -105,8 +107,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   const text = kit.label({ top: 'auto', bottom: '22px' });
   const say = (s) => { text.textContent = s; };
   const HINTS = {
-    mood: 'Drag a handle · drag elsewhere to turn the head',
-    shape: 'Drag a point to reshape the face · both sides follow',
+    mood: 'Drag a part of the face · elsewhere turns the head',
+    shape: 'Drag a point of the face to reshape it · both sides follow',
   };
   let mode = 'mood';
   const hud = kit.hud({
@@ -133,6 +135,9 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   let shaped = false;                    // Shape changed something
   let grab = null;   // { handle index or -1 (head), x, y, from, finger: {x, y} }
   let spots = [];
+  // The handles show only around a touch: all of them as the finger lands
+  // (and a moment at the start), then only the one it locked on.
+  let showUntil = performance.now() + 1500, seen = 0;
 
   const handles = () => (mode === 'mood' ? MOOD_HANDLES : SHAPE_HANDLES);
   const show = () => act.pose?.({ ...pose });
@@ -152,6 +157,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     modeButton.textContent = mode === 'mood' ? '🙂' : '🗿';
     grab = null;
     act.tint?.(null);
+    showUntil = performance.now() + 1500;
     say(mode === 'shape' && start.person ? 'Shape moulds the built-in face, not your own captured one' : HINTS[mode]);
     kit.tone(mode === 'mood' ? 520 : 390, 0.08, 'triangle');
   }
@@ -165,6 +171,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const d = paint.dpr;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, innerWidth, innerHeight);
+    const now = performance.now();
+    seen += ((now < showUntil ? 1 : 0) - seen) * (now < showUntil ? 0.35 : 0.12);
     const held = grab?.index ?? null;
     const partner = held !== null && mode === 'shape' ? list[held].point : null;
     const heldPart = held !== null && held >= 0 && mode === 'mood' ? list[held].part : null;
@@ -174,7 +182,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       const on = i === held, twin = !on && ((partner && h.point === partner) || (heldPart && h.part === heldPart));
       const color = mode === 'mood' ? PART_COLOR[h.part] : '#8fe3ff';
       const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 5;
-      g.globalAlpha = held !== null && !on && !twin ? 0.35 : 0.95;
+      g.globalAlpha = 0.95 * (on || (twin && grab) ? 1 : seen);
+      if (g.globalAlpha < 0.02) return;
       g.beginPath();
       g.arc(s.x, s.y, r, 0, Math.PI * 2);
       g.fillStyle = color;
@@ -212,11 +221,12 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   pad.addEventListener('pointerdown', (e) => {
     const list = handles();
     const i = nearest(list, spots, e.clientX, e.clientY, reachPx());
-    if (i === null && mode === 'shape') { say('Touch one of the points'); return; }
+    if (i === null && mode === 'shape') { showUntil = performance.now() + 900; say('Touch one of the points'); return; }
     const index = i ?? -1;
     const box = face.getBoundingClientRect();
     grab = {
-      index, x: e.clientX, y: e.clientY, h: box.height, finger: { x: e.clientX, y: e.clientY },
+      // h: the head's height (it fills about 64% of the box)
+      index, x: e.clientX, y: e.clientY, h: box.height * 0.64, finger: { x: e.clientX, y: e.clientY },
       from: mode === 'mood' ? { ...pose } : JSON.parse(JSON.stringify(shape.shift)),
       unit: spots.unit || box.height / 2,
     };
@@ -228,6 +238,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       act.tint?.([regionOfPoint(list[index].point)], [143, 227, 255], 0.6);
     }
     kit.tone(700, 0.04, 'sine', 0.05);
+    showUntil = performance.now() + 450; // all handles, then just the locked one
     say('');
   });
   let pending = false;
