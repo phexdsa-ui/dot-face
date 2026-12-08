@@ -457,6 +457,11 @@ if (idle) {
 // after it. ring: opens that ring instead. app: only in the overlay app.
 const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); stopSinging(); setFace(name); } });
 const back = { icon: '↩', label: 'Back', ring: 'main', back: true };
+const FILTERS = {
+  light: { icon: '🎚️', label: 'Filter', next: 'ai' },
+  ai: { icon: '🤖', label: 'AI', next: 'both' },
+  both: { icon: '🎛️', label: 'AI + filter', next: 'light' },
+};
 const RINGS = {
   // Groups; each opens its own circle around the main one, which moves a
   // layer in (layersOf below).
@@ -492,10 +497,11 @@ const RINGS = {
     { icon: () => (state.singing ? '⏹' : '🎵'), label: () => (state.singing ? 'Stop' : 'Sing'), act: () => sing(!state.singing) },
     { icon: () => (state.mic ? '🔇' : '🎙️'), label: () => (state.mic ? 'Mic off' : 'Mic'), act: () => mic(!state.mic) },
     { icon: () => (state.listen ? '🔕' : '🎧'), label: () => (state.listen ? 'Stop listening' : 'Listen'), act: () => listen(!state.listen) },
-    // The app's AI voice filter for Listen (on by default): only while listening.
+    // Which filter takes the voice out of the song (only while listening, in the app):
+    // light (instant) -> AI (the app's, a little late) -> AI + light -> light ...
     ...(state.listen && appAudio.canAi ? [{
-      icon: '🤖', label: () => (appAudio.aiOn ? 'AI filter on' : 'AI filter off'),
-      on: () => appAudio.aiOn, act: () => appAudio.ai(!appAudio.aiOn), stay: true,
+      icon: () => FILTERS[appAudio.filter].icon, label: () => FILTERS[appAudio.filter].label,
+      act: () => { appAudio.filter = FILTERS[appAudio.filter].next; }, stay: true,
     }] : []),
     { icon: () => (state.sleeping ? '☀️' : '💤'), label: () => (state.sleeping ? 'Wake' : 'Sleep'), act: () => sleep(!state.sleeping) },
     { icon: () => (state.wandering ? '🧍' : '🚶'), label: () => (state.wandering ? 'Stay' : 'Wander'), act: () => wander(!state.wandering), app: true },

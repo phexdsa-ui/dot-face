@@ -136,6 +136,19 @@ const add = (...xs) => xs[0].map((_, i) => xs.reduce((s, x) => s + x[i], 0));
   check('16-bit stereo through base64 and back', l2.every((v, i) => Math.abs(v - l[i]) < 1e-4) && r2.every((v, i) => Math.abs(v - r[i]) < 1e-4));
 }
 
+// ---------- choosing the filter (light, AI, both) ----------
+{
+  let aiOn = true;
+  const app = { listenAi: (on) => { aiOn = on; }, listenAiOn: () => aiOn };
+  const core = createCore({ config: createConfig({ seed: 1 }), schema: PARAMS });
+  const pick = createAppAudio({ core, app });
+  const seen = [];
+  for (const name of ['light', 'ai', 'both', 'light']) { pick.filter = name; seen.push(`${pick.filter}/${aiOn ? 'ai' : 'no ai'}`); }
+  check(`the filter can be picked: ${seen.join(', ')}`, seen.join() === 'light/no ai,ai/ai,both/ai,light/no ai');
+  check('a browser has only the light filter', createAppAudio({ core, app: null }).filter === 'light');
+  try { localStorage.removeItem('dotface:listenBoth'); } catch { /* fine */ }
+}
+
 // ---------- end to end: a fake app sends a song, the mouth follows ----------
 // A sung "ah" (200 Hz, harmonics shaped by formants at 700 and 1100 Hz) in the
 // middle, 0.8 s on, 0.8 s off; a loud guitar-like chord off to the left and a

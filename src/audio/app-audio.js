@@ -70,7 +70,10 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
   let ctx = context;
   let input = null, output = null, stream = null, timer = null;
   let nextTime = 0, heard = 0, quietFor = 0, saidSilent = false, askedAt = 0;
-  let mode = 'plain', rate = RATE, gen = 0, sinceMode = 0, rebuilding = false;
+  let mode = 'plain', rate = RATE, gen = 0, sinceMode = 0, rebuilding = false, dirty = false;
+  // AI + filter: the page's light filter also runs on what the AI filter sends.
+  const BOTH_KEY = 'dotface:listenBoth';
+  let both = (() => { try { return localStorage.getItem(BOTH_KEY) === '1'; } catch { return false; } })();
   const emit = (s, error) => {
     core.events.emit('appaudio:status', error ? { state: s, error } : { state: s });
   };
@@ -86,7 +89,7 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
     input.channelCount = 2;
     input.channelCountMode = 'explicit';
     output = input;
-    if (mode === 'ai') {
+    if (mode === 'ai' && !both) {
       // The app sends the voice alone already.
       core.events.emit('lipsync:attach', {
         node: input, clean: true, source: 'apps',
@@ -112,7 +115,8 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
       node: output, clean: output !== input, source: 'apps',
       // What the live split leaves of the instruments sits about 15 dB under
       // the voice: a narrower range than lip sync's 30 dB keeps it shut.
-      range: output !== input ? RANGE : undefined,
+      // After the AI filter there is little left: the usual range.
+      range: output !== input && mode !== 'ai' ? RANGE : undefined,
       release: () => { if (my === gen) stop(true); }, // not when it is only rebuilt
     });
   }
@@ -155,8 +159,9 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
     sinceMode += POLL_MS;
     if (app?.listenMode && sinceMode > 1000) {
       sinceMode = 0;
-      if (String(app.listenMode()) !== mode && !rebuilding) {
+      if ((dirty || String(app.listenMode()) !== mode) && !rebuilding) {
         rebuilding = true;
+        dirty = false;
         graph().catch((err) => stop(false, 'error', err)).finally(() => { rebuilding = false; emit('on'); });
       }
     }
@@ -235,6 +240,24 @@ export function createAppAudio({ core, app = globalThis.Android, split = true, c
     ai(on) { app?.listenAi?.(on); sinceMode = 1e9; },
     get aiOn() { return Boolean(app?.listenAiOn?.()); },
     get canAi() { return Boolean(app?.listenAi); },
+    /**
+     * Which filter takes the voice out of the song: 'light' (the page's own,
+     * instant), 'ai' (the app's AI filter, about 0.25 s late) or 'both' (the
+     * light filter on top of the AI one). Kept for next time. In a browser
+     * only 'light'.
+     */
+    get filter() {
+      if (!app?.listenAi) return 'light';
+      return !app.listenAiOn?.() ? 'light' : both ? 'both' : 'ai';
+    },
+    set filter(name) {
+      if (!app?.listenAi) return;
+      both = name === 'both';
+      try { localStorage.setItem(BOTH_KEY, both ? '1' : '0'); } catch { /* private mode */ }
+      app.listenAi(name !== 'light');
+      dirty = true;
+      sinceMode = 1e9;
+    },
     get heard() { return heard > 0; },
     feed: (b64) => feed(b64), // tests
   };
