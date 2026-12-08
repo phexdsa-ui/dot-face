@@ -21,7 +21,7 @@ These are **not** covered by the MIT licence. All rights reserved by Phex:
 | --- | --- |
 | The name "Pointella" as the name of an app, site or product | everywhere |
 | The former name "Dot Face" (also written "dot-face" or "Dot face") as the name of an app, site or product | everywhere |
-| The app icon and its generator | `android/app/src/main/res/drawable/ic_face.xml`, `android/tools/icon.py` |
+| The app icons and their generators | `android/app/src/main/res/mipmap-*/ic_launcher.png`, `android/app/src/main/res/drawable/ic_face.xml`, `android/tools/icon.py`, `android/tools/launcher-icon/` |
 | The start page thumbnails | `thumbs/` |
 | Images, screenshots, recordings and clips of the face published by Phex, including the artwork of the site phexdsa-ui.github.io | wherever Phex publishes them |
 
@@ -32,7 +32,7 @@ store listing or product.
 What this means in practice:
 
 - You can build your own project from this code. Give it your own name and
-  your own icon, and remove or replace `thumbs/` and
+  your own icon, and remove or replace `thumbs/`, `ic_launcher.png` and
   `ic_face.xml` before you publish it.
 - You may say that your project is "based on Pointella by Phex" and link to
   this repository. That is a credit, not use of the name for your product.
