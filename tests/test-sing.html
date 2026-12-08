@@ -40,7 +40,6 @@ import camview from '../src/plugins/camview.js';
 import touch from '../src/plugins/touch.js';
 import impact from '../src/plugins/impact.js';
 import react from '../src/plugins/react.js';
-import { startSinger } from './test-singer.js';
 import { SAMPLES } from '../media/samples.js';
 import { createVoiceTrack } from '../ui/voice-track.js';
 import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../ui/dot-slider.js';
@@ -302,12 +301,7 @@ const audio = document.getElementById('audio');
 const live = document.getElementById('live');
 const state = { mouth: 'auto', music: 'stopped' };
 let cameraState = 'stopped'; // facetrack's state
-let singer = null;
-let singerGain = 0;     // the singer's own loudness, before the volume bar
-let volume = 1;         // the volume bar: lip sync's gain to the speakers (iOS ignores audio.volume), and the singer's
-let singerStarting = false;
-let makeSinger = startSinger; // replaced by a stand-in while the page's checks run
-let singerTurn = 0;     // a stop while the singer starts makes its start stale
+let volume = 1;         // the volume bar: lip sync's gain to the speakers (iOS ignores audio.volume)
 let mirrored = true;    // facetrack and camview start mirrored
 let backdropUrl = null;
 const VIEWS = ['mask', 'face', 'follow', 'dark', 'small', 'off'];
@@ -341,34 +335,9 @@ const menu = createLiveMenu({
     }),
     stop: action('stop', 'Stop', () => {
       audio.pause();
-      stopSinger();
-      core.events.emit('lipsync:stop');
+          core.events.emit('lipsync:stop');
     }),
-    sample: action('song', 'Sample song', () => playSong(sample.file, { vocals: sample.vocals })),
-    music: { icon: 'file', label: 'Music file', kind: 'file', accept: 'audio/*', run: (file) => playSong(URL.createObjectURL(file), { file }) },
     library: action('library', 'Library', () => openLibrary()),
-    demo: toggle('demo', 'Demo singer', async () => {
-      if (singerStarting) return; // a second tap while it starts does nothing
-      if (singer) { stopSinger(); core.events.emit('lipsync:stop'); return; }
-      audio.pause();
-      const turn = ++singerTurn;
-      singerStarting = true;
-      menu.set('demo', { busy: true });
-      let made;
-      try {
-        made = await makeSinger();
-      } finally {
-        singerStarting = false;
-        menu.set('demo', { busy: false });
-      }
-      if (turn !== singerTurn) return made.stop(); // Stop or a song came first
-      singer = made;
-      singerGain = singer.out.gain.value;
-      singer.out.gain.value = singerGain * volume;
-      core.events.emit('lipsync:attach', { node: singer.out });
-      menu.set('demo', { on: true });
-      applyMouth();
-    }),
     split: action('split', 'Split voice', () => voice.split()),
     save: action('save', 'Save voice', () => {
       const link = Object.assign(document.createElement('a'), { href: voiceFile.url, download: voiceFile.name });
@@ -396,7 +365,7 @@ const menu = createLiveMenu({
   hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
-    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'sample', 'music', 'demo', 'split', 'save', 'mouth'] },
+    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
     { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
@@ -449,7 +418,7 @@ fs.onChange((on) => menu.set('fullscreen', { on }));
 
 // Who has the mouth: in "auto", the music while it plays, else the camera.
 function applyMouth() {
-  const musicOn = state.music === 'listening' && (singer || !audio.paused);
+  const musicOn = state.music === 'listening' && !audio.paused;
   const toCamera = state.mouth === 'camera' || (state.mouth === 'auto' && !musicOn);
   core.events.emit('facetrack:mouth', { on: toCamera });
   menu.choices('mouth', [{ value: 'auto', icon: 'mouth', label: 'auto' }, { value: 'music', icon: 'music', label: 'music' },
@@ -463,7 +432,6 @@ function play() {
   audio.play().catch((err) => { if (!audio.error) say(`the song did not play: ${err.message ?? err}`); });
 }
 function playSong(src, options) {
-  stopSinger();
   if (libraryUrl && libraryUrl !== src) { URL.revokeObjectURL(libraryUrl); libraryUrl = null; }
   voice.setSong(src, options);
   play();
@@ -519,7 +487,6 @@ function sayCredit(track) {
   bubble.say(parts, { ms: 10000 });
 }
 audio.addEventListener('play', () => {
-  stopSinger();
   voice.play();
   menu.set('play', { on: true, icon: 'pause' });
 });
@@ -542,13 +509,6 @@ audio.addEventListener('timeupdate', showSong);
 function setVolume(value) {
   volume = value;
   core.events.emit('lipsync:volume', { value });
-  if (singer) singer.out.gain.value = singerGain * volume;
-}
-function stopSinger() {
-  singerTurn++;
-  singer?.stop();
-  singer = null;
-  menu.set('demo', { on: false });
 }
 
 // Split and Save follow the voice track; its progress goes to the status line.
@@ -750,7 +710,7 @@ if (liveChecks) {
   const realEmit = core.events.emit;
   const fake = (state, error) => realEmit.call(core.events, 'facetrack:status', { state, error });
   config.person.guide = false; // the checks time the plain countdown
-  const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted, makeSinger,
+  const saved = { emit: realEmit, countdown: config.person.countdown, muted: audio.muted,
     setSource: renderer.setSource, error: console.error, count: config.dots.count, href: location.href, volume,
     resetConfirm: config.person.resetConfirm };
   // The page as it opened: dot count, no person, scheme blue, the address, the dots bar.
@@ -946,21 +906,6 @@ if (liveChecks) {
   say('');
   core.events.emit = saved.emit; // the window ends here
 
-  // The demo singer: a second tap while it starts does nothing; the switch is busy meanwhile.
-  // A stand-in singer on a silent offline context, released by the check: no real audio starts.
-  let starts = 0, stops = 0, release;
-  const stand = { out: new OfflineAudioContext(2, 128, 44100).createGain(), stop() { stops++; } };
-  makeSinger = () => { starts++; return new Promise((resolve) => { release = resolve; }); };
-  tile('Demo singer')?.click();
-  tile('Demo singer')?.click();
-  check('two quick taps on Demo singer start one singer, busy while it starts', starts === 1 && busy(tile('Demo singer')));
-  release(stand);
-  await wait(0);
-  check('...once it sings the tile is lit and not busy', lit(tile('Demo singer')) && !busy(tile('Demo singer')));
-  tile('Stop')?.click();
-  check('...and Stop silences it', stops === 1 && !lit(tile('Demo singer')));
-  makeSinger = saved.makeSinger;
-
   // Colour: the tiles are the schemes; the hot switch goes to the next one.
   menu.open('look');
   const colourTiles = [...document.querySelectorAll('.menu-sheet:not([hidden]) .menu-choices button')].map((b) => b.title);
@@ -1061,8 +1006,8 @@ if (liveChecks) {
   const stopBack = core.events.on('backdrop:changed', ({ kind }) => { backdropKind = kind; });
   for (const input of document.querySelectorAll('input[type=file]')) input.dispatchEvent(new Event('change'));
   stopBack();
-  check('music and backdrop: a picker closed without a file changes nothing',
-    document.querySelectorAll('input[type=file]').length === 2 && audio.src === src && backdropKind === 'none'
+  check('backdrop: a picker closed without a file changes nothing (songs come from the Library)',
+    document.querySelectorAll('input[type=file]').length === 1 && audio.src === src && backdropKind === 'none'
     && !lit(tile('Backdrop')));
 
   // The dots bar: a new count without a reload.
@@ -1206,11 +1151,6 @@ if (liveChecks) {
     config.dots.count === startCount && dots.capacity === startCount && dots.person == null && dots.scheme === 'blue'
     && location.href === saved.href && barText('Dots') === label(startCount));
 
-  // The checks leave no singer behind: nothing starting, nothing singing, the Demo tile at rest.
-  const demoTile = tile('Demo singer');
-  check('after the checks the Demo tile is at rest: not pressed, not busy, no singer',
-    demoTile?.getAttribute('aria-pressed') === 'false' && !demoTile.classList.contains('menu-busy') && !singerStarting && singer === null);
-
   // The check list: shown, as the address asked for the checks; the Show the checks tile hides it and shows it again.
   for (const [l, ok] of results.splice(0)) outLines.push(`${ok ? 'ok  ' : 'FAIL'} ${l}`);
   writeOut();
@@ -1234,12 +1174,10 @@ if (liveChecks) {
     config.person.resetConfirm = saved.resetConfirm;
     config.person.guide = true;
     disarmMe();
-    makeSinger = saved.makeSinger;
     renderer.setSource = saved.setSource;
     console.error = saved.error;
     stopMe(); // no countdown left, an empty status line
-    stopSinger();
-    if (cameraState !== 'stopped') fake('stopped');
+      if (cameraState !== 'stopped') fake('stopped');
     audio.pause();
     if (audio.getAttribute('src')) { audio.removeAttribute('src'); audio.load(); } // no song, as the page opened
     delete audio.duration; // a check's made-up length
@@ -1272,8 +1210,8 @@ if (!liveChecks) {
   const songs = performance.getEntriesByType('resource').filter((e) => /\/media\/.*\.(mp3|wav|ogg|m4a)$/.test(e.name));
   check('plain load: no song set and no song or voice file fetched', !audio.getAttribute('src') && songs.length === 0);
   check('plain load: the same dots and the same address', dots === plainLoad.field && location.href === plainLoad.href);
-  check('plain load: Camera, Me, Play and Demo at rest, no sheet open, not fullscreen',
-    ['Camera', 'Make me the singer', 'Play', 'Demo singer'].every((l) => buttons(l).length > 0 && buttons(l).every(atRest))
+  check('plain load: Camera, Me and Play at rest, no sheet open, not fullscreen',
+    ['Camera', 'Make me the singer', 'Play'].every((l) => buttons(l).length > 0 && buttons(l).every(atRest))
     && menu.opened === null && !document.documentElement.classList.contains('dotface-clean'));
   if (writeOut()) showChecks(true);
 }
