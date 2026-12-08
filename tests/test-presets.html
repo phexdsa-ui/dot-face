@@ -31,10 +31,10 @@ import { HEAD_FORM } from '../src/face/rig/head.js';
 import { createRig } from '../src/face/rig.js';
 import { createField } from '../src/dots/field.js';
 import { PRESETS, PRESET_NAMES } from '../src/plugins/presets.js';
-import { dotOptions, addDotSlider } from '../dot-slider.js';
+import { dotOptions, addDotSlider } from '../ui/dot-slider.js';
 import backdrop from '../src/plugins/backdrop.js';
-import { addBackdropButton } from '../backdrop-button.js';
-import { addFullscreenButton } from '../fullscreen-button.js';
+import { addBackdropButton } from '../ui/backdrop-button.js';
+import { addFullscreenButton } from '../ui/fullscreen-button.js';
 
 const rig = createRig();
 const neutral = Object.fromEntries(Object.entries(PARAMS).map(([name, p]) => [name, p.default]));

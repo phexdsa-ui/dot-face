@@ -18,7 +18,7 @@
 // camera if it is not running and leaves it running; the caller stops it.
 // The picture is only drawn on screen, never kept.
 
-import { fitAnchors } from './src/face/person/fit.js';
+import { fitAnchors } from '../src/face/person/fit.js';
 
 const OVAL = { w: 0.42, h: 0.62, x: 0.5, y: 0.48 }; // target, as shares of the picture's width and height
 const STYLE = `

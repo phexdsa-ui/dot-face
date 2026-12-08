@@ -34,18 +34,18 @@ import person from '../src/plugins/person.js';
 import lipsync from '../src/plugins/lipsync.js';
 import backdrop from '../src/plugins/backdrop.js';
 import colors from '../src/plugins/colors.js';
-import { createFullscreen } from '../fullscreen-button.js';
-import { createLiveMenu } from '../live-menu.js';
+import { createFullscreen } from '../ui/fullscreen-button.js';
+import { createLiveMenu } from '../ui/live-menu.js';
 import camview from '../src/plugins/camview.js';
 import touch from '../src/plugins/touch.js';
 import impact from '../src/plugins/impact.js';
 import react from '../src/plugins/react.js';
 import { startSinger } from './test-singer.js';
 import { SAMPLES } from '../media/samples.js';
-import { createVoiceTrack } from '../voice-track.js';
-import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../dot-slider.js';
+import { createVoiceTrack } from '../ui/voice-track.js';
+import { dotOptions, toSlider, fromSlider, label, DOT_RANGE } from '../ui/dot-slider.js';
 import { CANONICAL } from '../src/face/person/canonical.js';
-import { createCaptureGuide } from '../capture-guide.js';
+import { createCaptureGuide } from '../ui/capture-guide.js';
 import { inSingerApp, useBundledMediaPipe, routeSaves } from '../src/app/android.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and

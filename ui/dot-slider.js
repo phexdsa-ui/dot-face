@@ -13,7 +13,7 @@
 // The range is 10k to 1M on a log scale. The default stays what config.js
 // says (50k) when the address has no ?dots.
 
-import { DEFAULTS } from './src/config.js';
+import { DEFAULTS } from '../src/config.js';
 
 export const DOT_RANGE = { min: 10000, max: 1000000 };
 

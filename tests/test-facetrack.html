@@ -44,10 +44,10 @@ import { createField } from '../src/dots/field.js';
 import expression from '../src/plugins/expression.js';
 import facetrack, { scores, remap, poseFromMatrix } from '../src/plugins/facetrack.js';
 import backdrop from '../src/plugins/backdrop.js';
-import { addBackdropButton } from '../backdrop-button.js';
-import { addFullscreenButton } from '../fullscreen-button.js';
+import { addBackdropButton } from '../ui/backdrop-button.js';
+import { addFullscreenButton } from '../ui/fullscreen-button.js';
 import camview, { MODES, FACE_OVAL } from '../src/plugins/camview.js';
-import { dotOptions, addDotSlider } from '../dot-slider.js';
+import { dotOptions, addDotSlider } from '../ui/dot-slider.js';
 
 // Column-major 4 x 4 from rig angles: R = Ry(yaw) Rx(pitch) Rz(roll), times scale.
 function matrix(yaw = 0, pitch = 0, roll = 0, scale = 1) {
