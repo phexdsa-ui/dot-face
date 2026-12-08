@@ -6,8 +6,10 @@
 //            that part: brows up and down, eyes wide or shut, a grin or a
 //            frown... Away from every handle a drag turns the head.
 //            ⭐ keeps the face as your own mood (⭐ Mine in the Mood ring).
-//  🗿 Shape  about 35 points of the face's shape (face/person/anchors.js):
+//  🗿 Shape  37 points of the face's shape (face/person/anchors.js):
 //            drag one and the face itself changes, both sides alike.
+//  ✋ One side  the same points, but each side on its own (a crooked smile,
+//            one brow higher...).
 //            ⭐ keeps it as your own face (⭐ Mine in the You ring).
 //
 // 🎲 a random face, ↺ back to plain, 📸 saves a picture (Pictures/Pointella).
@@ -85,7 +87,9 @@ const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min,
 const base = (name) => name.replace(/[LR]$/, '');
 export const SHAPE_HANDLES = ANCHORS.filter((a) => !a.name.startsWith('iris'))
   .map((a) => ({ name: a.name, point: base(a.name), uv: [a.u, a.v], side: Math.sign(a.u) }));
-const REACH = 0.15; // head units a point may move each way
+const REACH = 0.15;
+const NEXT_MODE = { mood: 'shape', shape: 'side', side: 'mood' };
+const MODE_ICON = { mood: '🙂', shape: '🗿', side: '✋' }; // head units a point may move each way
 const pretty = (p) => p.replace(/([A-Z])/g, ' $1').toLowerCase();
 const regionOfPoint = (p) => (/^brow/.test(p) ? 'brow' : /^eye|^iris/.test(p) ? 'eye' : /^nose|^nostril/.test(p) ? 'nose'
   : /Lip|^mouth/.test(p) ? 'mouth' : /^chin|^jaw/.test(p) ? 'jaw' : /^cheek/.test(p) ? 'cheek' : 'skull');
@@ -109,11 +113,12 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   const HINTS = {
     mood: 'Drag a part of the face · elsewhere turns the head',
     shape: 'Drag a point of the face to reshape it · both sides follow',
+    side: 'Drag a point · only that side changes',
   };
   let mode = 'mood';
   const hud = kit.hud({
     icon: '🗿', title: 'Sculpt', stats: [],
-    buttons: [['🙂', () => setMode(mode === 'mood' ? 'shape' : 'mood')], ['🎲', () => silly()], ['↺', () => reset()],
+    buttons: [['🙂', () => setMode(NEXT_MODE[mode])], ['🎲', () => silly()], ['↺', () => reset()],
       ['⭐', () => keep()], ['📸', () => save()], ['✕', () => events.exit?.()]],
   });
   const modeButton = hud.buttons[0];
@@ -140,6 +145,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   let showUntil = performance.now() + 1500, seen = 0;
 
   const handles = () => (mode === 'mood' ? MOOD_HANDLES : SHAPE_HANDLES);
+  const shaping = () => mode !== 'mood';
   const show = () => act.pose?.({ ...pose });
 
   function layout() {
@@ -154,12 +160,12 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   function setMode(next) {
     mode = next;
-    modeButton.textContent = mode === 'mood' ? '🙂' : '🗿';
+    modeButton.textContent = MODE_ICON[mode];
     grab = null;
     act.tint?.(null);
     showUntil = performance.now() + 1500;
-    say(mode === 'shape' && start.person ? 'Shape moulds the built-in face, not your own captured one' : HINTS[mode]);
-    kit.tone(mode === 'mood' ? 520 : 390, 0.08, 'triangle');
+    say(shaping() && start.person ? 'Shape moulds the built-in face, not your own captured one' : HINTS[mode]);
+    kit.tone({ mood: 520, shape: 390, side: 450 }[mode], 0.08, 'triangle');
   }
 
   // ---------- drawing ----------
@@ -174,13 +180,13 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const now = performance.now();
     seen += ((now < showUntil ? 1 : 0) - seen) * (now < showUntil ? 0.35 : 0.12);
     const held = grab?.index ?? null;
-    const partner = held !== null && mode === 'shape' ? list[held].point : null;
+    const partner = held !== null && mode === 'shape' ? list[held].point : null; // one side: no twin
     const heldPart = held !== null && held >= 0 && mode === 'mood' ? list[held].part : null;
     list.forEach((h, i) => {
       const s = spots[i];
       if (!s) return;
       const on = i === held, twin = !on && ((partner && h.point === partner) || (heldPart && h.part === heldPart));
-      const color = mode === 'mood' ? PART_COLOR[h.part] : '#8fe3ff';
+      const color = mode === 'mood' ? PART_COLOR[h.part] : mode === 'side' ? '#ffc27a' : '#8fe3ff';
       const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 5;
       g.globalAlpha = 0.95 * (on || (twin && grab) ? 1 : seen);
       if (g.globalAlpha < 0.02) return;
@@ -204,7 +210,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
         g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(s.x, s.y); g.stroke();
         g.setLineDash([]);
       }
-      const name = grab.index < 0 ? 'head' : mode === 'mood' ? PART_NAME[list[grab.index].part] : pretty(list[grab.index].point);
+      const h = list[grab.index];
+      const name = grab.index < 0 ? 'head' : mode === 'mood' ? PART_NAME[h.part] : pretty(h.point) + (mode === 'side' && h.side ? ' (this side)' : '');
       const at = s ?? f;
       g.font = "15px 'Fredoka', system-ui, sans-serif";
       g.textAlign = 'center';
@@ -217,11 +224,16 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   }
 
   // ---------- touch ----------
+  // Which way +u on the face map runs on screen (1 right, -1 left), at height v.
+  function screenDirOfU(v) {
+    const [a, b] = act.locate?.([[0, v], [0.3, v]]) ?? [];
+    return a && b && b.x < a.x ? -1 : 1;
+  }
   const reachPx = () => Math.max(34, Math.min(80, (spots.unit || 300) * (mode === 'mood' ? 0.2 : 0.09)));
   pad.addEventListener('pointerdown', (e) => {
     const list = handles();
     const i = nearest(list, spots, e.clientX, e.clientY, reachPx());
-    if (i === null && mode === 'shape') { showUntil = performance.now() + 900; say('Touch one of the points'); return; }
+    if (i === null && shaping()) { showUntil = performance.now() + 900; say('Touch one of the points'); return; }
     const index = i ?? -1;
     const box = face.getBoundingClientRect();
     grab = {
@@ -229,6 +241,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       index, x: e.clientX, y: e.clientY, h: box.height * 0.64, finger: { x: e.clientX, y: e.clientY },
       from: mode === 'mood' ? { ...pose } : JSON.parse(JSON.stringify(shape.shift)),
       unit: spots.unit || box.height / 2,
+      uDir: screenDirOfU(index >= 0 ? list[index].uv[1] : 0),
     };
     pad.setPointerCapture?.(e.pointerId);
     if (mode === 'mood') {
@@ -248,7 +261,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     if (mode === 'mood') {
       const h = grab.index >= 0 ? MOOD_HANDLES[grab.index] : null;
       const dx = (e.clientX - grab.x) / grab.h, dy = (e.clientY - grab.y) / grab.h;
-      const change = MOULD[h ? h.part : 'head'](dx, dy, h ? (h.side || 1) : 1);
+      // side: -1 on the left of the screen, 1 on the right.
+      const change = MOULD[h ? h.part : 'head'](dx, dy, h && h.side ? h.side * grab.uDir : 1);
       pose = { ...grab.from };
       for (const [name, d] of Object.entries(change)) {
         if (!d || !PARAMS[name]) continue;
@@ -258,16 +272,22 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       return;
     }
     // Shape: the point follows the finger, in head units (+x away from the
-    // midline, +y up); a midline point only moves up and down.
+    // midline, +y up). Both sides: the pair's shift, and a midline point only
+    // moves up and down. One side: that side's own shift (its L or R name),
+    // and a midline point may move sideways too.
     const h = SHAPE_HANDLES[grab.index];
-    const was = grab.from[h.point] ?? [0, 0, 0];
+    const one = mode === 'side' && h.side !== 0;
+    const key = one ? h.name : h.point;
+    const was = grab.from[key] ?? [0, 0, 0];
     const dx = (e.clientX - grab.x) / grab.unit, dy = -(e.clientY - grab.y) / grab.unit;
     const lim = (v) => Math.max(-REACH, Math.min(REACH, v));
-    shape.shift[h.point] = [h.side ? lim(was[0] + dx * h.side) : 0, lim(was[1] + dy), was[2]];
+    // Screen right is +u or -u on the map, as the camera sees the face.
+    const sideways = h.side ? dx * h.side * grab.uDir : mode === 'side' ? dx * grab.uDir : 0;
+    shape.shift[key] = [lim(was[0] + sideways), lim(was[1] + dy), was[2]];
     shaped = true;
     if (!pending) { // at most once a frame: every dot is bound again
       pending = true;
-      const moved = SHAPE_HANDLES.filter((x) => x.point === h.point).map((x) => x.uv);
+      const moved = (one ? [h] : SHAPE_HANDLES.filter((x) => x.point === h.point)).map((x) => x.uv);
       requestAnimationFrame(() => { pending = false; act.shape?.(shape, moved); });
     }
   });
@@ -300,7 +320,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   function keep() {
     const chime = () => { kit.tone(660, 0.08, 'triangle'); setTimeout(() => kit.tone(990, 0.12, 'triangle'), 90); };
-    if (mode === 'shape') {
+    if (shaping()) {
       if (!shaped || !act.keepFace?.(shape)) { say('Move a point first, then ⭐ keeps the shape'); return; }
       shaped = false;
       chime();
@@ -315,9 +335,13 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   function silly() {
     const r = (a, b) => a + rng() * (b - a);
-    if (mode === 'shape') {
+    if (shaping()) {
       shape = { shift: startShift(), bands: start.bands ?? [] };
       for (const h of SHAPE_HANDLES) {
+        if (mode === 'side' && h.side) { // each side its own little twist
+          if (rng() < 0.5) shape.shift[h.name] = [r(-0.03, 0.03), r(-0.03, 0.03), 0];
+          if (h.side < 0) continue;
+        }
         if (h.side < 0 || rng() < 0.4) continue; // the right side carries the pair
         const was = shape.shift[h.point] ?? [0, 0, 0];
         shape.shift[h.point] = [h.side ? r(-0.04, 0.04) + was[0] : 0, r(-0.04, 0.04) + was[1], was[2]];
@@ -392,6 +416,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   draw();
 
   return {
+    still: true, // overlay.html: no idle look-around while moulding
     stop() {
       cancelAnimationFrame(raf);
       removeEventListener('resize', layout);

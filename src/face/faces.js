@@ -5,7 +5,8 @@
 // without their L or R ending and gives how that point moves from the
 // neutral face, [x, y, z] in head units (+x away from the midline, +y up,
 // +z towards the viewer), for the viewer's right side; the left side is its
-// mirror. Anchors not named stay where they are. bands (optional) reshape a
+// mirror. A name with its L or R (jawMidR) adds a shift for that side only,
+// same directions. Anchors not named stay where they are. bands (optional) reshape a
 // whole stretch of the face, which a few anchors cannot do smoothly: from v
 // = from (no change) to v = to (full change) the face is narrowed by the
 // share narrow (negative widens), lifted by lift and moved back by back (head
@@ -160,12 +161,16 @@ export function shiftOffset(shift = {}, bands = [], { reach }) {
   const points = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
   const values = new Float32Array(ANCHORS.length * 3);
   ANCHORS.forEach((a, i) => {
-    const s = shift[a.name.replace(/[LR]$/, '')] ?? shift[a.name];
-    if (!s) return;
+    // The pair's shift (mirrored), plus this side's own, if any (a face
+    // that is not the same on both sides; named with L or R).
+    const both = shift[a.name.replace(/[LR]$/, '')];
+    const own = a.name !== a.name.replace(/[LR]$/, '') ? shift[a.name] : null;
+    if (!both && !own) return;
     const side = a.u < 0 ? -1 : 1;
-    values[i * 3] = s[0] * side;
-    values[i * 3 + 1] = s[1];
-    values[i * 3 + 2] = s[2];
+    for (let c = 0; c < 3; c++) {
+      const v = (both?.[c] ?? 0) + (own?.[c] ?? 0);
+      values[i * 3 + c] = c === 0 ? v * side : v;
+    }
   });
   const anchors = createInterp(points, values, 3, { reach });
   if (!bands.length) return anchors;
