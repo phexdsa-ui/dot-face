@@ -194,6 +194,12 @@ core.use(backdrop, { canvas });
 // View small: the preview goes below the hot row (8 px gap), not under it.
 const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
 core.use(camview, { canvas, mode: 'mask', small: smallPreview });
+// ?overlay: the app shows this page see-through over every app (SingerOverlay.java):
+// no black page and no black canvas, only the face and the controls.
+if (new URLSearchParams(location.search).has('overlay')) {
+  document.documentElement.style.background = document.body.style.background = 'transparent';
+  core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
+}
 
 // Swaps in a field of another size while the page runs. The person and the
 // scheme move over; the camera, the song and the colours stay. Returns false
