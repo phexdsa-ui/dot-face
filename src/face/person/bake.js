@@ -27,6 +27,8 @@
 //   would pass 1, the colour is blended towards white instead. A colour too
 //   dark for a tint (luminance under 0.02) becomes base.
 // Cells outside the picture or facing away take the nearest seen cell.
+// colorAt.saved = { size, gain, map } is all it needs: colorsFrom(saved, base)
+// makes the same colorAt again (a person kept between visits, person.js).
 
 import { SURFACE } from '../rig/surface.js';
 import { SKIN, density } from '../regions.js';
@@ -109,9 +111,13 @@ export function bakeColors(image, {
     left -= grown.length;
   }
 
-  const lb = lum(base[0], base[1], base[2]);
+  return colorsFrom({ size, gain, map }, base);
+}
 
-  return function colorAt(out, u, v, feature = SKIN) {
+// The colorAt of a baked map (bakeColors' colorAt.saved).
+export function colorsFrom({ size, gain, map }, base) {
+  const lb = lum(base[0], base[1], base[2]);
+  const colorAt = function colorAt(out, u, v, feature = SKIN) {
     const i = Math.min(size - 1, Math.max(0, Math.floor((u + U_MAX) / (2 * U_MAX) * size)));
     const j = Math.min(size - 1, Math.max(0, Math.floor((v + V_MAX) / (2 * V_MAX) * size)));
     const o = (j * size + i) * 3;
@@ -129,4 +135,6 @@ export function bakeColors(image, {
     out[0] = cr * k * (1 - t) + t; out[1] = cg * k * (1 - t) + t; out[2] = cb * k * (1 - t) + t;
     return out;
   };
+  colorAt.saved = { size, gain, map };
+  return colorAt;
 }

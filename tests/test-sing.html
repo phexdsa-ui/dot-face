@@ -189,7 +189,7 @@ core.use(react);
 core.use(impact);
 core.use(touch, { canvas });
 core.use(dots.system);
-core.use(person);
+core.use(person, { keep: inSingerApp }); // in the app your face stays for the next start (shared with the floater)
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
@@ -299,7 +299,7 @@ function swapDots(count, make = createField) {
 
 const audio = document.getElementById('audio');
 const live = document.getElementById('live');
-const state = { mouth: 'auto', music: 'stopped' };
+const state = { mouth: 'auto', music: 'stopped', mic: false };
 let cameraState = 'stopped'; // facetrack's state
 let volume = 1;         // the volume bar: lip sync's gain to the speakers (iOS ignores audio.volume)
 let mirrored = true;    // facetrack and camview start mirrored
@@ -337,6 +337,12 @@ const menu = createLiveMenu({
       audio.pause();
           core.events.emit('lipsync:stop');
     }),
+    // Your own voice moves the mouth (lipsync:mic); a song takes over from it.
+    mic: toggle('mic', 'Sing with the mic', () => {
+      if (state.mic) return core.events.emit('lipsync:mic', { on: false });
+      audio.pause();
+      core.events.emit('lipsync:mic', { on: true });
+    }),
     library: action('library', 'Library', () => openLibrary()),
     split: action('split', 'Split voice', () => voice.split()),
     save: action('save', 'Save voice', () => {
@@ -365,7 +371,7 @@ const menu = createLiveMenu({
   hot: ['camera', 'me', 'play', 'colour', 'view', ...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen'],
   groups: [
     { id: 'you', icon: 'you', label: 'You', items: ['camera', 'me', 'calibrate', 'mirror'] },
-    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'library', 'split', 'save', 'mouth'] },
+    { id: 'music', icon: 'music', label: 'Music', items: ['play', 'stop', 'mic', 'library', 'split', 'save', 'mouth'] },
     { id: 'look', icon: 'look', label: 'Look', items: ['colour', 'view', 'backdrop'] },
     { id: 'screen', icon: 'screen', label: 'Screen', items: [...(overApps ? ['float'] : []), appBridge ? 'floater' : 'fullscreen', 'checks', 'rerun'] },
   ],
@@ -416,15 +422,21 @@ showChecks(!document.getElementById('out').hidden);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') fs.leave(); });
 fs.onChange((on) => menu.set('fullscreen', { on }));
 
-// Who has the mouth: in "auto", the music while it plays, else the camera.
+// Who has the mouth: in "auto", the music (or the mic) while it plays, else the camera.
 function applyMouth() {
-  const musicOn = state.music === 'listening' && !audio.paused;
+  const musicOn = state.music === 'listening' && (state.mic || !audio.paused);
   const toCamera = state.mouth === 'camera' || (state.mouth === 'auto' && !musicOn);
   core.events.emit('facetrack:mouth', { on: toCamera });
   menu.choices('mouth', [{ value: 'auto', icon: 'mouth', label: 'auto' }, { value: 'music', icon: 'music', label: 'music' },
     { value: 'camera', icon: 'camera', label: 'camera' }], state.mouth);
 }
-core.events.on('lipsync:status', ({ state: s }) => { state.music = s; applyMouth(); });
+core.events.on('lipsync:status', ({ state: s, source, error }) => {
+  state.music = s;
+  state.mic = s === 'listening' && source === 'mic';
+  menu.set('mic', { on: state.mic });
+  if (s === 'error' && error?.name === 'NotAllowedError') say('the microphone was not allowed');
+  applyMouth();
+});
 
 // Songs. The mouth follows the separated voice when there is one, else the song.
 function play() {
