@@ -18,6 +18,11 @@
 // setFace(offset | null) sets the shape of the face without a person (a
 // built-in face, face/faces.js); a person's own shape goes over it while one
 // is set. Null is the neutral face.
+// rebind(near?) binds living dots again to the rig's current offset, in place
+// (no respawn): for a shape that changes while you watch (Dot sculpt). near
+// { points: [[u, v], ...], reach, aspect = 1 (u's weight) } limits it to dots within reach of those
+// face-map points (an offset changes nothing farther away); from, to: only
+// those slots, to spread the work over frames.
 
 import { createSampler, neutralUV } from '../face/regions.js';
 import { createStore, STATE } from './store.js';
@@ -116,6 +121,22 @@ export function createField({ config, rig, rng, sampler } = {}) {
     actions.wipe();
   }
 
+  function rebind(near = null, from = 0, to = N) {
+    const pts = near?.points ?? [];
+    const r2 = (near?.reach ?? 0) ** 2;
+    const k = near?.aspect ?? 1;
+    for (let i = from; i < Math.min(to, N); i++) {
+      if (dots.state[i] === STATE.UNBORN) continue;
+      if (near) {
+        neutralUV(uv, dots.feature[i], dots.a[i], dots.b[i]);
+        let close = false;
+        for (const [u, v] of pts) if (((uv[0] - u) * k) ** 2 + (uv[1] - v) ** 2 < r2) { close = true; break; }
+        if (!close) continue;
+      }
+      rig.bind(dots.record, i * SIZE, dots.feature[i], dots.a[i], dots.b[i]);
+    }
+  }
+
   // One frame.
   function step(dt, params) {
     const start = performance.now();
@@ -163,6 +184,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
     wipe: actions.wipe,
     setPerson,
     setFace,
+    rebind,
     setScheme,
     schemes,
     regionShift: actions.regionShift,
