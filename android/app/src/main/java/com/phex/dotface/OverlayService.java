@@ -535,11 +535,11 @@ public class OverlayService extends Service {
             main.post(() -> Toast.makeText(OverlayService.this, text, Toast.LENGTH_LONG).show());
         }
         @JavascriptInterface public void game(String name) { main.post(() -> startGame(name == null ? "" : name)); }
+        /** The singer with its music Library open (Music in the menu). */
+        @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         /** The game ended: back to the floater, as when the menu closes. */
         @JavascriptInterface public void gameOver() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void singer() { main.post(OverlayService.this::openSinger); }
-        /** The singer with its music Library open (Music in the menu). */
-        @JavascriptInterface public void singerLibrary() { main.post(() -> { libraryNext = true; openSinger(); }); }
         @JavascriptInterface public void wander(boolean on) { main.post(() -> setWander(on)); }
         @JavascriptInterface public void setDarkness(int percent) {
             main.post(() -> {
