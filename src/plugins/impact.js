@@ -7,6 +7,8 @@
 //   touch:kick  { u, v, vx, vy, strength, tap }   from plugins/touch.js, or any page:
 //               a tap hits the face at (u, v); a drag (vx, vy) kicks it along
 //   touch:poke  { u, v, down }
+//   impact:fly  { on }   off: hits only dent, spark and jolt; the head does not move
+//               (it springs home if it was flying). Option fly: false starts off.
 //   touch:grab  { u, v, down }   the head follows the finger (from where it was
 //               grabbed) until down: false; it keeps its speed when let go
 // Announcements (events it emits):
@@ -107,6 +109,13 @@ export default {
     this.springs = new Map(); // parameter -> { x, v }
 
     ctx.events.on('touch:kick', (e = {}) => this.kick(e));
+    // Off: hits only dent, spark and jolt the parts; the head stays put (a
+    // dot face lined up on a real one, e.g. camview mask).
+    this.fly = ctx.options.fly ?? true;
+    ctx.events.on('impact:fly', (e = {}) => {
+      this.fly = e.on ?? !this.fly;
+      if (!this.fly) { this.grabbing = null; this.carry(false); for (const a of [this.vel, this.spin]) a.fill(0); }
+    });
     ctx.events.on('touch:grab', (e = {}) => this.grab(e.u ?? 0.5, e.v ?? 0.5, !!e.down));
     ctx.events.on('touch:poke', (e = {}) => {
       this.poking = e.down ? { u: e.u ?? 0.5, v: e.v ?? 0.5 } : null;
@@ -152,7 +161,7 @@ export default {
     for (let i = 0; i < 3; i++) {
       dir[i] = tapped ? -back[i] * p : (right[i] * ux + up[i] * uy) * p - back[i] * b.depth * p;
     }
-    for (let i = 0; i < 3; i++) this.vel[i] += dir[i];
+    if (this.fly) for (let i = 0; i < 3; i++) this.vel[i] += dir[i];
 
     // Spin: the finger's lever arm about the head's middle (r x J).
     const at = this.screen();
@@ -171,10 +180,11 @@ export default {
       (r[2] * dir[0] - r[0] * dir[2]) * twist,
       (r[0] * dir[1] - r[1] * dir[0]) * twist,
     ];
-    for (let i = 0; i < 3; i++) this.spin[i] += spin[i];
-
-    this.trauma = Math.min(1, this.trauma + 0.6 * strength);
-    if (this.resting) this.carry(true);
+    if (this.fly) {
+      for (let i = 0; i < 3; i++) this.spin[i] += spin[i];
+      this.trauma = Math.min(1, this.trauma + 0.6 * strength);
+      if (this.resting) this.carry(true);
+    }
     this.resting = false;
     const local = this.hit(u, v, dir, strength);
     this.jolt(local.region, strength, ux, uy);
@@ -188,7 +198,7 @@ export default {
   grab(u, v, down) {
     const cam = this.ctx.camera;
     const px = u * cam.width, py = v * cam.height;
-    if (!down) { this.grabbing = null; return false; }
+    if (!down || !this.fly) { this.grabbing = null; return false; }
     if (!this.grabbing) {
       const at = this.screen();
       if (!at) return false;
@@ -308,7 +318,7 @@ export default {
 
     // Gather the dots within reach (with room to spare) now and then.
     if (this.gathered >= this.press.refresh) {
-      if (!this.near) this.near = new Int32Array(N);
+      if (!this.near || this.near.length < N) this.near = new Int32Array(N); // the dots may have been swapped
       let n = 0;
       const far = this.far();
       for (let i = 0; i < N; i++) {
