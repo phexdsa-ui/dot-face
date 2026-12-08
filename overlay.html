@@ -10,21 +10,46 @@
   so the app below shows through.
 
   Tap the face: it reacts (surprise, then pain, then anger if you keep
-  tapping). Left alone, it looks around and drifts between moods.
+  tapping). Long press: surprise, and a ring menu opens around the face
+  (in the app, the face first jumps to the middle of the screen). Tap
+  outside the ring to close it. Left alone, the face looks around and drifts
+  between moods.
 
   Settings in the address (all optional):
     ?dots=N       number of dots (default 20000, lighter on a phone)
     ?surface=0.5  darkness of the face surface, 0 (none) to 1
-    ?scheme=blue  dot colours: blue, amber, green, rose, white
+    ?scheme=blue  dot colours: blue, amber, green, rose, white (else the last one picked in the menu)
     ?idle=0       no looking around and no mood drift
+
+  Talking to the app (android/.../OverlayService.java):
+    app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
+                  dotface.closing()              the ring goes, the window shrinks back
+                  dotface.menu(false)            back to a face filling the window
+    page -> app   Android.closeMenu(), Android.openSettings(), Android.quit()
+  In a plain browser the page does all of it itself.
 -->
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
                touch-action: none; user-select: none; -webkit-user-select: none;
                -webkit-tap-highlight-color: transparent; }
-  canvas { width: 100%; height: 100%; display: block; }
+  #face { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  html.menu #face { left: 50%; top: 50%; width: var(--fw); height: calc(var(--fw) * 1.25);
+                    transform: translate(-50%, -50%); }
+  canvas#c { width: 100%; height: 100%; display: block; }
+  #menu { position: fixed; inset: 0; pointer-events: none; }
+  #menu button {
+    position: absolute; width: 58px; height: 58px; margin: -29px 0 0 -29px; padding: 0;
+    border-radius: 50%; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.82);
+    color: #cde; font: 10px/1.15 system-ui, sans-serif; pointer-events: none;
+    opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2);
+    transition: transform 0.28s cubic-bezier(.3, 1.5, .6, 1), opacity 0.2s;
+  }
+  #menu button b { display: block; font-size: 22px; line-height: 26px; font-weight: normal; }
+  html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
+  #menu button:active { background: #6af; color: #000; }
 </style>
-<canvas id="c"></canvas>
+<div id="face"><canvas id="c"></canvas></div>
+<div id="menu"></div>
 <script type="module">
 import { createCore } from './src/core/core.js';
 import { createConfig } from './src/config.js';
@@ -35,6 +60,7 @@ import { createRig } from './src/face/rig.js';
 import { createField } from './src/dots/field.js';
 import expression from './src/plugins/expression.js';
 import react from './src/plugins/react.js';
+import colors from './src/plugins/colors.js';
 import camview from './src/plugins/camview.js';
 
 const q = new URLSearchParams(location.search);
@@ -45,12 +71,12 @@ const num = (key, fallback, min, max) => {
 const count = Math.round(num('dots', 20000, 1000, 200000));
 const surface = num('surface', 0.5, 0, 1);
 const idle = q.get('idle') !== '0';
+const app = globalThis.Android; // the overlay app's bridge, if this runs in it
+const root = document.documentElement;
 
 const config = createConfig({ dots: { count } });
 config.render.backgroundAlpha = 0;
 config.camview.surface = `rgba(0, 0, 0, ${surface})`;
-const scheme = config.render.schemes[q.get('scheme')];
-if (scheme?.color) config.render.color = scheme.color;
 
 const canvas = document.getElementById('c');
 const rig = createRig();
@@ -62,16 +88,28 @@ const dots = createField({ config, rig, rng: core.rng.fork('dots') });
 core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
 core.use(expression);
 core.use(react);
+core.use(colors);
 core.use(dots.system);
 core.use(renderer.system);
 core.use(camview, { canvas, mode: 'dark' });
 
-// A tap hits the face: react.js answers with emotions. The overlay app moves
-// the window on a drag, so only taps arrive here.
-canvas.addEventListener('pointerup', () => core.events.emit('impact:hit', { strength: 0.8 }));
+// Colours: from the address, else the last one picked.
+const SCHEME_KEY = 'dotface-overlay-scheme';
+let saved = null;
+try { saved = localStorage.getItem(SCHEME_KEY); } catch { /* no storage */ }
+core.events.emit('colors:scheme', { name: q.get('scheme') ?? saved ?? 'blue' });
+core.events.on('colors:changed', ({ name }) => { try { localStorage.setItem(SCHEME_KEY, name); } catch { /* no storage */ } });
 
-// Idle life: the head looks around slowly, and the mood drifts now and then
-// (react.js goes back to the latest mood after a reaction).
+// ---------- moods ----------
+// The idle drift pauses while the menu is open and for a while after an
+// expression was picked there.
+let menuOpen = false;
+let holdMood = 0; // seconds left before the drift may change the mood again
+const setFace = (name, intensity = 1, hold = 25) => {
+  holdMood = hold;
+  core.events.emit('expression:set', { name, intensity, duration: 0.3 });
+};
+
 if (idle) {
   const look = core.layers.add('idle', { priority: 20, mode: 'add' });
   const rng = core.rng.fork('idle');
@@ -81,10 +119,11 @@ if (idle) {
     name: 'idle',
     update(dt) {
       t += dt;
+      holdMood = Math.max(0, holdMood - dt);
       look.set('headYaw', 0.18 * Math.sin(t * 0.37) + 0.06 * Math.sin(t * 1.1));
       look.set('headPitch', 0.06 * Math.sin(t * 0.29 + 1));
       look.set('headRoll', 0.04 * Math.sin(t * 0.23 + 2));
-      if (t > nextMood) {
+      if (t > nextMood && !holdMood && !menuOpen) {
         nextMood = t + 6 + rng.next() * 8;
         const calm = rng.next() < 0.4;
         core.events.emit('expression:mood', {
@@ -97,6 +136,101 @@ if (idle) {
     },
   });
 }
+
+// ---------- the ring menu ----------
+// Add an entry here to grow the menu; the ring spaces them out by itself.
+// stay: the menu stays open after it.
+const ITEMS = [
+  { icon: '😊', label: 'Happy', act: () => setFace('joy') },
+  { icon: '😮', label: 'Wow', act: () => setFace('surprise') },
+  { icon: '😢', label: 'Sad', act: () => setFace('sadness') },
+  { icon: '😠', label: 'Angry', act: () => setFace('anger') },
+  { icon: '😐', label: 'Calm', act: () => setFace('neutral', 1, 8) },
+  { icon: '🎨', label: 'Colour', act: () => core.events.emit('colors:next'), stay: true },
+  { icon: '⚙️', label: 'Settings', act: () => app?.openSettings() },
+  { icon: '✕', label: 'Close', act: () => app?.quit() },
+];
+
+const menuEl = document.getElementById('menu');
+
+function layoutRing(faceWidth) {
+  menuEl.textContent = '';
+  const W = innerWidth, H = innerHeight;
+  // Just outside the face. The app makes its window big enough for this
+  // (OverlayService.ringSide); in a browser it stays inside the window.
+  let r = faceWidth * 0.62 + 34;
+  if (!app) r = Math.min(r, Math.min(W, H) / 2 - 32);
+  ITEMS.forEach((item, i) => {
+    const a = -Math.PI / 2 + (i / ITEMS.length) * Math.PI * 2;
+    const x = r * Math.cos(a), y = r * Math.sin(a); // from the middle, which stays put while the app's window grows
+    const b = document.createElement('button');
+    b.innerHTML = `<b>${item.icon}</b>${item.label}`;
+    b.style.left = `calc(50% + ${x.toFixed(0)}px)`;
+    b.style.top = `calc(50% + ${y.toFixed(0)}px)`;
+    b.style.setProperty('--dx', `${(-x).toFixed(0)}px`); // pops out of the face
+    b.style.setProperty('--dy', `${(-y).toFixed(0)}px`);
+    b.style.transitionDelay = `${(app ? 180 : 0) + i * 25}ms`; // in the app, once the window has grown
+    b.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
+      if (downOn !== b) return; // the finger that opened the menu lifting over a button
+      item.act();
+      if (!item.stay) closeMenu();
+    });
+    menuEl.append(b);
+  });
+}
+
+const dotface = {
+  menu(open, faceWidth) {
+    menuOpen = !!open;
+    if (open) {
+      const fw = faceWidth ?? Math.min(innerWidth, innerHeight / 1.25) * 0.45;
+      root.style.setProperty('--fw', `${fw}px`);
+      root.classList.add('menu');
+      setFace('surprise', 1, 4);
+      layoutRing(fw);
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('open')));
+    } else {
+      root.classList.remove('menu', 'open');
+    }
+  },
+  closing() { root.classList.remove('open'); },
+};
+globalThis.dotface = dotface;
+
+function closeMenu() {
+  if (!menuOpen) return;
+  if (app) { dotface.closing(); app.closeMenu(); } // the app calls menu(false) once the window is back
+  else dotface.menu(false);
+}
+
+// ---------- touches ----------
+// A tap on the face hits it (react.js answers). A tap on nothing closes the
+// menu. In the app, a drag moves the window and never arrives here, and the
+// app finds long presses itself; in a browser this page does.
+const LONG = 0.5; // seconds
+let press = null;
+let downOn = null; // where the latest touch started; a lift only counts where it started
+addEventListener('pointerdown', (e) => { downOn = e.target.closest?.('button') ?? e.target; }, true);
+canvas.addEventListener('pointerdown', (e) => {
+  press = { x: e.clientX, y: e.clientY, long: false, timer: 0 };
+  if (!app && !menuOpen) {
+    press.timer = setTimeout(() => { if (press) { press.long = true; dotface.menu(true); } }, LONG * 1000);
+  }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+});
+canvas.addEventListener('pointercancel', () => { if (press) clearTimeout(press.timer); press = null; });
+canvas.addEventListener('pointerup', (e) => {
+  e.stopPropagation();
+  if (!press) return;
+  clearTimeout(press.timer);
+  if (!press.long) core.events.emit('impact:hit', { strength: 0.8 });
+  press = null;
+});
+// Anywhere else (off the face and off the buttons) closes the menu.
+addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas) closeMenu(); });
 
 core.start();
 </script>

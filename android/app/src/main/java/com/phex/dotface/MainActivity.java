@@ -38,7 +38,8 @@ public class MainActivity extends Activity {
         TextView title = text("Dot face", 26);
         col.addView(title);
         TextView about = text("Floats the dot face over your other apps. Drag it to move it, "
-                + "pinch it to resize it, tap the face and it reacts. Close it from its notification.", 15);
+                + "pinch it to resize it, tap the face and it reacts. Hold it for the menu. "
+                + "Close it from the menu or its notification.", 15);
         about.setPadding(0, dp(8), 0, dp(20));
         col.addView(about);
 
