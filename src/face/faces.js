@@ -129,6 +129,21 @@ export const FACES = {
 
 export const FACE_IDS = Object.keys(FACES);
 
+// More points for shapes moulded by hand (Dot sculpt), where the anchors are
+// few: the cheeks. Same form as ANCHORS (u, v on the face map, viewer's left
+// first), but no camera landmark, so a captured person's fit is untouched.
+const extraPairs = [
+  ['underEye', [0.24, -0.08]],   // the top of the cheek, under the eye
+  ['cheekApple', [0.33, -0.24]], // the round of the cheek
+  ['cheekOuter', [0.72, -0.3]],  // the side of the face, below the bone
+  ['nasolabial', [0.21, -0.43]], // the fold beside the nose wing
+  ['cheekLow', [0.52, -0.7]],    // the lower cheek, above the jaw
+];
+export const EXTRA_POINTS = extraPairs.flatMap(([name, [u, v]]) => [
+  { name: `${name}L`, u: -u, v }, { name: `${name}R`, u, v },
+]);
+export const SHAPE_POINTS = [...ANCHORS, ...EXTRA_POINTS];
+
 // My face: one shape moulded in Dot sculpt (🗿 Shape, then ⭐), kept in
 // localStorage like the face choice, listed as ⭐ Mine after the built-in ones.
 const MINE_KEY = 'dotface:face:mine';
@@ -158,9 +173,13 @@ export function faceOffset(id, { reach }) {
 export function shiftOffset(shift = {}, bands = [], { reach }) {
   if (!Object.keys(shift).length && !bands?.length) return null;
   bands ??= [];
-  const points = new Float32Array(ANCHORS.flatMap((a) => [a.u, a.v]));
-  const values = new Float32Array(ANCHORS.length * 3);
-  ANCHORS.forEach((a, i) => {
+  // The extra shape points only when the shift moves one of them: as resting
+  // points they would hold the anchors around them back.
+  const extra = EXTRA_POINTS.some((a) => shift[a.name] || shift[a.name.replace(/[LR]$/, '')]);
+  const list = extra ? SHAPE_POINTS : ANCHORS;
+  const points = new Float32Array(list.flatMap((a) => [a.u, a.v]));
+  const values = new Float32Array(list.length * 3);
+  list.forEach((a, i) => {
     // The pair's shift (mirrored), plus this side's own, if any (a face
     // that is not the same on both sides; named with L or R).
     const both = shift[a.name.replace(/[LR]$/, '')];

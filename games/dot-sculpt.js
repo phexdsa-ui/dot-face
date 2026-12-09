@@ -6,7 +6,8 @@
 //            that part: brows up and down, eyes wide or shut, a grin or a
 //            frown... Away from every handle a drag turns the head.
 //            ⭐ keeps the face as your own mood (⭐ Mine in the Mood ring).
-//  🗿 Shape  37 points of the face's shape (face/person/anchors.js):
+//  🗿 Shape  47 points of the face's shape (face/person/anchors.js, plus
+//            more on the cheeks, face/faces.js EXTRA_POINTS):
 //            drag one and the face itself changes, both sides alike.
 //  ✋ One side  the same points, but each side on its own (a crooked smile,
 //            one brow higher...).
@@ -28,6 +29,7 @@ import { createKit } from './kit.js';
 import { PARAMS } from '../src/face/params.js';
 import { REGIONS, REGION_COLOR } from '../src/face/regions.js';
 import { ANCHORS } from '../src/face/person/anchors.js';
+import { SHAPE_POINTS } from '../src/face/faces.js';
 
 const BONES = 'cheekbones' in PARAMS && 'cheekboneHeight' in PARAMS;
 const anchor = Object.fromEntries(ANCHORS.map((a) => [a.name, a]));
@@ -85,11 +87,15 @@ const clamp = (name, v) => Math.min(PARAMS[name].max, Math.max(PARAMS[name].min,
 // is kept per point without its L or R, for the viewer's right side; the
 // other side is its mirror (face/faces.js).
 const base = (name) => name.replace(/[LR]$/, '');
-export const SHAPE_HANDLES = ANCHORS.filter((a) => !a.name.startsWith('iris'))
+export const SHAPE_HANDLES = SHAPE_POINTS.filter((a) => !a.name.startsWith('iris'))
   .map((a) => ({ name: a.name, point: base(a.name), uv: [a.u, a.v], side: Math.sign(a.u) }));
-const REACH = 0.15;
+const REACH = 0.15; // head units a point may move each way
+// Cheek points: a drag outwards also fills the cheek towards the viewer
+// (seen from the front the skin mostly moves in depth), with more room.
+const PUFFY = /^(cheek|underEye|nasolabial)/;
+const PUFF = 1.2, CHEEK_REACH = 0.3;
 const NEXT_MODE = { mood: 'shape', shape: 'side', side: 'mood' };
-const MODE_ICON = { mood: '🙂', shape: '🗿', side: '✋' }; // head units a point may move each way
+const MODE_ICON = { mood: '🙂', shape: '🗿', side: '✋' };
 const pretty = (p) => p.replace(/([A-Z])/g, ' $1').toLowerCase();
 const regionOfPoint = (p) => (/^brow/.test(p) ? 'brow' : /^eye|^iris/.test(p) ? 'eye' : /^nose|^nostril/.test(p) ? 'nose'
   : /Lip|^mouth/.test(p) ? 'mouth' : /^chin|^jaw/.test(p) ? 'jaw' : /^cheek/.test(p) ? 'cheek' : 'skull');
@@ -280,10 +286,13 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const key = one ? h.name : h.point;
     const was = grab.from[key] ?? [0, 0, 0];
     const dx = (e.clientX - grab.x) / grab.unit, dy = -(e.clientY - grab.y) / grab.unit;
-    const lim = (v) => Math.max(-REACH, Math.min(REACH, v));
+    const puffy = PUFFY.test(h.point);
+    const r = puffy ? CHEEK_REACH : REACH;
+    const lim = (v) => Math.max(-r, Math.min(r, v));
     // Screen right is +u or -u on the map, as the camera sees the face.
     const sideways = h.side ? dx * h.side * grab.uDir : mode === 'side' ? dx * grab.uDir : 0;
-    shape.shift[key] = [lim(was[0] + sideways), lim(was[1] + dy), was[2]];
+    const x = lim(was[0] + sideways);
+    shape.shift[key] = [x, lim(was[1] + dy), puffy ? lim(was[2] + (x - was[0]) * PUFF) : was[2]];
     shaped = true;
     if (!pending) { // at most once a frame: every dot is bound again
       pending = true;
