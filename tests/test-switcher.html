@@ -1,0 +1,218 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella game switcher test</title>
+<!--
+  The floater's 🔀 Switcher (src/app/tools.js in overlay.html) played with
+  simulated touches, with a fake window.Android that answers like the app
+  (GameTools.java) and writes down every call: the account buttons and their
+  pages, a tap restarts the game as that account, a long press moves an
+  account to page 1 or back (kept), sliding off a button does nothing, the
+  picked game is kept between starts, Shizuku not ready asks for setup.
+  Then Setup's feature switches (?off=) in a plain browser. The phone side
+  (Shizuku, uiautomator, Play Games' screen) is not here.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #out.done { opacity: 0.9; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, drag, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+
+const ACCOUNTS = Array.from({ length: 8 }, (_, i) => `player${i}@gmail.com`);
+const ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+// The fake app: Shizuku in `state`, the game under the floater "Top Game".
+function fakeApp(getFrame, state = 'ready') {
+  const calls = [];
+  const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
+  const dotface = () => getFrame()?.contentWindow?.dotface;
+  return {
+    calls,
+    called: (name) => calls.filter((c) => c[0] === name),
+    closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    gameOver: (...a) => { calls.push(['gameOver', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    toast: note('toast'),
+    camera: note('camera', false),
+    mic: note('mic', false),
+    toolsState: note('toolsState', state),
+    toolsSetup: note('toolsSetup'),
+    toolsPeek: (...a) => {
+      calls.push(['toolsPeek', ...a]);
+      setTimeout(() => dotface()?.tools({
+        type: 'top', app: { pkg: 'com.top.game', label: 'Top Game', icon: ICON }, accounts: ACCOUNTS, lastAccount: '',
+      }), 30);
+    },
+    toolsGames: note('toolsGames', JSON.stringify({ onlyGames: true, list: [
+      { pkg: 'com.example.game', label: 'Example', icon: ICON }, { pkg: 'com.other.game', label: 'Other' }] })),
+    toolsRestart: note('toolsRestart'),
+    toolsRestartAs: note('toolsRestartAs'),
+    toolsSwitch: note('toolsSwitch'),
+  };
+}
+
+function driver(frame) {
+  const win = () => frame.contentWindow;
+  const doc = () => frame.contentDocument;
+  const has = (cls) => doc().documentElement.classList.contains(cls);
+  const labelOf = (b) => b.textContent.slice(b.querySelector('b')?.textContent.length ?? 0).trim();
+  const big = () => [...doc().querySelectorAll('#menu button:not(.small)')];
+  const labels = () => big().map(labelOf);
+  const button = (label) => big().find((b) => labelOf(b) === label);
+  return {
+    win, doc, has, labels, button,
+    async open() {
+      win().dotface.menu(true, 120);
+      win().dotface.opened();
+      await until(() => has('open'), 2000);
+      await wait(700);
+    },
+    async press(label, opts = {}) {
+      const b = button(label);
+      if (!b) return false;
+      await tap(b, { win: win(), ...opts });
+      await wait(1000);
+      return true;
+    },
+  };
+}
+
+async function appFloater(state = 'ready') {
+  let frame = null;
+  const app = fakeApp(() => frame, state);
+  frame = await openOverlay({ app, parent: holder });
+  return { frame, app, f: driver(frame) };
+}
+
+const accountsShown = (f) => f.labels().filter((l) => /^player\d$/.test(l));
+
+try {
+  localStorage.removeItem('dotface:tools:order');
+  localStorage.removeItem('dotface:tools:game');
+  localStorage.removeItem('dotface:tools:accounts');
+
+  // ======================= the account buttons =======================
+  section('account buttons');
+  let { frame, app, f } = await appFloater();
+  await f.open();
+  check('main ring has Switcher in the app', f.labels().includes('Switcher'), f.labels().join(', '));
+  check('opening the menu asks for the game under the floater', app.called('toolsPeek').length >= 1);
+  await f.press('Switcher');
+  await until(() => accountsShown(f).length === 6, 2000);
+  check('Switcher: the game under the floater, 6 accounts, More, Restart, Shizuku, Back',
+    f.labels().includes('Top Game') && accountsShown(f).length === 6 && f.labels().includes('More 1/2')
+    && f.labels().includes('Restart') && f.labels().includes('Shizuku ✓') && f.labels().includes('Back'), f.labels().join(', '));
+  check('page 1 holds player0 to player5', accountsShown(f).join() === 'player0,player1,player2,player3,player4,player5', accountsShown(f).join());
+  check('no Switch account button any more (too slow)', !f.labels().includes('Switch account'));
+
+  await f.press('More 1/2');
+  check('More: page 2 holds player6 and player7', accountsShown(f).join() === 'player6,player7', accountsShown(f).join());
+  check('... and says 2/2', f.labels().includes('More 2/2'));
+  await f.press('More 2/2');
+  check('More again: back to page 1', accountsShown(f)[0] === 'player0');
+
+  // Sliding off a button: nothing happens.
+  let before = app.calls.length;
+  const b3 = f.button('player3');
+  const r = b3.getBoundingClientRect();
+  await drag(b3, { x: r.left + r.width / 2, y: r.top + r.height / 2 }, { x: r.left - 120, y: r.top + 160 }, { win: f.win() });
+  await wait(300);
+  check('a finger slid off an account restarts nothing', app.called('toolsRestartAs').length === 0);
+  check('... and the menu stays open', f.has('open'));
+
+  // One tap: restart the game as that account.
+  await f.press('player3');
+  const as = app.called('toolsRestartAs');
+  check('a tap restarts the game as that account', as.length === 1 && as[0][1] === 'com.top.game' && as[0][2] === 'player3@gmail.com', JSON.stringify(as));
+  check('... and the menu closes', await until(() => !f.has('menu'), 1500));
+
+  // ======================= long press: page 1 or back =======================
+  section('long press moves accounts');
+  await f.open();
+  await f.press('Switcher');
+  await until(() => accountsShown(f).length === 6, 2000);
+  await f.press('More 1/2');
+  before = app.called('toolsRestartAs').length;
+  await f.press('player7', { hold: 800 });
+  check('a long press restarts nothing', app.called('toolsRestartAs').length === before);
+  check('player7, held on page 2, moved to page 1', accountsShown(f).includes('player7'), accountsShown(f).join());
+  check('... first on page 1', accountsShown(f)[0] === 'player7', accountsShown(f).join());
+  check('the order is kept', (JSON.parse(localStorage.getItem('dotface:tools:order')) ?? [])[0] === 'player7@gmail.com');
+
+  await f.press('player0', { hold: 800 });
+  check('player0, held on page 1, left page 1', !accountsShown(f).includes('player0'), accountsShown(f).join());
+  const order = JSON.parse(localStorage.getItem('dotface:tools:order')) ?? [];
+  check('... it is last now', order.at(-1) === 'player0@gmail.com', order.join());
+  check('no errors so far', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // The order survives a new start.
+  ({ frame, app, f } = await appFloater());
+  await f.open();
+  await f.press('Switcher');
+  await until(() => accountsShown(f).length === 6, 2000);
+  check('after a new start page 1 starts with player7', accountsShown(f)[0] === 'player7', accountsShown(f).join());
+
+  // ======================= picking the game =======================
+  section('picked game');
+  await f.press('Top Game');
+  check('the game button opens the picker', f.labels().includes('Example') && f.labels().includes('Other'), f.labels().join(', '));
+  await f.press('Example');
+  check('picking a game goes back to Switcher showing it', f.labels().includes('Example') && accountsShown(f).length === 6, f.labels().join(', '));
+  check('the picked game is lit', f.button('Example')?.classList.contains('lit'));
+  check('the picked game is kept', JSON.parse(localStorage.getItem('dotface:tools:game'))?.pkg === 'com.example.game');
+  await f.press('Restart');
+  const rs = app.called('toolsRestart');
+  check('Restart (a plain tap) restarts the picked game', rs.length === 1 && rs[0][1] === 'com.example.game', JSON.stringify(rs));
+  frame.remove();
+
+  ({ frame, app, f } = await appFloater());
+  await f.open();
+  await f.press('Switcher');
+  await until(() => accountsShown(f).length === 6, 2000);
+  check('after a new start the picked game is still the one', f.labels().includes('Example') && !f.labels().includes('Top Game'), f.labels().join(', '));
+  await f.press('Example');
+  await f.press('Example');
+  check('picking it again unpicks it: the game under the floater again', f.labels().includes('Top Game'), f.labels().join(', '));
+  check('... and it is no longer kept', !localStorage.getItem('dotface:tools:game'));
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // ======================= Shizuku not ready =======================
+  section('Shizuku not running');
+  ({ frame, app, f } = await appFloater('stopped'));
+  await f.open();
+  check('no peek while Shizuku is not ready', app.called('toolsPeek').length === 0);
+  await f.press('Switcher');
+  check('the Shizuku button says what to do', f.labels().includes('Start Shizuku'), f.labels().join(', '));
+  check('the accounts known from before are there', accountsShown(f).length === 6, accountsShown(f).join());
+  await f.press(accountsShown(f)[0]);
+  check('an account tap without Shizuku asks for setup, restarts nothing',
+    app.called('toolsSetup').length === 1 && app.called('toolsRestartAs').length === 0, JSON.stringify(app.calls.slice(-3)));
+  frame.remove();
+
+  // ======================= Setup's feature switches =======================
+  section('feature sets switched off in Setup (?off=)');
+  frame = await openOverlay({ query: '?idle=0&dots=4000&off=games,singer', parent: holder });
+  f = driver(frame);
+  await f.open();
+  check('Games and Singer are left out of the main ring', !f.labels().includes('Games') && !f.labels().includes('Singer'), f.labels().join(', '));
+  check('the others stay', ['You', 'Mood', 'Action', 'Look', 'Music', 'Settings'].every((l) => f.labels().includes(l)), f.labels().join(', '));
+  frame.remove();
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>
