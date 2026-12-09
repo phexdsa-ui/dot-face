@@ -24,6 +24,13 @@ const check = (label, ok) => {
   lines.push(`${ok ? 'ok  ' : 'FAIL'} ${label}`);
 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// Waits for the screen to show what fn looks for (a search answers in a few ticks,
+// more on a slow phone); at most ms.
+const until = async (fn, ms = 2000) => {
+  const end = performance.now() + ms;
+  while (!fn() && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return fn();
+};
 
 // ---------- licences ----------
 {
@@ -172,15 +179,17 @@ function fakeWeb(log) {
   const rows = panel.el.querySelectorAll('.lib-list li');
   check('Free music lists the free song with its licence badge and page link', rows.length === 1
     && rows[0].querySelector('.lib-badge')?.textContent === 'CC BY 3.0' && rows[0].querySelector('a')?.href.includes('jamendo'));
-  panel.el.querySelector('.lib-free').click();
-  await tick(); await tick();
+  const freeOnly = panel.el.querySelector('.lib-free');
+  freeOnly.checked = false;
+  freeOnly.dispatchEvent(new Event('change', { bubbles: true }));
+  await until(() => panel.el.querySelectorAll('.lib-list li').length === 2);
   const both = panel.el.querySelectorAll('.lib-list li');
   check('Free licences only off: the NC song shows, marked', both.length === 2 && both[1].querySelector('.lib-badge.nc'));
-  both[0].querySelector('.lib-play').click();
-  await tick(); await tick();
+  both[0]?.querySelector('.lib-play')?.click();
+  await until(() => picks.length > 0 && !panel.opened);
   check('tapping a song picks it and closes the screen', picks.length === 1 && picks[0].title === 'Morning Song' && !panel.opened);
   panel.open('vocals');
-  await tick(); await tick();
+  await until(() => panel.el.querySelector('.lib-title'));
   check('Vocals lists the a cappella', panel.el.querySelector('.lib-title')?.textContent === 'Morning Song');
   panel.open('phone');
   await tick();
