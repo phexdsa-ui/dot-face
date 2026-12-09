@@ -448,7 +448,7 @@ public class OverlayService extends Service {
     /** Room for the rings, in dp: as overlay.html places them (radius = face * 0.62 + 34;
      *  the games ring at 1.08 times that, with circles of 68). */
     private static int ringSide(int faceDp) {
-        return Math.round(2 * (1.08f * (faceDp * 0.62f + 34) + 34 + 16)); // + room for the pop's overshoot
+        return Math.round(2 * (1.08f * (faceDp * 0.62f + 34) + 34 + 30)); // + room for the pop's overshoot and the halo's soft edge
     }
 
     /** A game from the menu: the window fills the screen, then the page starts it. */
