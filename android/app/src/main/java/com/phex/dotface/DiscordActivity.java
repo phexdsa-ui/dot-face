@@ -62,11 +62,11 @@ public class DiscordActivity extends Activity {
             col.addView(enter);
             col.addView(pad(text("This game's Discord channel", 18), 20, 4));
             col.addView(text("Its own webhook and posts. Left empty, the main ones below are used.", 13));
-            EditText gh = field(prefs.discordWebhook(game), "https://discord.com/api/webhooks/… (empty = main)", false);
-            gh.addTextChangedListener(saver(v -> prefs.discordWebhook(game, v)));
+            EditText gh = field(prefs.gameWebhook(game), "https://discord.com/api/webhooks/… (empty = main)", false);
+            gh.addTextChangedListener(saver(v -> prefs.gameWebhook(game, v)));
             col.addView(gh);
-            EditText gp = field(prefs.discordPosts(game), "📣 Raid | @everyone raid now! (empty = main)", true);
-            gp.addTextChangedListener(saver(v -> prefs.discordPosts(game, v)));
+            EditText gp = field(prefs.gamePosts(game), "📣 Raid | @everyone raid now! (empty = main)", true);
+            gp.addTextChangedListener(saver(v -> prefs.gamePosts(game, v)));
             col.addView(gp);
             col.addView(pad(text("Discord", 26), 28, 0));
         } else {

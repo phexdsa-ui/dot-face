@@ -82,17 +82,17 @@ final class Prefs {
     // Game mode (overlay.html): a game's own Discord webhook and posts ("" = the main ones above),
     // and its "Say in game" texts.
     private static String k(String key, String game) { return key + "." + game; }
-    String discordWebhook(String game) { return p.getString(k("discordWebhook", game), ""); }
-    void discordWebhook(String game, String url) { p.edit().putString(k("discordWebhook", game), url.trim()).apply(); }
-    String discordPosts(String game) { return p.getString(k("discordPosts", game), ""); }
-    void discordPosts(String game, String lines) { p.edit().putString(k("discordPosts", game), lines).apply(); }
+    String gameWebhook(String game) { return p.getString(k("discordWebhook", game), ""); }
+    void gameWebhook(String game, String url) { p.edit().putString(k("discordWebhook", game), url.trim()).apply(); }
+    String gamePosts(String game) { return p.getString(k("discordPosts", game), ""); }
+    void gamePosts(String game, String lines) { p.edit().putString(k("discordPosts", game), lines).apply(); }
     /** The webhook and posts a game uses: its own if set, else the main ones. */
     String webhookFor(String game) {
-        String own = game == null || game.isEmpty() ? "" : discordWebhook(game);
+        String own = game == null || game.isEmpty() ? "" : gameWebhook(game);
         return own.isEmpty() ? discordWebhook() : own;
     }
     String postsFor(String game) {
-        String own = game == null || game.isEmpty() ? "" : discordPosts(game);
+        String own = game == null || game.isEmpty() ? "" : gamePosts(game);
         return own.trim().isEmpty() ? discordPosts() : own;
     }
     /** Say in game: texts pasted into the game's chat, one per line. */
