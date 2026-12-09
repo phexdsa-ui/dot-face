@@ -7,6 +7,8 @@
 // peek: for a moment it shows the mood that tap was, in its colour (pictures
 // of the big face, taken the first time it shows each mood). The best
 // streak is kept too.
+// Every tap has a 10 second clock: the seconds left are the tap's points
+// (the score), and when it runs out the run ends.
 //
 //   const game = createMoodMemory({ host, face, events, act });
 //   game.stop();
@@ -64,7 +66,8 @@ export const MOODS = [
 ];
 
 export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math.random }) {
-  const kit = createKit({ host, face, name: 'mood-memory' });
+  // Points since the 10 second clock (rounds before): a board of its own.
+  const kit = createKit({ host, face, name: 'mood-memory-points' });
   const rgbOf = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
   // The face pulls a mood, its dots in that mood's colour (neutral: its own).
   const mood = (name, intensity = 1) => {
@@ -80,7 +83,7 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   kit.adopt(shade);
   const hud = kit.hud({
     icon: '🧠', title: 'Memory',
-    stats: [['round', 'Round'], ['streak', 'Streak'], ['best', 'Best streak']],
+    stats: [['score', 'Score'], ['time', 'Time'], ['round', 'Round'], ['streak', 'Streak']],
     buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
   });
   // The streak as heads, under the bar: like coins, a coloured head stands
@@ -102,7 +105,6 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
       try { localStorage.setItem('dotface:best:mood-memory-streak', String(bestStreak)); } catch { /* no storage */ }
     }
     hud.set('streak', streak);
-    hud.set('best', bestStreak);
     drawRow(added);
   };
   const headEl = (src, size = HEAD) => {
@@ -202,6 +204,38 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     b.style.transform = on ? 'scale(1.18)' : '';
   };
 
+  // The clock for each tap, as a bar under the hint that runs down.
+  const TAP_TIME = 10; // seconds
+  const clockBar = document.createElement('div');
+  Object.assign(clockBar.style, { position: 'fixed', left: '50%', top: '138px', width: '220px', height: '8px', marginLeft: '-110px',
+    borderRadius: '4px', background: 'rgba(255,255,255,0.12)', zIndex: '4', pointerEvents: 'none', overflow: 'hidden', opacity: '0', transition: 'opacity 0.2s' });
+  const clockFill = document.createElement('div');
+  Object.assign(clockFill.style, { height: '100%', width: '100%', borderRadius: '4px' });
+  clockBar.append(clockFill);
+  kit.add(clockBar);
+  let score = 0, deadline = 0, clockRaf = 0;
+  const secondsLeft = () => Math.max(0, (deadline - performance.now()) / 1000);
+  function startClock() {
+    deadline = performance.now() + TAP_TIME * 1000;
+    clockBar.style.opacity = '1';
+    cancelAnimationFrame(clockRaf);
+    const tick = () => {
+      if (phase !== 'input') return;
+      const left = secondsLeft();
+      hud.set('time', Math.ceil(left)); // whole seconds (a stat pops when it changes); the bar runs smoothly
+      const k = left / TAP_TIME;
+      clockFill.style.width = `${k * 100}%`;
+      clockFill.style.background = `hsl(${Math.round(k * 120)}, 90%, 55%)`;
+      if (left <= 0) { gameOver(null); return; }
+      clockRaf = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  function stopClock() {
+    cancelAnimationFrame(clockRaf);
+    clockBar.style.opacity = '0';
+  }
+
   let seq = [];
   let pos = 0;          // how far the player got in this round
   let phase = 'idle';   // 'show' | 'input' | 'over'
@@ -243,8 +277,11 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     buttons.forEach((_, i) => light(i, false));
     seq = [];
     streak = 0;
+    score = 0;
     taps = [];
     hud.set('round', 0);
+    hud.set('score', 0);
+    hud.set('time', TAP_TIME);
     showStreak();
     mood('neutral');
     text.textContent = 'Watch the face, then copy its moods';
@@ -272,6 +309,7 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     later(() => {
       phase = 'input';
       text.textContent = `Your turn 0/${seq.length}`;
+      startClock();
     }, t);
   }
 
@@ -280,34 +318,43 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
     light(i, true);
     later(() => light(i, false), 220);
     if (i !== seq[pos]) return gameOver(i);
+    // The seconds left on the clock are the points (at least 1).
+    const points = Math.max(1, Math.ceil(secondsLeft()));
+    score += points;
+    hud.set('score', score);
     kit.tone(MOODS[i].freq, 0.18);
     mood(MOODS[i].name);
     pos++;
     streak++;
     addHead(i);
-    text.textContent = `Your turn ${pos}/${seq.length}`;
+    text.textContent = `Your turn ${pos}/${seq.length} · +${points}`;
+    if (pos < seq.length) startClock();
     if (pos === seq.length) {
+      stopClock();
       phase = 'show';
       later(() => { act.mood?.('joy', 1, 1e9); act.tint?.(null); text.textContent = `Round ${seq.length} done!`; kit.tone(1046, 0.15); }, 300);
       later(nextRound, 1300);
     }
   }
 
+  // wrong: the mood tapped, or null when the clock ran out.
   function gameOver(wrong) {
     phase = 'over';
+    stopClock();
     kit.tone(140, 0.5, 'sawtooth', 0.08);
     mood('sadness', 1);
     const lost = streak;
-    const score = seq.length - 1;
-    const result = kit.record(score, `${lost} taps in a row`);
+    const rounds = seq.length - 1;
+    const result = kit.record(score, `round ${seq.length} · ${lost} taps in a row`);
     // Show what it should have been, then the card.
     const right = seq[pos];
     later(() => light(right, true), 250);
     later(() => light(right, false), 1100);
-    text.textContent = `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}`;
+    const why = wrong === null ? `Time's up! It was ${MOODS[right].icon}` : `Oops, it was ${MOODS[right].icon}, not ${MOODS[wrong].icon}`;
+    text.textContent = why;
     later(() => {
-      kit.screen({ icon: '🧠', title: 'Mood memory', score, scoreLabel: 'Rounds', result,
-        sub: `It was ${MOODS[right].icon}, not ${MOODS[wrong].icon} · ${lost} taps in a row`, onPlay: newRun, onExit: () => events.exit?.() });
+      kit.screen({ icon: '🧠', title: 'Mood memory', score, scoreLabel: 'Points', result,
+        sub: `${why} · ${rounds} rounds · ${lost} taps in a row`, onPlay: newRun, onExit: () => events.exit?.() });
       if (result.isBest) kit.tone(1046, 0.4);
     }, 1700);
   }
@@ -316,18 +363,19 @@ export function createMoodMemory({ host, face, events = {}, act = {}, rng = Math
   showStreak();
   mood('neutral');
   kit.screen({ icon: '🧠', title: 'Mood memory', onPlay: newRun, onExit: () => events.exit?.(),
-    sub: 'The face shows a row of moods. Tap them back in order. One more every round. Your streak builds up in heads: coloured ones are worth 5, 10, 20, 50 and 100.' });
+    sub: 'The face shows a row of moods. Tap them back in order, one more every round. Each tap has 10 seconds: the seconds left are your points. Your streak builds up in heads: coloured ones are worth 5, 10, 20, 50 and 100.' });
 
   return {
     stop() {
       clear();
+      stopClock();
       phase = 'stopped';
       act.tint?.(null);
       removeEventListener('resize', layout);
       kit.stop();
     },
     // For tests.
-    get state() { return { phase, seq: [...seq], pos, streak, heads: heads.filter(Boolean).length, row: row.children.length }; },
+    get state() { return { phase, score, seq: [...seq], pos, streak, heads: heads.filter(Boolean).length, row: row.children.length }; },
     tap,
   };
 }
