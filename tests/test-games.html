@@ -1,0 +1,302 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella mini-games test</title>
+<!--
+  The floater's mini-games (games/) played with simulated touches.
+    1. the list: every game has its page, the hub and the floater know it
+    2. kit.js: the leaderboard, the best score, the start and end card
+    3. Herd Guard, Mood memory, Face catch, Pool on their own: start, play
+       (a fling, a round of moods, steering, a shot), ✕, and stop() leaves
+       nothing behind
+    4. every game in its own page (overlay.html?game=…) with the real dot
+       face: start card, Play, touches, ✕ back to the games hub. Copy me and
+       Sing-off only open and close: playing needs the camera or the mic.
+  Takes about a minute. Scores made here are taken back out at the end.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; position: relative; z-index: 30; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, drag, safeCapture, keepStorage, seeded } from './test-touch.js';
+import { GAME_LIST } from '../games/list.js';
+import { createKit } from '../games/kit.js';
+import { createHerdGuard, waveOf, comboPoints, HERD } from '../games/herd-guard.js';
+import { createMoodMemory, MOODS } from '../games/mood-memory.js';
+import { createFaceCatch } from '../games/face-catch.js';
+import { createPool } from '../games/pool.js';
+import { nearest } from '../games/dot-sculpt.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+safeCapture(window);
+
+const errors = [];
+addEventListener('error', (e) => errors.push(String(e.message || e.error)));
+addEventListener('unhandledrejection', (e) => errors.push(String(e.reason?.message ?? e.reason)));
+
+// A stand-in for the floater's face and what a game may do with it (overlay.html act).
+const face = document.createElement('div');
+document.body.append(face);
+function fakeAct() {
+  const calls = [];
+  const note = (name) => (...args) => { calls.push([name, ...args]); };
+  return {
+    calls,
+    mood: note('mood'), kick: note('kick'), bump: note('bump'), pose: note('pose'), tint: note('tint'),
+    keepMood: () => true, keepFace: () => true, shape: note('shape'), locate: (uvs) => Object.assign(uvs.map(() => null), { unit: 0 }),
+    face: () => ({ name: 'neutral' }), keptMood: () => null, track: () => false, tracked: () => ({ found: false, values: {} }), mic: () => false,
+  };
+}
+// Starts a game on this page; gives the game, what it added and what it called.
+function start(make, extra = {}) {
+  const before = new Set(document.body.children);
+  const exits = [];
+  const act = fakeAct();
+  const game = make({ host: document.body, face, events: { exit: () => exits.push(1), hit() {}, wall() {}, pocket() {}, won() {}, rolled() {} }, act, rng: seeded(7), ...extra });
+  const added = () => [...document.body.children].filter((e) => !before.has(e));
+  return { game, act, exits, added, before };
+}
+// The game's own full-screen canvas (a game may wrap it in an element of its own).
+const bigCanvas = () => [...document.querySelectorAll('canvas')].find((c) => c.style.width === '100%' && !c.closest('#frames'));
+const hudButton = (text) => [...document.querySelectorAll('.dfg-bar .dfg-btn, body > div > button, button')].find((b) => b.textContent === text && !b.closest('.dfg-screen'));
+const mid = () => ({ x: innerWidth / 2, y: innerHeight * 0.6 });
+
+try {
+  // ======================= 1. the list =======================
+  section('the list of games');
+  const names = GAME_LIST.map((g) => g.name);
+  check('seven games are listed', names.length === 7, names.join(', '));
+  check('every name is there once', new Set(names).size === names.length);
+  const overlay = await (await fetch('../overlay.html', { cache: 'no-store' })).text();
+  const gamesLine = /const GAMES = \{([^}]*)\}/.exec(overlay)?.[1] ?? '';
+  for (const g of GAME_LIST) {
+    const res = await fetch(`../games/${g.name}.html`, { cache: 'no-store' });
+    const page = res.ok ? await res.text() : '';
+    check(`${g.title}: games/${g.name}.html opens overlay.html?game=${g.name}`, page.includes(`overlay.html?game=${g.name}`));
+    check(`${g.title}: the floater can start it and has it in the Games ring`,
+      new RegExp(`\\b${g.name}\\s*:`).test(gamesLine) && overlay.includes(`startGame('${g.name}')`));
+  }
+  check('the games hub page is there', (await fetch('../games/index.html', { cache: 'no-store' })).ok);
+
+  // ======================= 2. kit.js =======================
+  section('kit: leaderboard and cards');
+  {
+    for (const k of ['dotface:board:zz-test', 'dotface:best:zz-test']) localStorage.removeItem(k);
+    const before = new Set(document.body.children);
+    const kit = createKit({ host: document.body, face, name: 'zz-test' });
+    const first = kit.record(100, 'first');
+    check('a first score is #1 and the best', first.rank === 1 && first.isBest && first.best === 100);
+    const lower = kit.record(50, 'lower');
+    check('a lower one is #2, not the best', lower.rank === 2 && !lower.isBest && lower.best === 100);
+    const tie = kit.record(100, 'tie');
+    check('a tie goes after the older one, and is not a new best', tie.rank === 2 && !tie.isBest);
+    for (let i = 0; i < 12; i++) kit.record(i, `filler ${i}`);
+    check('the board keeps the 10 best', kit.board().length === 10 && kit.board()[0].score === 100);
+    check('a score off the board has rank 0', kit.record(-1).rank === 0);
+    check('zero is never a new best', !createKit({ host: document.body, face, name: 'zz-empty' }).record(0).isBest);
+    localStorage.removeItem('dotface:board:zz-empty');
+    check('best() keeps the highest', kit.best(70) === 100 && kit.best(130) === 130 && kit.best(0) === 130);
+
+    let played = 0, left = 0;
+    kit.screen({ title: 'Test', onPlay: () => played++, onExit: () => left++ });
+    check('screen() shows a card with the leaderboard', kit.screenOpen && document.querySelectorAll('.dfg-screen .dfg-row').length === 10);
+    await tap(document.querySelector('.dfg-screen .dfg-quit'));
+    check('its ✕ calls onExit', left === 1 && played === 0);
+    await tap(document.querySelector('.dfg-screen .dfg-play'));
+    check('its Play calls onPlay and closes the card', played === 1 && !kit.screenOpen);
+    const res = kit.record(500, 'top');
+    kit.screen({ score: 500, result: res, onPlay() {}, onExit() {} });
+    check('a new best shows "New highscore!" and the badge',
+      /New highscore/.test(document.querySelector('.dfg-screen h1')?.textContent ?? '') && !!document.querySelector('.dfg-badge'));
+    const hud = kit.hud({ title: 'T', stats: [['s', 'Score']], buttons: [['✕', () => left++]] });
+    hud.set('s', 42);
+    check('hud shows a stat', hud.el.querySelector('.dfg-stat b').textContent === '42');
+    await tap(hud.buttons[0]);
+    check('a hud button acts', left === 2);
+    kit.placeFace(100, 100, 80);
+    kit.stop();
+    check('stop() removes all it added', [...document.body.children].every((e) => before.has(e)));
+    check('stop() gives the face its place back', face.style.position === '' && face.style.width === '');
+    for (const k of ['dotface:board:zz-test', 'dotface:best:zz-test', 'dotface:best:zz-empty']) localStorage.removeItem(k);
+  }
+
+  // ======================= 3. games on their own =======================
+  section('Herd Guard');
+  {
+    const w1 = waveOf(1);
+    check('wave 1: 4 lumberjacks, 2 at once, no hard hats', w1.total === 4 && w1.at === 2 && Math.abs(w1.gap - 2.4) < 1e-9 && w1.big === 0 && w1.speed === 1, JSON.stringify(w1));
+    const waves = Array.from({ length: 12 }, (_, i) => waveOf(i + 1));
+    check('later waves bring more, never more than 7 at once', waves.every((w, i) => i === 0 || w.total > waves[i - 1].total) && waves.every((w) => w.at <= 7));
+    check('the gap never drops under 0.8 s, hard hats stay under 40%', waves.every((w) => w.gap >= 0.8 && w.big <= 0.4));
+    check('a fling\'s 3rd lumberjack is worth 300', comboPoints(3) === 300);
+
+    const { game, exits, added } = start(createHerdGuard);
+    check('the start card shows', !!document.querySelector('.dfg-screen.hg-start .dfg-play'));
+    await tap(document.querySelector('.dfg-screen .dfg-play'));
+    await wait(300);
+    let s = game.state;
+    check(`Play: ${HERD} cows, wave 1, no score yet`, s.cows === HERD && s.wave === 1 && s.score === 0 && !s.over && !s.stampede, JSON.stringify(s));
+    const canvas = bigCanvas();
+    check('the game draws on a full-screen canvas', !!canvas);
+    if (canvas) {
+      const from = mid();
+      await drag(canvas, from, { x: from.x, y: from.y + 160 });
+      check('pull back and let go flings the face up', game.world.face.vy < 0, `vy ${game.world.face.vy}`);
+    }
+    const jacks = game.state.jacks;
+    check('a lumberjack comes out of the woods', game.spawnJack() && game.state.jacks === jacks + 1);
+    game.fill(100);
+    await wait(200);
+    s = game.state;
+    check('a full meter readies the stampede', s.meter === 100 && !s.stampede);
+    const stamp = added().find((e) => e.tagName === 'BUTTON' && e.style.display !== 'none' && /STAMPEDE/i.test(e.textContent));
+    check('the STAMPEDE button shows', !!stamp);
+    if (stamp) await tap(stamp);
+    check('tapping it lets the herd stampede', game.state.stampede && game.state.meter === 0);
+    await wait(1500);
+    check('the game runs on without errors', errors.length === 0, errors[0]);
+    await tap(hudButton('✕'));
+    check('✕ asks to leave', exits.length === 1);
+    game.stop();
+    await wait(100);
+    check('stop() leaves nothing behind', added().length === 0);
+  }
+
+  section('Mood memory');
+  {
+    localStorage.removeItem('dotface:board:mood-memory-points');
+    const { game, exits, added } = start(createMoodMemory);
+    check('the start card shows', !!document.querySelector('.dfg-screen .dfg-play'));
+    const moodButton = (i) => added().find((e) => e.tagName === 'BUTTON' && e.textContent === MOODS[i].icon);
+    check('a button per mood', MOODS.every((_, i) => moodButton(i)));
+    await tap(document.querySelector('.dfg-screen .dfg-play'));
+    await until(() => game.state.phase === 'input', 8000);
+    let s = game.state;
+    check('round 1: the face shows one mood, then it is your turn', s.phase === 'input' && s.seq.length === 1, JSON.stringify(s));
+    const first = s.seq[0];
+    await tap(moodButton(first));
+    s = game.state;
+    check('tapping the right mood scores the seconds left', s.score >= 5 && s.streak === 1, JSON.stringify(s));
+    await tap(moodButton((first + 1) % MOODS.length));
+    check('taps while the face shows count for nothing', game.state.phase !== 'over' && game.state.score === s.score);
+    await until(() => game.state.phase === 'input', 8000);
+    s = game.state;
+    check('round 2: two moods', s.seq.length === 2 && s.seq[0] === first, JSON.stringify(s));
+    await tap(moodButton((s.seq[0] + 1) % MOODS.length));
+    check('a wrong mood ends the game', game.state.phase === 'over');
+    await until(() => document.querySelector('.dfg-screen .dfg-big'), 4000);
+    check('the end card shows the points', !!document.querySelector('.dfg-screen .dfg-big'));
+    const board = JSON.parse(localStorage.getItem('dotface:board:mood-memory-points') || '[]');
+    check('the run is on the leaderboard', board.length === 1 && board[0].score === game.state.score, JSON.stringify(board));
+    await tap(document.querySelector('.dfg-screen .dfg-quit'));
+    check('✕ on the card asks to leave', exits.length === 1);
+    game.stop();
+    check('stop() leaves nothing behind', added().length === 0);
+  }
+
+  section('Face catch');
+  {
+    const { game, act, exits, added } = start(createFaceCatch);
+    check('the start card shows', !!document.querySelector('.dfg-screen .dfg-play'));
+    await tap(document.querySelector('.dfg-screen .dfg-play'));
+    const canvas = bigCanvas();
+    check('the game draws on a full-screen canvas', !!canvas);
+    if (canvas) {
+      await drag(canvas, { x: innerWidth * 0.2, y: innerHeight * 0.8 }, { x: innerWidth * 0.8, y: innerHeight * 0.8 }, { ms: 400 });
+      await drag(canvas, { x: innerWidth * 0.5, y: innerHeight * 0.8 }, { x: innerWidth * 0.5, y: innerHeight * 0.4 }, { ms: 80, steps: 3 });
+    }
+    await wait(1500);
+    check('steering and a flick run without errors', errors.length === 0, errors[0]);
+    check('the face answered (moods or kicks)', act.calls.length > 0);
+    await tap(hudButton('✕'));
+    check('✕ asks to leave', exits.length === 1);
+    game.stop();
+    check('stop() leaves nothing behind', added().length === 0);
+  }
+
+  section('Pool');
+  {
+    const { game, exits, added } = start(createPool);
+    const players = hudButton('👤');
+    check('one player to start', !!players);
+    if (players) await tap(players);
+    check('the player button switches to two', !!hudButton('👥'));
+    const canvas = bigCanvas();
+    if (canvas) await drag(canvas, mid(), { x: mid().x + 60, y: mid().y + 90 }, { ms: 300 });
+    await wait(1500);
+    check('a shot runs without errors', errors.length === 0, errors[0]);
+    await tap(hudButton('✕'));
+    check('✕ asks to leave', exits.length === 1);
+    game.stop();
+    check('stop() leaves nothing behind', added().length === 0);
+  }
+
+  section('Sculpt: picking a handle');
+  {
+    const handles = [{}, {}, {}];
+    const spots = [{ x: 0, y: 0 }, null, { x: 10, y: 0 }];
+    check('the nearest placed handle within reach', nearest(handles, spots, 8, 0, 20) === 2);
+    check('handles that are not placed are skipped', nearest(handles, spots, 0, 0, 20) === 0);
+    check('nothing within reach: null', nearest(handles, spots, 100, 100, 20) === null);
+  }
+
+  // ======================= 4. in the floater page =======================
+  section('each game in its own page, with the dot face');
+  const PLAY = new Set(['memory', 'catch', 'herd', 'pool', 'sculpt']); // copy and sing need the camera or the mic
+  for (const g of GAME_LIST) {
+    const frame = document.createElement('iframe');
+    Object.assign(frame.style, { width: '360px', height: '640px', border: '1px solid #345', display: 'block', margin: '8px 0' });
+    frame.src = `../overlay.html?game=${g.name}&dots=3000&idle=0`;
+    holder.append(frame);
+    const win = () => frame.contentWindow, doc = () => frame.contentDocument;
+    const started = await until(() => doc()?.documentElement.classList.contains('game'), 15000);
+    check(`${g.title}: the page starts the game`, !!started);
+    if (!started) { frame.remove(); continue; }
+    safeCapture(win());
+    await wait(500);
+    check(`${g.title}: the title names the game`, doc().title.startsWith(g.title));
+    const card = doc().querySelector('.dfg-screen .dfg-play');
+    const closer = () => [...doc().querySelectorAll('button')].find((b) => b.textContent === '✕' && !b.closest('#menu') && !b.closest('.dfg-screen'));
+    check(`${g.title}: shows its start card or its game`, !!card || !!closer());
+    if (PLAY.has(g.name)) {
+      if (card) await tap(card, { win: win() });
+      await wait(800);
+      const W = win().innerWidth, H = win().innerHeight;
+      const at = (x, y) => doc().elementFromPoint(x, y);
+      const el = at(W / 2, H * 0.6);
+      if (el) {
+        await drag(el, { x: W / 2, y: H * 0.6 }, { x: W / 2 + 40, y: H * 0.75 }, { win: win(), ms: 300 });
+        await wait(200);
+        await tap(el, { win: win(), at: { x: W * 0.3, y: H * 0.55 } });
+      }
+      await wait(1200);
+    }
+    const bad = [...doc().querySelectorAll('pre')].find((p) => p.textContent.startsWith('ERROR'));
+    check(`${g.title}: no errors while playing`, !bad, bad?.textContent.split('\n').slice(1, 3).join(' '));
+    const x = doc().querySelector('.dfg-screen .dfg-quit') ?? closer();
+    check(`${g.title}: has a ✕`, !!x);
+    if (x) await tap(x, { win: win() });
+    const home = await until(() => /\/games\/(index\.html)?$/.test(frame.contentWindow.location.pathname) && frame.contentDocument.readyState === 'complete', 6000);
+    check(`${g.title}: ✕ goes back to the games hub`, !!home, frame.contentWindow.location.pathname);
+    if (g === GAME_LIST.at(-1) && home) {
+      await until(() => GAME_LIST.every((x) => doc().body.textContent.includes(x.title)), 3000);
+      check('the hub lists every game', GAME_LIST.every((x) => doc().body.textContent.includes(x.title)));
+    }
+    frame.remove();
+  }
+  check('no errors on this page', errors.length === 0, errors[0]);
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>

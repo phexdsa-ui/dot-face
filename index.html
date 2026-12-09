@@ -413,7 +413,7 @@ function judge({ box, out }, finished) {
   return { kind: 'info', text: last ? `${last}  (no pass/fail; open it to look)` : 'no summary; open it to look' };
 }
 
-async function runOne(file, { limit = 20000 } = {}) {
+async function runOne(file, { limit = TESTS.find((t) => t.file === file)?.limit ?? 20000 } = {}) {
   for (const li of rows.get(file) ?? []) {
     const el = li.querySelector('.result');
     el.className = 'result';
