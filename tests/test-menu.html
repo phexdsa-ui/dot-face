@@ -335,14 +335,18 @@ const check = (label, ok) => {
   check('menu: the icon, the swatch and the label let the pointer through; no text selection, no tap flash',
     inner.every((e) => e && getComputedStyle(e).pointerEvents === 'none')
     && getComputedStyle(hotOf('Camera')).userSelect === 'none'
-    && getComputedStyle(hotOf('Camera')).webkitTapHighlightColor === 'rgba(0, 0, 0, 0)');
+    // The tap flash is a WebKit/Chrome thing: Firefox has no such style (undefined there).
+    && [undefined, 'rgba(0, 0, 0, 0)'].includes(getComputedStyle(hotOf('Camera')).webkitTapHighlightColor));
 
   // layout: the hot row above, the bars above the tabs, the sheet above the bars
   menu.open('you');
   const sheet = parent.querySelector('.menu-sheet:not([hidden])');
   const tabRow = parent.querySelector('.menu-tabs');
-  check('menu: hot row at the top, tabs at the bottom of the container',
-    Math.abs(box(hot).top - pBox.top) < 2 && Math.abs(box(tabRow).bottom - pBox.bottom) < 2);
+  // Measured now, not at the start: boxes are on screen, and the page may have scrolled since.
+  const pHere = box(parent);
+  const layoutOk = Math.abs(box(hot).top - pHere.top) < 2 && Math.abs(box(tabRow).bottom - pHere.bottom) < 2;
+  check(`menu: hot row at the top, tabs at the bottom of the container${layoutOk ? ''
+    : ` (hot ${Math.round(box(hot).top - pHere.top)} px from the top, tabs ${Math.round(pHere.bottom - box(tabRow).bottom)} px from the bottom)`}`, layoutOk);
   check('menu: sheet above the bars, bars above the tabs',
     box(sheet).bottom <= box(range('Dots')).top && box(range('Volume')).bottom <= box(tabRow).top);
 
