@@ -51,6 +51,10 @@ final class Prefs {
         return list.isEmpty() ? null : list.get(0);
     }
 
+    /** Settings › Update started an install: start the floater again once it is done. */
+    boolean restartAfterUpdate() { return p.getBoolean("restartAfterUpdate", false); }
+    void restartAfterUpdate(boolean on) { p.edit().putBoolean("restartAfterUpdate", on).commit(); }
+
     /** Tools: the Google account picked last ("" = none). */
     String lastAccount() { return p.getString("lastAccount", ""); }
     void lastAccount(String email) { p.edit().putString("lastAccount", email).apply(); }

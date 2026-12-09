@@ -19,6 +19,8 @@
     <!-- The singer's music library lists the phone's songs. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Settings › Update: installs the newest build over this one (Android asks). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Tools: list the games, start them again, find Shizuku (Android 11+ shows apps only when asked). -->
     <queries>
         <intent>
@@ -70,6 +72,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating animated face drawn over other apps" />
         </service>
+
+        <!-- Settings › Update: Android's answer to the install, and the floater back after it. -->
+        <receiver android:name=".Updater$Done" android:exported="false" />
+        <receiver android:name=".Updater$Restarter" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Shizuku hands its binder to the app through this (Tools › Switch account). -->
         <provider
