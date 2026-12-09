@@ -6,11 +6,13 @@
 //            that part: brows up and down, eyes wide or shut, a grin or a
 //            frown... Away from every handle a drag turns the head.
 //            ⭐ keeps the face as your own mood (⭐ Mine in the Mood ring).
-//  🗿 Shape  47 points of the face's shape (face/person/anchors.js, plus
-//            more on the cheeks, face/faces.js EXTRA_POINTS):
-//            drag one and the face itself changes, both sides alike.
-//  ✋ One side  the same points, but each side on its own (a crooked smile,
-//            one brow higher...).
+//  🗿 Shape  about 180 points over the whole face (face/faces.js
+//            SHAPE_POINTS: the anchors, cheek points and a net between them).
+//            Drag a point and the face itself changes, both sides alike.
+//            A short press selects a point: then a drag anywhere moves it,
+//            so the finger doesn't hide it. A long press selects that side
+//            only (a crooked smile, one brow higher...). A tap off the
+//            points lets go of it.
 //            ⭐ keeps it as your own face (⭐ Mine in the You ring).
 //
 // 🎲 a random face, ↺ back to plain, 📸 saves a picture (Pictures/Pointella).
@@ -94,9 +96,19 @@ const REACH = 0.15; // head units a point may move each way
 // (seen from the front the skin mostly moves in depth), with more room.
 const PUFFY = /^(cheek|underEye|nasolabial)/;
 const PUFF = 1.2, CHEEK_REACH = 0.3;
-const NEXT_MODE = { mood: 'shape', shape: 'side', side: 'mood' };
-const MODE_ICON = { mood: '🙂', shape: '🗿', side: '✋' };
-const pretty = (p) => p.replace(/([A-Z])/g, ' $1').toLowerCase();
+const NEXT_MODE = { mood: 'shape', shape: 'mood' };
+const MODE_ICON = { mood: '🙂', shape: '🗿' };
+const LONG_PRESS = 450; // ms held still on a point: that side only
+// A net point is named after the area it sits in (u, v on the face map).
+const AREA = [
+  [(u, v) => v > 0.3, 'forehead', 'skull'], [(u, v) => v > 0.12, 'brow', 'brow'],
+  [(u, v) => Math.abs(u) > 0.62, 'side', 'cheek'], [(u, v) => v > -0.05, 'eye', 'eye'],
+  [(u, v) => Math.abs(u) < 0.18 && v > -0.48, 'nose', 'nose'],
+  [(u, v) => v < -0.78, 'chin', 'jaw'], [(u, v) => v < -0.48 && Math.abs(u) < 0.36, 'mouth', 'mouth'],
+  [() => true, 'cheek', 'cheek'],
+];
+const areaOf = ([u, v]) => AREA.find(([test]) => test(u, v));
+const pretty = (h) => (/^g\d/.test(h.point) ? `${areaOf(h.uv)[1]} point` : h.point.replace(/([A-Z])/g, ' $1').toLowerCase());
 const regionOfPoint = (p) => (/^brow/.test(p) ? 'brow' : /^eye|^iris/.test(p) ? 'eye' : /^nose|^nostril/.test(p) ? 'nose'
   : /Lip|^mouth/.test(p) ? 'mouth' : /^chin|^jaw/.test(p) ? 'jaw' : /^cheek/.test(p) ? 'cheek' : 'skull');
 
@@ -118,8 +130,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   const say = (s) => { text.textContent = s; };
   const HINTS = {
     mood: 'Drag a part of the face · elsewhere turns the head',
-    shape: 'Drag a point of the face to reshape it · both sides follow',
-    side: 'Drag a point · only that side changes',
+    shape: 'Drag a point · tap selects it · hold for one side only',
   };
   let mode = 'mood';
   const hud = kit.hud({
@@ -144,7 +155,9 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   const startShift = () => JSON.parse(JSON.stringify(start.shift ?? {}));
   let shape = { shift: startShift(), bands: start.bands ?? [] };
   let shaped = false;                    // Shape changed something
-  let grab = null;   // { handle index or -1 (head), x, y, from, finger: {x, y} }
+  let grab = null;   // { handle index or -1 (head), x, y, from, finger: {x, y}, one }
+  let sel = null;    // Shape: the selected point { index, one } (moved by drags anywhere)
+  let pressTimer = 0;
   let spots = [];
   // The handles show only around a touch: all of them as the finger lands
   // (and a moment at the start), then only the one it locked on.
@@ -168,10 +181,11 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     mode = next;
     modeButton.textContent = MODE_ICON[mode];
     grab = null;
+    sel = null;
     act.tint?.(null);
     showUntil = performance.now() + 1500;
     say(shaping() && start.person ? 'Shape moulds the built-in face, not your own captured one' : HINTS[mode]);
-    kit.tone({ mood: 520, shape: 390, side: 450 }[mode], 0.08, 'triangle');
+    kit.tone(mode === 'mood' ? 520 : 390, 0.08, 'triangle');
   }
 
   // ---------- drawing ----------
@@ -185,16 +199,18 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     g.clearRect(0, 0, innerWidth, innerHeight);
     const now = performance.now();
     seen += ((now < showUntil ? 1 : 0) - seen) * (now < showUntil ? 0.35 : 0.12);
-    const held = grab?.index ?? null;
-    const partner = held !== null && mode === 'shape' ? list[held].point : null; // one side: no twin
+    // Held (a finger on it) or selected (Shape): it and its twin stay shown.
+    const held = grab ? grab.index : sel ? sel.index : null;
+    const one = grab ? grab.one : sel?.one;
+    const partner = held !== null && held >= 0 && mode === 'shape' && !one ? list[held].point : null;
     const heldPart = held !== null && held >= 0 && mode === 'mood' ? list[held].part : null;
     list.forEach((h, i) => {
       const s = spots[i];
       if (!s) return;
       const on = i === held, twin = !on && ((partner && h.point === partner) || (heldPart && h.part === heldPart));
-      const color = mode === 'mood' ? PART_COLOR[h.part] : mode === 'side' ? '#ffc27a' : '#8fe3ff';
-      const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 5;
-      g.globalAlpha = 0.95 * (on || (twin && grab) ? 1 : seen);
+      const color = mode === 'mood' ? PART_COLOR[h.part] : on && one ? '#ffc27a' : '#8fe3ff';
+      const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 4.5;
+      g.globalAlpha = 0.95 * (on || twin ? 1 : seen);
       if (g.globalAlpha < 0.02) return;
       g.beginPath();
       g.arc(s.x, s.y, r, 0, Math.PI * 2);
@@ -205,20 +221,22 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       g.stroke();
     });
     g.globalAlpha = 1;
-    if (grab) {
+    if (held !== null) {
       // The pick, shown: a line from the finger to what it holds, and its name.
-      const s = grab.index >= 0 ? spots[grab.index] : null;
-      const f = grab.finger;
-      if (s) {
+      const index = held;
+      const s = index >= 0 ? spots[index] : null;
+      const f = grab?.finger;
+      if (s && f) {
         g.setLineDash([4, 4]);
         g.strokeStyle = 'rgba(255,255,255,0.7)';
         g.lineWidth = 1.5;
         g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(s.x, s.y); g.stroke();
         g.setLineDash([]);
       }
-      const h = list[grab.index];
-      const name = grab.index < 0 ? 'head' : mode === 'mood' ? PART_NAME[h.part] : pretty(h.point) + (mode === 'side' && h.side ? ' (this side)' : '');
+      const h = list[index];
+      const name = index < 0 ? 'head' : mode === 'mood' ? PART_NAME[h.part] : pretty(h) + (one ? ' · this side' : '');
       const at = s ?? f;
+      if (!at) return;
       g.font = "15px 'Fredoka', system-ui, sans-serif";
       g.textAlign = 'center';
       g.lineWidth = 4;
@@ -236,32 +254,66 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     return a && b && b.x < a.x ? -1 : 1;
   }
   const reachPx = () => Math.max(34, Math.min(80, (spots.unit || 300) * (mode === 'mood' ? 0.2 : 0.09)));
-  pad.addEventListener('pointerdown', (e) => {
+  // Takes hold of handle index (Mood: -1 = the head) from (x, y) on.
+  function startGrab(index, one, x, y) {
     const list = handles();
-    const i = nearest(list, spots, e.clientX, e.clientY, reachPx());
-    if (i === null && shaping()) { showUntil = performance.now() + 900; say('Touch one of the points'); return; }
-    const index = i ?? -1;
     const box = face.getBoundingClientRect();
     grab = {
       // h: the head's height (it fills about 64% of the box)
-      index, x: e.clientX, y: e.clientY, h: box.height * 0.64, finger: { x: e.clientX, y: e.clientY },
+      index, one, x, y, h: box.height * 0.64, finger: { x, y },
       from: mode === 'mood' ? { ...pose } : JSON.parse(JSON.stringify(shape.shift)),
       unit: spots.unit || box.height / 2,
       uDir: screenDirOfU(index >= 0 ? list[index].uv[1] : 0),
     };
-    pad.setPointerCapture?.(e.pointerId);
     if (mode === 'mood') {
       const part = index < 0 ? 'head' : list[index].part;
       act.tint?.(PART_REGIONS[part], rgbOf(PART_COLOR[part]), part === 'head' ? 0.35 : 0.8);
     } else {
-      act.tint?.([regionOfPoint(list[index].point)], [143, 227, 255], 0.6);
+      const h = list[index];
+      const region = /^g\d/.test(h.point) ? areaOf(h.uv)[2] : regionOfPoint(h.point);
+      act.tint?.([region], one ? [255, 194, 122] : [143, 227, 255], 0.45);
     }
-    kit.tone(700, 0.04, 'sine', 0.05);
+  }
+  let press = null; // Shape: a finger down, not yet a drag { i, x, y, moved, long }
+  pad.addEventListener('pointerdown', (e) => {
+    const list = handles();
+    const i = nearest(list, spots, e.clientX, e.clientY, reachPx());
+    pad.setPointerCapture?.(e.pointerId);
     showUntil = performance.now() + 450; // all handles, then just the locked one
     say('');
+    if (mode === 'mood') {
+      startGrab(i ?? -1, false, e.clientX, e.clientY);
+      kit.tone(700, 0.04, 'sine', 0.05);
+      return;
+    }
+    // Shape: what the touch is (tap, hold or drag) is known only later.
+    press = { i, x: e.clientX, y: e.clientY, moved: false, long: false };
+    clearTimeout(pressTimer);
+    if (i !== null) {
+      kit.tone(700, 0.04, 'sine', 0.05);
+      pressTimer = setTimeout(() => { // held still: this side only
+        if (!press || press.moved) return;
+        press.long = true;
+        sel = { index: i, one: true };
+        startGrab(i, true, press.x, press.y);
+        kit.tone(520, 0.06, 'triangle'); setTimeout(() => kit.tone(780, 0.08, 'triangle'), 70);
+        navigator.vibrate?.(25);
+      }, LONG_PRESS);
+    }
   });
   let pending = false;
   pad.addEventListener('pointermove', (e) => {
+    if (press && !grab) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 8) return;
+      press.moved = true;
+      clearTimeout(pressTimer);
+      // A drag moves the selected point, wherever it starts; with none
+      // selected, the point under the finger (both sides).
+      const target = sel ?? (press.i !== null ? { index: press.i, one: false } : null);
+      if (!target) { say('Tap a point first'); return; }
+      sel = target;
+      startGrab(target.index, target.one, e.clientX, e.clientY);
+    }
     if (!grab) return;
     grab.finger = { x: e.clientX, y: e.clientY };
     if (mode === 'mood') {
@@ -282,7 +334,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     // moves up and down. One side: that side's own shift (its L or R name),
     // and a midline point may move sideways too.
     const h = SHAPE_HANDLES[grab.index];
-    const one = mode === 'side' && h.side !== 0;
+    const one = grab.one && h.side !== 0;
     const key = one ? h.name : h.point;
     const was = grab.from[key] ?? [0, 0, 0];
     const dx = (e.clientX - grab.x) / grab.unit, dy = -(e.clientY - grab.y) / grab.unit;
@@ -290,7 +342,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const r = puffy ? CHEEK_REACH : REACH;
     const lim = (v) => Math.max(-r, Math.min(r, v));
     // Screen right is +u or -u on the map, as the camera sees the face.
-    const sideways = h.side ? dx * h.side * grab.uDir : mode === 'side' ? dx * grab.uDir : 0;
+    const sideways = h.side ? dx * h.side * grab.uDir : grab.one ? dx * grab.uDir : 0;
     const x = lim(was[0] + sideways);
     shape.shift[key] = [x, lim(was[1] + dy), puffy ? lim(was[2] + (x - was[0]) * PUFF) : was[2]];
     shaped = true;
@@ -302,6 +354,14 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   });
   const lift = (e) => {
     e.stopPropagation();
+    clearTimeout(pressTimer);
+    if (press && !press.moved && !press.long) {
+      // A short tap: select the point (both sides), or off the points let go.
+      sel = press.i !== null ? { index: press.i, one: false } : null;
+      if (sel) kit.tone(880, 0.05, 'sine', 0.06);
+      say(sel ? 'Selected · drag anywhere to move it · hold a point for one side' : HINTS[mode]);
+    }
+    press = null;
     if (!grab) return;
     // A tap without a drag (Mood) pokes the face instead.
     if (mode === 'mood' && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 6) {
@@ -310,7 +370,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     }
     grab = null;
     act.tint?.(null);
-    say(HINTS[mode]);
+    if (mode === 'mood') say(HINTS[mode]);
   };
   pad.addEventListener('pointerup', lift);
   pad.addEventListener('pointercancel', lift);
@@ -324,6 +384,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     }
     shape = { shift: startShift(), bands: start.bands ?? [] };
     shaped = false;
+    sel = null;
     act.shape?.(null);
   }
 
@@ -347,11 +408,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     if (shaping()) {
       shape = { shift: startShift(), bands: start.bands ?? [] };
       for (const h of SHAPE_HANDLES) {
-        if (mode === 'side' && h.side) { // each side its own little twist
-          if (rng() < 0.5) shape.shift[h.name] = [r(-0.03, 0.03), r(-0.03, 0.03), 0];
-          if (h.side < 0) continue;
-        }
-        if (h.side < 0 || rng() < 0.4) continue; // the right side carries the pair
+        if (anchor[h.name] && h.side && rng() < 0.15) shape.shift[h.name] = [r(-0.02, 0.02), r(-0.02, 0.02), 0]; // a little crooked
+        if (!anchor[h.name] || h.side < 0 || rng() < 0.4) continue; // the named points; the right side carries the pair
         const was = shape.shift[h.point] ?? [0, 0, 0];
         shape.shift[h.point] = [h.side ? r(-0.04, 0.04) + was[0] : 0, r(-0.04, 0.04) + was[1], was[2]];
       }

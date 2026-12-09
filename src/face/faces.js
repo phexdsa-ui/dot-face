@@ -27,6 +27,7 @@
 // tests/test-faces.html.
 
 import { ANCHORS } from './person/anchors.js';
+import { LAYOUT } from './regions/layout.js';
 import { createInterp } from './person/interp.js';
 import { headPoint, HEAD_FORM } from './rig/head.js';
 
@@ -142,7 +143,22 @@ const extraPairs = [
 export const EXTRA_POINTS = extraPairs.flatMap(([name, [u, v]]) => [
   { name: `${name}L`, u: -u, v }, { name: `${name}R`, u, v },
 ]);
-export const SHAPE_POINTS = [...ANCHORS, ...EXTRA_POINTS];
+// And a net over the whole face between them (g1L, g1R, ... and g7 on the
+// midline), so any spot can be moulded: rows across the face map, kept off
+// the named points.
+const named = [...ANCHORS, ...EXTRA_POINTS];
+const near = (u, v, list, d) => list.some((a) => Math.hypot((a.u - u) * LAYOUT.aspect, a.v - v) < d);
+export const GRID_POINTS = [];
+for (let v = 0.58, n = 0; v > -1; v -= 0.11) {
+  for (let u = 0; u < 1; u += 0.12) {
+    const inside = (u / 0.95) ** 2 + ((v + 0.15) / 0.82) ** 2 < 1;
+    if (!inside || near(u, v, [...named, ...GRID_POINTS], 0.075)) continue;
+    n++;
+    if (u === 0) GRID_POINTS.push({ name: `g${n}`, u: 0, v });
+    else GRID_POINTS.push({ name: `g${n}L`, u: -u, v }, { name: `g${n}R`, u, v });
+  }
+}
+export const SHAPE_POINTS = [...ANCHORS, ...EXTRA_POINTS, ...GRID_POINTS];
 
 // My face: one shape moulded in Dot sculpt (🗿 Shape, then ⭐), kept in
 // localStorage like the face choice, listed as ⭐ Mine after the built-in ones.
@@ -173,10 +189,14 @@ export function faceOffset(id, { reach }) {
 export function shiftOffset(shift = {}, bands = [], { reach }) {
   if (!Object.keys(shift).length && !bands?.length) return null;
   bands ??= [];
-  // The extra shape points only when the shift moves one of them: as resting
-  // points they would hold the anchors around them back.
-  const extra = EXTRA_POINTS.some((a) => shift[a.name] || shift[a.name.replace(/[LR]$/, '')]);
-  const list = extra ? SHAPE_POINTS : ANCHORS;
+  // The extra shape points only where the shift moves one of them, with
+  // their resting neighbours (they hold the moved one's reach in); elsewhere
+  // they would hold the anchors around them back, and cost time.
+  const moved = (a) => shift[a.name] || shift[a.name.replace(/[LR]$/, '')];
+  const extras = [...EXTRA_POINTS, ...GRID_POINTS];
+  const hot = extras.filter(moved);
+  const list = [...ANCHORS, ...extras.filter((a) => moved(a)
+    || near(a.u, a.v, hot, reach * 0.6))];
   const points = new Float32Array(list.flatMap((a) => [a.u, a.v]));
   const values = new Float32Array(list.length * 3);
   list.forEach((a, i) => {
