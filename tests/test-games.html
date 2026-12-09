@@ -157,8 +157,9 @@ try {
     await wait(200);
     s = game.state;
     check('a full meter readies the stampede', s.meter === 100 && !s.stampede);
-    const stamp = added().find((e) => e.tagName === 'BUTTON' && e.style.display !== 'none' && /STAMPEDE/i.test(e.textContent));
-    check('the STAMPEDE button shows', !!stamp);
+    const stamp = added().find((e) => e.tagName === 'BUTTON' && /STAMPEDE/i.test(e.textContent));
+    // It shows on the next drawn frame.
+    check('the STAMPEDE button shows', await until(() => stamp && stamp.style.display !== 'none', 3000), stamp ? `display: ${stamp.style.display}` : 'no button');
     if (stamp) await tap(stamp);
     check('tapping it lets the herd stampede', game.state.stampede && game.state.meter === 0);
     await wait(1500);
