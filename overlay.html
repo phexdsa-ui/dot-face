@@ -36,6 +36,10 @@
   Switcher (app only, the game switcher, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
   floater and taps that account in Play Games' list; Restart leaves the pick to you),
+  Discord (app only, src/app/discord.js: from Discord's own notifications, once notification access is on:
+  the voice notification's buttons (Mute, Deafen, Leave...) and a call's Answer / Decline; new messages
+  peek on the face, Messages answers them with quick replies or a typed one; Posts sends fixed posts like
+  an @everyone call to arms to a channel through its webhook; Setup),
   Settings (Update fetches and installs the newest build, Setup opens the settings screen, both app only;
   Monitor shows fps, frame time, the busiest plugins, memory and the app's CPU on the face, ui/perf-hud.js;
   Report saves the monitor's numbers as pointella-perf-<time>.txt in Downloads)
@@ -49,7 +53,7 @@
     ?scheme=blue  dot colours: blue, amber, green, rose, white (else the last one picked in the menu)
     ?idle=0       no looking around and no mood drift
     ?perf         the monitor on from the start (Settings › Monitor)
-    ?off=a,b      feature sets left out of the menu (the app's Setup): you, moods, action, look, games, singer, music, switcher
+    ?off=a,b      feature sets left out of the menu (the app's Setup): you, moods, action, look, games, singer, music, switcher, discord
 
   Talking to the app (android/.../OverlayService.java):
     app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
@@ -63,13 +67,16 @@
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
                   dotface.tools(message)         Tools: Shizuku's state, the app under the floater, steps (src/app/tools.js)
+                  dotface.discord(message)       Discord: its notifications changed ({state, peek}), a quick post went out ({posted})
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
                   Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
                   Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
-                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools)
+                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
+                  Android.discordState(), discordPress(key, i), discordReply(key, text), discordType(key, title),
+                  discordOpen(key), discordDismiss(key), discordPost(text), discordSetup() (Discord, src/app/discord.js)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
@@ -121,9 +128,22 @@
   html.game #face { pointer-events: none; }
   html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
   #menu button:active { background: #6af; color: #000; }
+  /* Discord (src/app/discord.js): a new message peeks at the bottom of the face;
+     the badge in the top corner says you are in voice (🎧) or muted (🔇). */
+  #peek { position: absolute; left: 4%; right: 4%; bottom: 3%; padding: 4px 7px; border-radius: 10px;
+          background: rgba(10, 14, 30, 0.86); border: 1px solid #5865f2aa; color: #dde3ff;
+          font: 11px/1.25 system-ui, sans-serif; pointer-events: none; opacity: 0;
+          transform: translateY(6px); transition: opacity 0.25s, transform 0.25s; }
+  #peek.show { opacity: 1; transform: none; }
+  #peek b { color: #9fa8ff; font-weight: 600; }
+  #peek span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #vbadge { position: absolute; right: 6%; top: 4%; font: 14px/1 system-ui, sans-serif; pointer-events: none;
+            padding: 3px; border-radius: 50%; background: rgba(10, 14, 30, 0.7); display: none; }
+  #vbadge.show { display: block; }
+  html.game #peek, html.game #vbadge { display: none; }
 </style>
 <canvas id="halo"></canvas>
-<div id="face"><canvas id="c"></canvas></div>
+<div id="face"><canvas id="c"></canvas><div id="peek"></div><div id="vbadge"></div></div>
 <div id="menu"></div>
 <script type="module">
 import { createCore } from './src/core/core.js';
@@ -160,6 +180,7 @@ import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
 import { createTools } from './src/app/tools.js';
+import { createDiscord } from './src/app/discord.js';
 import { createMonitor } from './ui/perf-hud.js';
 
 const q = new URLSearchParams(location.search);
@@ -347,6 +368,37 @@ const tools = createTools({
   // The ring got more or fewer buttons: lay it out again if it is the one open.
   relayout: (name) => { if (menuOpen && ringName === name) layoutRing(ringFace, name); },
 });
+
+// ---------- discord: voice buttons, message peeks, quick posts (app only) ----------
+const peekEl = document.getElementById('peek');
+const vbadge = document.getElementById('vbadge');
+let peekTimer = 0;
+const discord = createDiscord({
+  app, say,
+  react(what) {
+    if (state.sleeping) sleep(false);
+    if (what === 'message') setFace('surprise', 0.45, 1.5);
+    else if (what === 'call') setFace('surprise', 1, 3);
+    else if (what === 'posted') setFace('joy', 0.8, 2.5);
+    else if (what === 'error') setFace('sadness', 0.7, 3);
+  },
+  // A new message: who and what, for a few seconds.
+  peek(m) {
+    const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const where = m.where && m.where !== m.from ? ` · ${esc(m.where)}` : '';
+    peekEl.innerHTML = `<span><b>${esc(m.from)}</b>${where}: ${esc(m.text)}</span>`;
+    peekEl.classList.add('show');
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => peekEl.classList.remove('show'), 6000);
+  },
+  badge(v) {
+    vbadge.classList.toggle('show', !!v);
+    if (v) vbadge.textContent = v.deafened ? '🙉' : v.muted ? '🔇' : '🎧';
+  },
+  repaint: () => painters.forEach((p) => p()),
+  relayout: () => { if (menuOpen && ringName.startsWith('discord')) layoutRing(ringFace, ringName); },
+});
+discord.refresh(); // the voice badge from the start
 
 async function listen(on) {
   if (!on) { appAudio.stop(); return; }
@@ -691,6 +743,7 @@ const RINGS = {
     { icon: '🎤', label: 'Singer', ring: 'singer', feature: 'singer' },
     { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library'), feature: 'music' }, // the singer's song Library
     { icon: '🔀', label: 'Switcher', ring: 'tools', app: true, feature: 'switcher' }, // game switcher: a game's Play Games account
+    { icon: '💬', label: 'Discord', ring: 'discord', app: true, feature: 'discord' }, // voice buttons, messages, quick posts
     { icon: '⚙️', label: 'Settings', ring: 'settings' }, // Update, Setup (app only), Monitor, Report
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
@@ -764,6 +817,8 @@ const RINGS = {
   ],
   // Tools (src/app/tools.js): Pick game, Restart, Switch account, Shizuku; its game picker.
   ...tools.rings,
+  // Discord (src/app/discord.js): voice buttons, Messages, Posts; its message and post rings.
+  ...discord.rings,
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
 
@@ -848,9 +903,11 @@ let ringName = 'main'; // the outer ring now open
 // smaller and icons only, and the games pop out around it as big circles.
 // Every ring but main: main moves a layer in (small, icons only, the open
 // group lit) and the group pops out around it. Games get bigger circles.
+// A sub-ring lights its group in the main ring.
+const GROUP = { toolGames: 'tools', discordMsgs: 'discord', discordMsg: 'discord', discordPosts: 'discord' };
 const layersOf = (name) => (name === 'main'
   ? [{ ring: 'main', scale: 1, size: 58 }]
-  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: name === 'toolGames' ? 'tools' : name },
+  : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: GROUP[name] ?? name },
      { ring: name, scale: 1.08, size: name === 'games' ? 68 : 58 }]);
 let painters = [];
 function layoutRing(faceWidth, name = 'main') {
@@ -1039,6 +1096,7 @@ const dotface = {
       if (state.sleeping) sleep(false); // a long press wakes it
       else if (!state.singing) setFace('surprise', 1, 4);
       tools.refresh(); // Shizuku's state, the game under the floater
+      discord.refresh(); // Discord's voice buttons and messages now
       layoutRing(fw);
       // In the app the window grows first; the ring pops out when it is done
       // (dotface.opened), else items would be cut by the growing edge.
@@ -1065,6 +1123,7 @@ const dotface = {
   },
   singerDone() { setFace('joy', 0.8, 3); },
   tools: (message) => tools.receive(message),
+  discord: (message) => discord.receive(message),
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
   // The app's start (OverlayService.intro): 'big' as the small head grows big
   // (wide eyes, then a flash of every dot colour), 'done' once it has walked off.

@@ -132,6 +132,32 @@ public class OverlayService extends Service {
         tools = new GameTools(this, json -> main.post(() -> {
             if (web != null) web.evaluateJavascript("window.dotface && dotface.tools && dotface.tools(" + json + ")", null);
         }));
+        // Discord's notifications changed (a message came, the voice buttons changed): tell the page.
+        DiscordListener.watch(peek -> main.post(() -> {
+            if (web == null) return;
+            String msg = "{\"state\":" + discordState() + ",\"peek\":" + (peek == null ? "null" : peek.toString()) + "}";
+            web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord(" + msg + ")", null);
+        }));
+    }
+
+    /** DiscordListener.state plus the quick posts and replies from Setup, for src/app/discord.js. */
+    private String discordState() {
+        try {
+            Prefs prefs = new Prefs(this); // also before onStartCommand
+            org.json.JSONObject o = new org.json.JSONObject(DiscordListener.state(this));
+            o.put("posts", DiscordPost.parse(prefs.discordPosts()));
+            org.json.JSONArray replies = new org.json.JSONArray();
+            for (String r : prefs.discordReplies().split("\n")) if (!r.trim().isEmpty()) replies.put(r.trim());
+            o.put("replies", replies).put("webhook", DiscordPost.valid(prefs.discordWebhook()))
+                    .put("peekOn", prefs.discordPeek());
+            return o.toString();
+        } catch (org.json.JSONException e) {
+            return "{}";
+        }
+    }
+
+    private void discordToast(String err) {
+        if (err != null && !err.isEmpty()) main.post(() -> Toast.makeText(this, err, Toast.LENGTH_LONG).show());
     }
 
     @Override
@@ -806,23 +832,23 @@ public class OverlayService extends Service {
     };
 
     /** Writes a text file to the phone's Downloads (the monitor's report). */
-    private String saveTextFile(String name, String text) throws IOException {
+    static String saveTextFile(android.content.Context c, String name, String text) throws IOException {
         String safe = (name == null || name.isEmpty() ? "pointella.txt" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
         byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (Build.VERSION.SDK_INT >= 29) {
             android.content.ContentValues v = new android.content.ContentValues();
             v.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safe);
             v.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
-            android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            android.net.Uri uri = c.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (uri == null) throw new IOException("Downloads is not available");
-            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+            try (java.io.OutputStream out = c.getContentResolver().openOutputStream(uri)) {
                 if (out == null) throw new IOException("Downloads is not available");
                 out.write(bytes);
             }
             return "Download/" + safe;
         }
         // Before Android 10, without asking for storage: the app's own Downloads folder.
-        java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+        java.io.File dir = c.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
         if (dir == null) throw new IOException("no storage");
         java.io.File f = new java.io.File(dir, safe);
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { out.write(bytes); }
@@ -881,7 +907,7 @@ public class OverlayService extends Service {
         /** A text file (the monitor's report) into Downloads. Says where, or "". */
         @JavascriptInterface public String saveText(String name, String text) {
             try {
-                String where = saveTextFile(name, text == null ? "" : text);
+                String where = saveTextFile(OverlayService.this, name, text == null ? "" : text);
                 main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_LONG).show());
                 return where;
             } catch (IOException | RuntimeException e) {
@@ -974,6 +1000,47 @@ public class OverlayService extends Service {
         /** Restart the game and tap that Google account (an e-mail) in Play Games' list. */
         @JavascriptInterface public void toolsRestartAs(String pkg, String account) { tools.restart(pkg, account); }
         @JavascriptInterface public void toolsSwitch(String pkg) { tools.switchAccount(pkg); }
+        // Discord (DiscordListener: its notifications; DiscordPost: quick posts through a webhook).
+        @JavascriptInterface public String discordState() { return OverlayService.this.discordState(); }
+        /** Presses a button of a Discord notification (voice: Mute, Disconnect...; call: Accept...). */
+        @JavascriptInterface public void discordPress(String key, int index) {
+            discordToast(DiscordListener.press(OverlayService.this, key, index));
+        }
+        /** Answers a message with a quick reply. */
+        @JavascriptInterface public void discordReply(String key, String text) {
+            String err = DiscordListener.reply(OverlayService.this, key, text);
+            main.post(() -> Toast.makeText(OverlayService.this, err.isEmpty() ? "Sent: " + text : err, Toast.LENGTH_SHORT).show());
+        }
+        @JavascriptInterface public void discordDismiss(String key) { DiscordListener.dismiss(key); }
+        /** Opens the message (or Discord) in Discord itself. */
+        @JavascriptInterface public void discordOpen(String key) {
+            main.post(() -> { closeMenu(); discordToast(DiscordListener.open(OverlayService.this, key)); });
+        }
+        /** A box to type in: an answer to that message, or (key "") a post through the webhook. */
+        @JavascriptInterface public void discordType(String key, String title) {
+            main.post(() -> {
+                Intent i = new Intent(OverlayService.this, DiscordActivity.Type.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+                if (key != null && !key.isEmpty()) i.putExtra(DiscordActivity.Type.EXTRA_KEY, key);
+                if (title != null && !title.isEmpty()) i.putExtra(DiscordActivity.Type.EXTRA_TITLE, title);
+                closeMenu();
+                startActivity(i);
+            });
+        }
+        /** Sends a fixed post through the channel's webhook; the page hears back via dotface.discord({posted}). */
+        @JavascriptInterface public void discordPost(String text) {
+            main.post(() -> DiscordPost.send(new Prefs(OverlayService.this).discordWebhook(), text == null ? "" : text, err -> {
+                Toast.makeText(OverlayService.this, err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show();
+                if (web != null) web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord({posted:"
+                        + err.isEmpty() + "})", null);
+            }));
+        }
+        @JavascriptInterface public void discordSetup() {
+            main.post(() -> {
+                closeMenu();
+                startActivity(new Intent(OverlayService.this, DiscordActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            });
+        }
         /** Settings › Update: the newest build from the repo's "app" release (Updater). */
         @JavascriptInterface public void update() {
             main.post(() -> { closeMenu(); Updater.run(OverlayService.this); });
@@ -993,6 +1060,7 @@ public class OverlayService extends Service {
         running = false;
         appAudio.stop();
         tools.close();
+        DiscordListener.watch(null);
         if (moving != null) moving.cancel();
         wandering = false;
         flying = false;

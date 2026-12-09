@@ -63,6 +63,26 @@ final class Prefs {
     String accountScreen() { return p.getString("accountScreen", ""); }
     void accountScreen(String component) { p.edit().putString("accountScreen", component).apply(); }
 
+    /** Discord: the channel webhook quick posts go to ("" = not set up). */
+    String discordWebhook() { return p.getString("discordWebhook", ""); }
+    void discordWebhook(String url) { p.edit().putString("discordWebhook", url.trim()).apply(); }
+
+    /** Discord: quick posts, one per line as "label | text" (Phex: an @everyone call to arms). */
+    static final String DISCORD_POSTS = "📣 Call to arms | @everyone call to arms! Get in voice 🎮\n"
+            + "⏳ 5 min | On in 5 min\n"
+            + "🛑 Done | Done for today, gg all";
+    String discordPosts() { return p.getString("discordPosts", DISCORD_POSTS); }
+    void discordPosts(String lines) { p.edit().putString("discordPosts", lines).apply(); }
+
+    /** Discord: quick replies to a message, one per line. */
+    static final String DISCORD_REPLIES = "👍\nomw\n1 min\nin game, later\ngg";
+    String discordReplies() { return p.getString("discordReplies", DISCORD_REPLIES); }
+    void discordReplies(String lines) { p.edit().putString("discordReplies", lines).apply(); }
+
+    /** Discord: messages peek on the face as they come. */
+    boolean discordPeek() { return p.getBoolean("discordPeek", true); }
+    void discordPeek(boolean on) { p.edit().putBoolean("discordPeek", on).apply(); }
+
     /** Window position in pixels; -1 = not placed yet. */
     int x() { return p.getInt("x", -1); }
     int y() { return p.getInt("y", -1); }
@@ -76,6 +96,7 @@ final class Prefs {
         { "you", "You (your face, camera)" }, { "moods", "Mood" }, { "action", "Action (sing, mic, listen, sleep, wander)" },
         { "look", "Look (colours, darkness)" }, { "games", "Games" }, { "singer", "Singer" }, { "music", "Music" },
         { "switcher", "Game switcher (Play Games accounts, needs Shizuku)" },
+        { "discord", "Discord (voice buttons, messages, quick posts)" },
     };
 
     /** Is that feature set in the menu? All are, until switched off. */

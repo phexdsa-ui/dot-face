@@ -61,6 +61,14 @@ function driver(frame) {
 }
 
 // ---------- the fake app ----------
+// What Android.discordState() says: Discord's voice notification and a message.
+const DISCORD = {
+  access: true, connected: true, webhook: true, peekOn: true,
+  voice: { key: 'v', title: 'Voice connected', text: 'General / Squad', actions: [{ i: 0, title: 'Mute' }, { i: 1, title: 'Disconnect' }] },
+  messages: [{ key: 'm1', from: 'Kai', text: 'raid in 5?', where: 'Squad', time: 1, reply: true }],
+  posts: [{ label: '📣 Call to arms', text: '@everyone call to arms!' }, { label: '⏳ 5 min', text: 'On in 5 min' }],
+  replies: ['👍', 'omw'],
+};
 function fakeApp(getFrame) {
   const calls = [];
   const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
@@ -91,12 +99,21 @@ function fakeApp(getFrame) {
     toolsRestart: note('toolsRestart'),
     toolsRestartAs: note('toolsRestartAs'),
     toolsSwitch: note('toolsSwitch'),
+    // Discord: in voice (unmuted), one message, the default posts, a webhook set.
+    discordState: note('discordState', JSON.stringify(DISCORD)),
+    discordPress: note('discordPress'),
+    discordReply: note('discordReply'),
+    discordType: note('discordType'),
+    discordOpen: note('discordOpen'),
+    discordDismiss: note('discordDismiss'),
+    discordPost: note('discordPost'),
+    discordSetup: note('discordSetup'),
   };
   return app;
 }
 
 const MAIN = ['You', 'Mood', 'Action', 'Look', 'Games', 'Singer', 'Music', 'Settings'];
-const APP_ONLY = ['Switcher', 'Close'];
+const APP_ONLY = ['Switcher', 'Discord', 'Close'];
 const MOODS = ['Happy', 'Wow', 'Sad', 'Angry', 'Scared', 'Yuck', 'Calm'];
 const GAMES = ['Pool', 'Memory', 'Catch', 'Sculpt', 'Copy me', 'Sing-off', 'Herd Guard'];
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
@@ -203,7 +220,7 @@ try {
   check('the page finds the app', f.win().Android === app);
 
   await f.open();
-  check('main ring adds Switcher, Settings and Close', same(f.labels(), [...MAIN, ...APP_ONLY]), f.labels().join(', '));
+  check('main ring adds Switcher, Discord and Close', same(f.labels(), [...MAIN, ...APP_ONLY]), f.labels().join(', '));
   check('opening the menu asks for Shizuku\'s state', app.called('toolsState').length === 1);
   check('Shizuku ready: it asks which app is under the floater', app.called('toolsPeek').length === 1);
 
@@ -301,6 +318,47 @@ try {
   check('picking a game goes back to Switcher with it picked', f.labels().includes('Restart') && f.button('Example')?.classList.contains('lit'));
   check('the picked game is kept for next time', /com\.example\.game/.test(localStorage.getItem('dotface:tools:game') ?? ''));
   await f.press('Back');
+
+  // Discord: the voice notification's buttons, messages, quick posts.
+  await f.open();
+  check('opening the menu asks what Discord shows', app.called('discordState').length >= 1);
+  check('in voice: the face wears the 🎧 badge', f.doc().getElementById('vbadge').classList.contains('show')
+    && f.doc().getElementById('vbadge').textContent === '🎧');
+  await f.press('Discord');
+  const dc = f.labels();
+  check('Discord: Mute, Leave, Messages, Posts, Setup, Back',
+    ['Mute', 'Leave', 'Messages 1', 'Posts', 'Setup', 'Back'].every((l) => dc.includes(l)), dc.join(', '));
+  await f.press('Mute');
+  check('Mute presses the voice notification\'s button', JSON.stringify(app.called('discordPress').at(-1)) === '["discordPress","v",0]');
+  // Discord updates its notification: now it offers Unmute.
+  f.win().dotface.discord({ state: { ...DISCORD, voice: { ...DISCORD.voice, actions: [{ i: 0, title: 'Unmute' }, { i: 1, title: 'Disconnect' }] } }, peek: null });
+  check('muted: the badge turns 🔇', f.doc().getElementById('vbadge').textContent === '🔇');
+  f.win().dotface.discord({ state: DISCORD, peek: { key: 'm2', from: 'Mia', text: 'gg <b>wp</b>', where: 'Squad' } });
+  check('a new message peeks on the face', f.doc().getElementById('peek').classList.contains('show')
+    && /Mia/.test(f.doc().getElementById('peek').textContent));
+  check('... as text, not markup', /<b>wp<\/b>/.test(f.doc().getElementById('peek').textContent));
+  await f.open();
+  await f.press('Discord');
+  await f.press('Messages 1');
+  check('Messages lists who wrote', f.labels().includes('Kai'), f.labels().join(', '));
+  await f.press('Kai');
+  const msg = f.labels();
+  check('a message: quick replies, Type, Open, Clear, Back', ['omw', 'Type', 'Open', 'Clear', 'Back'].every((l) => msg.includes(l)), msg.join(', '));
+  await f.press('omw');
+  check('a quick reply answers that message', JSON.stringify(app.called('discordReply').at(-1)) === '["discordReply","m1","omw"]');
+  await f.open();
+  await f.press('Discord');
+  await f.press('Posts');
+  const posts = f.labels();
+  check('Posts: Call to arms, 5 min, Write, Back', ['Call to arms', '5 min', 'Write', 'Back'].every((l) => posts.includes(l)), posts.join(', '));
+  await f.press('Call to arms');
+  check('Call to arms posts its text', JSON.stringify(app.called('discordPost').at(-1)) === '["discordPost","@everyone call to arms!"]');
+  await f.open();
+  await f.press('Discord');
+  await f.press('Posts');
+  await f.press('Write');
+  check('Write opens the typing box for a post', JSON.stringify(app.called('discordType').at(-1)) === '["discordType","","Post to the channel"]');
+  await f.open();
 
   await f.press('Games');
   const told = app.called('closeMenu').length + app.called('gameOver').length;
