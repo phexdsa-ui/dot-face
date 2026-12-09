@@ -79,6 +79,12 @@
                     transform: translate(-50%, -50%); }
   canvas#c { width: 100%; height: 100%; display: block; }
   #menu { position: fixed; inset: 0; pointer-events: none; }
+  /* The halo: a dark see-through disc behind the rings, with drifting dots. */
+  #halo { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none;
+          opacity: 0; transform: scale(0.35); transition: transform 0.35s cubic-bezier(.2, 1.15, .5, 1), opacity 0.25s; }
+  html.open #halo { opacity: 1; transform: scale(1); }
+  html:not(.open) #halo { transition: transform 0.15s ease-in, opacity 0.13s ease-in; }
+  html.game #halo { display: none; }
   #menu button {
     position: absolute; width: var(--s, 58px); height: var(--s, 58px);
     margin: calc(var(--s, 58px) / -2) 0 0 calc(var(--s, 58px) / -2); padding: 0;
@@ -106,6 +112,7 @@
   html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
   #menu button:active { background: #6af; color: #000; }
 </style>
+<canvas id="halo"></canvas>
 <div id="face"><canvas id="c"></canvas></div>
 <div id="menu"></div>
 <script type="module">
@@ -795,6 +802,7 @@ function layoutRing(faceWidth, name = 'main') {
   let r = faceWidth * 0.62 + 34;
   if (!app) r = Math.min(r, Math.min(W, H) / 2 - 36);
   const layers = layersOf(name);
+  halo.reset();
   let n = 0;
   for (const layer of layers) {
     const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
@@ -811,6 +819,7 @@ function layoutRing(faceWidth, name = 'main') {
       const span = Math.PI * 2 / (others.length + 1); // one gap for Back
       return Math.PI / 2 + span * (k + 1);
     };
+    halo.fit(rr + layer.size / 2 + 12);
     items.forEach((item, i) => {
       const a = angle(item);
       const x = rr * Math.cos(a), y = rr * Math.sin(a); // from the middle, which stays put while the app's window grows
@@ -866,6 +875,79 @@ function layoutRing(faceWidth, name = 'main') {
     });
   }
 }
+
+// ---------- the halo ----------
+// A dark, see-through disc behind the whole menu, just bigger than its outer
+// ring, with dots in the current colour drifting round it and twinkling, and
+// a few running along its rim. It grows or shrinks when the rings swap.
+const halo = (() => {
+  const cv = document.getElementById('halo');
+  const g = cv.getContext('2d');
+  const DOTS = 170, RIM = 26;
+  const rnd = Math.random;
+  const dots = Array.from({ length: DOTS }, () => ({
+    a: rnd() * Math.PI * 2, r: Math.sqrt(rnd()), w: (rnd() - 0.5) * 0.25, // angle, radius 0..1, turn speed
+    drift: rnd() * Math.PI * 2, size: 0.6 + rnd() * 1.4, tw: rnd() * Math.PI * 2, tws: 0.6 + rnd() * 2,
+  }));
+  const rim = Array.from({ length: RIM }, (_, i) => ({ a: (i / RIM) * Math.PI * 2, w: 0.12 + rnd() * 0.18, size: 1 + rnd() * 1.2 }));
+  let want = 0, radius = 0, raf = 0, last = 0;
+  let color = [0.45, 0.7, 1];
+  const setScheme = (name) => { color = config.render.schemes[name]?.color ?? [0.91, 0.7, 0.55]; };
+  setScheme(saved ?? q.get('scheme') ?? 'blue');
+  core.events.on('colors:changed', ({ name }) => setScheme(name));
+  const rgb = (k) => color.map((x) => Math.round(Math.min(1, x * k) * 255)).join(',');
+  function frame(now) {
+    raf = 0;
+    if (!menuOpen || root.classList.contains('game')) { g.clearRect(0, 0, cv.width, cv.height); radius = 0; return; }
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - (last || now)) / 1000);
+    last = now;
+    const px = devicePixelRatio || 1;
+    const W = Math.round(innerWidth * px), H = Math.round(innerHeight * px);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    radius += (want - radius) * Math.min(1, dt * 9); // eases to the new ring's size
+    const R = radius * px, cx = W / 2, cy = H / 2, t = now / 1000;
+    g.clearRect(0, 0, W, H);
+    // The disc: lighter in the middle, darker toward the rim, soft edge.
+    const fill = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+    fill.addColorStop(0, 'rgba(4, 8, 20, 0.42)');
+    fill.addColorStop(0.86, 'rgba(4, 8, 20, 0.62)');
+    fill.addColorStop(0.97, 'rgba(4, 8, 20, 0.5)');
+    fill.addColorStop(1, 'rgba(4, 8, 20, 0)');
+    g.fillStyle = fill;
+    g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+    // A faint glowing rim.
+    g.strokeStyle = `rgba(${rgb(1)}, ${0.18 + 0.06 * Math.sin(t * 1.3)})`;
+    g.lineWidth = 1.2 * px;
+    g.beginPath(); g.arc(cx, cy, R * 0.965, 0, Math.PI * 2); g.stroke();
+    // Drifting dots: slow turns, a little breathing in and out, twinkling.
+    g.fillStyle = `rgb(${rgb(1.1)})`;
+    for (const d of dots) {
+      d.a += d.w * dt;
+      const r = R * 0.94 * Math.min(1, d.r + 0.04 * Math.sin(t * 0.5 + d.drift));
+      const k = 0.5 + 0.5 * Math.sin(t * d.tws + d.tw);
+      g.globalAlpha = 0.12 + 0.55 * k * k;
+      g.beginPath(); g.arc(cx + r * Math.cos(d.a), cy + r * Math.sin(d.a), d.size * px * (0.7 + 0.4 * k), 0, Math.PI * 2); g.fill();
+    }
+    // Dots running along the rim.
+    for (const d of rim) {
+      d.a += d.w * dt;
+      g.globalAlpha = 0.35 + 0.3 * Math.sin(t * 2 + d.a * 3);
+      g.beginPath(); g.arc(cx + R * 0.965 * Math.cos(d.a), cy + R * 0.965 * Math.sin(d.a), d.size * px, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+  return {
+    reset() { want = 0; },
+    // The outer edge of a ring, in CSS px from the middle: the disc covers the biggest.
+    fit(r) {
+      const max = Math.min(innerWidth, innerHeight) / 2 - 1;
+      want = Math.min(max, Math.max(want, r));
+      if (!radius) radius = want;
+      if (!raf) { last = 0; raf = requestAnimationFrame(frame); }
+    },
+  };
+})();
 
 const dotface = {
   menu(open, faceWidth) {
