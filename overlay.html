@@ -905,7 +905,10 @@ const halo = (() => {
     const px = devicePixelRatio || 1;
     const W = Math.round(innerWidth * px), H = Math.round(innerHeight * px);
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    radius += (want - radius) * Math.min(1, dt * 9); // eases to the new ring's size
+    // The app's window grows after the ring is laid out: limit to the window as it is now.
+    const target = Math.min(want, Math.min(innerWidth, innerHeight) / 2 - 1);
+    if (!radius) radius = target;
+    radius += (target - radius) * Math.min(1, dt * 9); // eases to the new ring's size
     const R = radius * px, cx = W / 2, cy = H / 2, t = now / 1000;
     g.clearRect(0, 0, W, H);
     // The disc: lighter in the middle, darker toward the rim, soft edge.
@@ -941,9 +944,7 @@ const halo = (() => {
     reset() { want = 0; },
     // The outer edge of a ring, in CSS px from the middle: the disc covers the biggest.
     fit(r) {
-      const max = Math.min(innerWidth, innerHeight) / 2 - 1;
-      want = Math.min(max, Math.max(want, r));
-      if (!radius) radius = want;
+      want = Math.max(want, r);
       if (!raf) { last = 0; raf = requestAnimationFrame(frame); }
     },
   };
