@@ -1,0 +1,324 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella floater menu test</title>
+<!--
+  The floater page (overlay.html) played with simulated touches: long press
+  opens the ring menu, every group's ring, Back, picks, Look colours,
+  Darkness, a game in and out, tap outside to close.
+  Twice: as in a plain browser, and as in the Android app, with a fake
+  window.Android that writes down every call (Close held 1 s, Settings,
+  Wander, Singer, Music, Switcher with Shizuku "ready", Games). The real
+  app (window, Shizuku, camera, mic) is not here: only what the page asks
+  of it. Takes about a minute. The frames show what is being tapped.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #out.done { opacity: 0.9; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+
+// ---------- driving one floater frame ----------
+function driver(frame) {
+  const win = () => frame.contentWindow;
+  const doc = () => frame.contentDocument;
+  const root = () => doc().documentElement;
+  const has = (cls) => root().classList.contains(cls);
+  const labelOf = (b) => b.textContent.slice(b.querySelector('b')?.textContent.length ?? 0).trim();
+  const big = () => [...doc().querySelectorAll('#menu button:not(.small)')];
+  const small = () => [...doc().querySelectorAll('#menu button.small')];
+  const labels = () => big().map(labelOf);
+  const button = (label) => big().find((b) => labelOf(b) === label);
+  return {
+    win, doc, root, has, labels, button, small, big,
+    // Opens the menu as the app (or a long press) does, and waits for the ring.
+    async open() {
+      win().dotface.menu(true, 120);
+      if (win().Android) win().dotface.opened();
+      await until(() => has('open'), 2000);
+      await wait(700); // the buttons pop out
+    },
+    // Taps a button of the outer ring by its name; waits for what follows.
+    async press(label, { hold = 0 } = {}) {
+      const b = button(label);
+      if (!b) return false;
+      await tap(b, { win: win(), hold });
+      await wait(1000); // rings swap in 120 ms, then pop out
+      return true;
+    },
+  };
+}
+
+// ---------- the fake app ----------
+function fakeApp(getFrame) {
+  const calls = [];
+  const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
+  const dotface = () => getFrame()?.contentWindow?.dotface;
+  const app = {
+    calls,
+    called: (name) => calls.filter((c) => c[0] === name),
+    // The app shrinks its window, then tells the page the menu is gone.
+    closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    gameOver: (...a) => { calls.push(['gameOver', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    quit: note('quit'),
+    openSettings: note('openSettings'),
+    update: note('update'),
+    camera: note('camera', false), // "asking for the camera": nothing starts
+    mic: note('mic', false), // the same for the microphone
+    toast: note('toast'),
+    game: note('game'),
+    wander: note('wander'),
+    setDarkness: note('setDarkness'),
+    singer: note('singer'),
+    singerOverlay: note('singerOverlay'),
+    singerLibrary: note('singerLibrary'),
+    savePicture: note('savePicture'),
+    toolsState: note('toolsState', 'ready'),
+    toolsPeek: note('toolsPeek'),
+    toolsSetup: note('toolsSetup'),
+    toolsGames: note('toolsGames', JSON.stringify({ list: [{ pkg: 'com.example.game', label: 'Example' }], onlyGames: true })),
+    toolsRestart: note('toolsRestart'),
+    toolsRestartAs: note('toolsRestartAs'),
+    toolsSwitch: note('toolsSwitch'),
+  };
+  return app;
+}
+
+const MAIN = ['You', 'Mood', 'Action', 'Look', 'Games', 'Singer', 'Music'];
+const APP_ONLY = ['Switcher', 'Settings', 'Close'];
+const MOODS = ['Happy', 'Wow', 'Sad', 'Angry', 'Scared', 'Yuck', 'Calm'];
+const GAMES = ['Pool', 'Memory', 'Catch', 'Sculpt', 'Copy me', 'Sing-off', 'Herd Guard'];
+const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+try {
+  // ======================= in a plain browser =======================
+  section('in a plain browser');
+  let frame = await openOverlay({ query: '?idle=0&dots=4000', parent: holder });
+  let f = driver(frame);
+  check('page loads, window.dotface is there', !!f.win().dotface);
+  check('no Android bridge in a browser', !f.win().Android);
+
+  // A long press on the face opens the menu (in the app, the app finds it).
+  const canvas = f.doc().getElementById('c');
+  await tap(canvas, { win: f.win(), hold: 120 });
+  check('a short tap on the face does not open the menu', !f.has('menu'));
+  await tap(canvas, { win: f.win(), hold: 800 });
+  check('a long press on the face opens the menu', f.has('menu'));
+  await until(() => f.has('open'), 2000);
+  await wait(700);
+  check('main ring: You, Mood, Action, Look, Games, Singer, Music', same(f.labels(), MAIN), f.labels().join(', '));
+  check('no app-only buttons (Switcher, Settings, Close)', !APP_ONLY.some((l) => f.labels().includes(l)));
+
+  await f.press('Mood');
+  check('Mood opens its ring: seven moods and Back', same(f.labels(), [...MOODS, 'Back']), f.labels().join(', '));
+  check('the main ring moved in: small, icons only', f.small().length === MAIN.length);
+  check('the main ring lights Mood', f.small().filter((b) => b.classList.contains('lit')).length === 1);
+  const backAt = f.button('Back')?.getBoundingClientRect();
+  const ringBox = f.doc().getElementById('menu').getBoundingClientRect();
+  check('Back sits at the bottom of the ring', backAt && backAt.top > ringBox.top + ringBox.height / 2);
+
+  await f.press('Back');
+  check('Back returns to the main ring', same(f.labels(), MAIN) && f.small().length === 0, f.labels().join(', '));
+
+  await f.press('Mood');
+  await f.press('Happy');
+  check('picking a mood closes the menu', !f.has('menu') && !f.has('open'));
+
+  await f.open();
+  await f.press('Look');
+  const look = f.labels();
+  check('Look: a button per colour and Darkness', ['Blue', 'Amber', 'Green', 'Rose', 'White'].every((l) => look.includes(l))
+    && look.some((l) => /^Dark \d+%$/.test(l)), look.join(', '));
+  await f.press('Amber');
+  check('a colour stays open and lights its button', f.has('open') && f.button('Amber')?.classList.contains('lit'));
+  check('the colour is kept for next time', localStorage.getItem('dotface-overlay-scheme') === 'amber');
+  check('Darkness starts at 50%', !!f.button('Dark 50%'));
+  await f.press('Dark 50%');
+  check('a tap on Darkness steps it to 75%', !!f.button('Dark 75%'), f.labels().join(', '));
+
+  // A tap on nothing (off the face and off the buttons) closes the menu.
+  await tap(f.doc().body, { win: f.win(), at: { x: 4, y: 4 } });
+  await wait(300);
+  check('a tap outside closes the menu', !f.has('menu'));
+
+  await f.open();
+  await f.press('Singer');
+  check('Singer in a browser: Full screen and Back (Over apps is app only)', same(f.labels(), ['Full screen', 'Back']), f.labels().join(', '));
+  await f.press('Back');
+
+  await f.press('Games');
+  check('Games: seven games and Back', same(f.labels(), [...GAMES, 'Back']), f.labels().join(', '));
+  check('the games are the big circles', f.button('Pool')?.style.getPropertyValue('--s') === '68px');
+  await f.press('Memory');
+  check('Memory starts: the page turns into the game', f.has('game'));
+  check('the game shows its start card', !!f.doc().querySelector('.dfg-screen .dfg-play'));
+  const quit = f.doc().querySelector('.dfg-screen .dfg-quit');
+  if (quit) await tap(quit, { win: f.win() });
+  await wait(500);
+  check('✕ on the card ends the game', !f.has('game') && !f.doc().querySelector('.dfg-screen'));
+  check('back to the plain face', !f.has('menu'));
+  check('no errors in the browser floater', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // ?off= leaves feature sets out of the menu (the app's Setup).
+  frame = await openOverlay({ query: '?idle=0&dots=3000&off=games,music', parent: holder });
+  f = driver(frame);
+  await f.open();
+  check('?off=games,music: no Games, no Music', same(f.labels(), MAIN.filter((l) => l !== 'Games' && l !== 'Music')), f.labels().join(', '));
+  frame.remove();
+
+  // ======================= as in the Android app =======================
+  section('as in the app (fake window.Android)');
+  for (const k of ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts']) localStorage.removeItem(k);
+  let appFrame = null;
+  const app = fakeApp(() => appFrame);
+  appFrame = await openOverlay({ app, parent: holder });
+  f = driver(appFrame);
+  check('the page finds the app', f.win().Android === app);
+
+  await f.open();
+  check('main ring adds Switcher, Settings and Close', same(f.labels(), [...MAIN, ...APP_ONLY]), f.labels().join(', '));
+  check('opening the menu asks for Shizuku\'s state', app.called('toolsState').length === 1);
+  check('Shizuku ready: it asks which app is under the floater', app.called('toolsPeek').length === 1);
+
+  await tap(f.button('Close'), { win: f.win(), hold: 150 });
+  await wait(100);
+  check('Close let go early does not quit', app.called('quit').length === 0);
+  check('... and says to hold it', /Hold/.test(f.button('Close')?.textContent ?? ''));
+  await wait(1500); // its name comes back
+  await f.press('Close', { hold: 1400 });
+  check('Close held 1 s quits', app.called('quit').length === 1);
+  check('... and closes the menu', app.called('closeMenu').length === 1);
+  await wait(200);
+
+  await f.open();
+  await f.press('Settings');
+  check('Settings: Update, Setup, Back', same(f.labels(), ['Update', 'Setup', 'Back']), f.labels().join(', '));
+  await f.press('Update');
+  check('Update asks the app to update', app.called('update').length === 1);
+  check('... and the menu closes', !f.has('menu'));
+  await f.open();
+  await f.press('Settings');
+  await f.press('Setup');
+  check('Setup opens the app\'s settings screen', app.called('openSettings').length === 1);
+
+  await f.open();
+  await f.press('Action');
+  const action = f.labels();
+  check('Action: Sing, Mic, Listen, Sleep, Wander, Back', same(action, ['Sing', 'Mic', 'Listen', 'Sleep', 'Wander', 'Back']), action.join(', '));
+  await f.press('Wander');
+  check('Wander asks the app to walk', JSON.stringify(app.called('wander').at(-1)) === '["wander",true]');
+  await f.open();
+  await f.press('Action');
+  check('Wander turned into Stay', !!f.button('Stay'), f.labels().join(', '));
+  await f.press('Stay');
+  check('Stay asks the app to stop', JSON.stringify(app.called('wander').at(-1)) === '["wander",false]');
+
+  await f.open();
+  await f.press('Action');
+  await f.press('Mic');
+  check('Mic asks the app for the microphone', app.called('mic').length >= 1);
+  await f.open();
+  await f.press('Action');
+  check('while the app asks, the mouth does not listen yet (still "Mic")', !!f.button('Mic'), f.labels().join(', '));
+  await f.press('Back');
+
+  await f.press('You');
+  check('You: Me, the built-in faces, My face, Back', ['Me', 'My face', 'Back'].every((l) => f.labels().includes(l)) && f.labels().length >= 5, f.labels().join(', '));
+  await f.press('Me');
+  check('Me asks the app for the camera', app.called('camera').length >= 1);
+  await f.open();
+  await f.press('You');
+  check('while the app asks, the camera face does not start (still "Me")', !!f.button('Me'), f.labels().join(', '));
+  await f.press('Back');
+
+  await f.press('Look');
+  await f.press('Dark 50%');
+  check('Darkness tells the app the new darkness', JSON.stringify(app.called('setDarkness').at(-1)) === '["setDarkness",75]');
+  await f.press('Back');
+
+  await f.press('Singer');
+  check('Singer in the app: Full screen, Over apps, Back', same(f.labels(), ['Full screen', 'Over apps', 'Back']), f.labels().join(', '));
+  await f.press('Over apps');
+  check('Over apps opens the singer over every app', app.called('singerOverlay').length === 1);
+  await f.open();
+  await f.press('Singer');
+  await f.press('Full screen');
+  check('Full screen opens the singer screen', app.called('singer').length === 1);
+  await f.open();
+  await f.press('Music');
+  check('Music opens the singer on its library', app.called('singerLibrary').length === 1);
+
+  // Switcher: the app says which game is under the floater and which accounts there are.
+  const top = { type: 'top', app: { pkg: 'com.example.game', label: 'Example' }, accounts: ['alpha@example.com', 'beta@example.com'] };
+  await f.open();
+  f.win().dotface.tools(top);
+  await f.press('Switcher');
+  const sw = f.labels();
+  check('Switcher: the game, an account each, Restart, Shizuku, Back',
+    ['Example', 'alpha', 'beta', 'Restart', 'Shizuku ✓', 'Back'].every((l) => sw.includes(l)), sw.join(', '));
+  await f.press('alpha');
+  check('an account restarts the game as that account',
+    JSON.stringify(app.called('toolsRestartAs').at(-1)) === '["toolsRestartAs","com.example.game","alpha@example.com"]');
+  await f.open();
+  f.win().dotface.tools(top);
+  await f.press('Switcher');
+  await f.press('Restart');
+  check('Restart restarts the game under the floater', JSON.stringify(app.called('toolsRestart').at(-1)) === '["toolsRestart","com.example.game"]');
+  await f.open();
+  f.win().dotface.tools(top);
+  await f.press('Switcher');
+  await f.press('Example');
+  check('the game button opens the game picker', app.called('toolsGames').length === 1 && f.labels().includes('Example') && f.labels().includes('Back'), f.labels().join(', '));
+  await f.press('Example');
+  check('picking a game goes back to Switcher with it picked', f.labels().includes('Restart') && f.button('Example')?.classList.contains('lit'));
+  check('the picked game is kept for next time', /com\.example\.game/.test(localStorage.getItem('dotface:tools:game') ?? ''));
+  await f.press('Back');
+
+  await f.press('Games');
+  const told = app.called('closeMenu').length + app.called('gameOver').length;
+  await f.press('Pool');
+  check('a game asks the app to fill the screen first', JSON.stringify(app.called('game').at(-1)) === '["game","pool"]');
+  check('... and waits for it (no game yet)', !f.has('game'));
+  f.win().dotface.gameStart('pool');
+  await wait(400);
+  check('the app says go: Pool starts', f.has('game'));
+  const x = [...f.doc().querySelectorAll('button')].find((b) => b.textContent === '✕' && !b.closest('#menu'));
+  if (x) await tap(x, { win: f.win() });
+  await until(() => !f.has('game'), 1500);
+  await wait(200);
+  check('✕ ends Pool and the app is told', !f.has('game') && (app.called('closeMenu').length + app.called('gameOver').length) === told + 1);
+  check('the floater is back to its face', !f.has('menu'));
+
+  // What the app sends the page while it moves the window.
+  const d = f.win().dotface;
+  d.kick(1.2, -0.6);
+  d.wall('left', 2);
+  d.walk(0.5);
+  d.wandering(false);
+  d.intro('big');
+  await wait(1200);
+  d.intro('done');
+  d.singerDone();
+  await wait(300);
+  check('kick, wall, walk, intro and singerDone run', true);
+  check('no errors in the app floater', frameErrors(appFrame).length === 0, frameErrors(appFrame)[0]);
+  appFrame.remove();
+} catch (err) {
+  check(`the test itself ran to the end`, false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>

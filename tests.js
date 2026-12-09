@@ -13,6 +13,8 @@
 // title: a short name
 // group: one of GROUPS below
 // about: one line on what it shows or checks
+// limit: optional, ms the index's Run waits for the page (default 20000); for
+//        long pages that play the app with simulated touches.
 // card:  optional picture (in thumbs/, square, about 360 px): the page then
 //        also gets a card at the top of the index. For pages you play with,
 //        like the plugins. Cards follow list order, so new ones come first.
@@ -30,6 +32,8 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'tests/test-floater.html', title: 'Floater menu', group: 'core', about: 'The floater\'s ring menu tapped through, in a browser and with a fake Android app', limit: 120000 },
+  { file: 'tests/test-games.html', title: 'Mini-games', group: 'plugins', about: 'Every mini-game started, played with simulated touches and left; leaderboards', limit: 120000 },
   { file: 'tests/test-faces.html', title: 'Built-in faces', group: 'plugins', about: 'Switch the face between neutral, male, female and elder; your own face goes over any of them' },
   { file: 'tests/test-listen.html', title: 'Listen along', group: 'plugins', about: 'The mouth follows what other apps play, with the voice split off live; try it on a browser tab' },
   { file: 'tests/test-library.html', title: 'Music library', group: 'plugins', about: 'Free music, a cappella vocals, archive and phone songs for the singer; credits in a speech bubble' },
