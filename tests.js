@@ -32,6 +32,7 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'tests/test-pool.html', title: 'Pool', group: 'plugins', about: 'Pool turning with the phone: rack along the long side, a turn keeps every ball in place, back and forth; the two players\' turn tag and name; no power bar', limit: 40000 },
   { file: 'tests/test-runner.html', title: 'Test runner', group: 'core', about: 'How Run judges a page: a slow load is not an error once the page has its summary' },
   { file: 'tests/test-switcher.html', title: 'Game switcher', group: 'core', about: 'The floater\'s Switcher with a fake app: account buttons and pages, long press to move, slide off, kept game; Setup\'s feature switches', limit: 90000 },
   { file: 'tests/test-profiler.html', title: 'Monitor', group: 'core', about: 'Frame profiler and the on-screen monitor: fps, time per plugin, memory, the app\'s CPU; the report it saves' },
