@@ -892,7 +892,18 @@ const halo = (() => {
   const rim = Array.from({ length: RIM }, (_, i) => ({ a: (i / RIM) * Math.PI * 2, w: 0.12 + rnd() * 0.18, size: 1 + rnd() * 1.2 }));
   let want = 0, radius = 0, raf = 0, last = 0;
   let color = [0.45, 0.7, 1];
-  const setScheme = (name) => { color = config.render.schemes[name]?.color ?? [0.91, 0.7, 0.55]; };
+  // The face's colour turned round the colour wheel, soft and light: the halo
+  // stands apart from the face instead of blending into it.
+  const setScheme = (name) => {
+    const [r, gg, bb] = config.render.schemes[name]?.color ?? [0.91, 0.7, 0.55];
+    const max = Math.max(r, gg, bb), min = Math.min(r, gg, bb), d = max - min;
+    let h = 0;
+    if (d > 0.02) h = max === r ? ((gg - bb) / d) % 6 : max === gg ? (bb - r) / d + 2 : (r - gg) / d + 4;
+    h = d > 0.02 ? (h * 60 + 180) % 360 : 45; // grey faces get warm gold
+    const s = 0.6, l = 0.68, c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+    const [p, q2, w] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    color = [p + m, q2 + m, w + m];
+  };
   setScheme(saved ?? q.get('scheme') ?? 'blue');
   core.events.on('colors:changed', ({ name }) => setScheme(name));
   const rgb = (k) => color.map((x) => Math.round(Math.min(1, x * k) * 255)).join(',');
