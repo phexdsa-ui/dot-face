@@ -744,6 +744,13 @@ function swatch(name) {
   return `<i class="sw" style="background:${css}"></i>`;
 }
 
+// Is the pointer still over the button (a little margin)? A touch keeps
+// reporting to the button it started on, also once the finger slid off.
+function over(b, e) {
+  const r = b.getBoundingClientRect(), m = 6;
+  return e.clientX >= r.left - m && e.clientX <= r.right + m && e.clientY >= r.top - m && e.clientY <= r.bottom + m;
+}
+
 // A button that only acts when held for item.hold seconds: it fills red
 // around as you hold, and lifting early undoes it and says how.
 function holdToAct(b, item, small) {
@@ -774,6 +781,7 @@ function holdToAct(b, item, small) {
     raf = requestAnimationFrame(tick);
   });
   b.addEventListener('pointerup', () => { if (raf) stop(true); });
+  b.addEventListener('pointermove', (e) => { if (raf && !over(b, e)) stop(true); }); // slid off: undone
   b.addEventListener('pointercancel', () => { if (raf) stop(false); });
   b.addEventListener('pointerleave', () => { if (raf) stop(true); });
 }
@@ -844,17 +852,22 @@ function layoutRing(faceWidth, name = 'main') {
       if (item.long) {
         let timer = 0;
         const cancel = () => clearTimeout(timer);
+        const fire = () => { cancel(); if (longFired) return; longFired = true; navigator.vibrate?.(20); item.long(); };
         b.addEventListener('pointerdown', () => {
           longFired = false;
           cancel();
-          timer = setTimeout(() => { longFired = true; navigator.vibrate?.(20); item.long(); }, 500);
+          timer = setTimeout(fire, 500);
         });
-        b.addEventListener('pointercancel', cancel);
+        b.addEventListener('pointermove', (e) => { if (!over(b, e)) cancel(); });
         b.addEventListener('pointerleave', cancel);
         b.addEventListener('pointerup', cancel, true);
+        // Android's WebView may take a held finger as a long press of its own
+        // (contextmenu, then pointercancel): count that as the long press too.
+        b.addEventListener('contextmenu', (e) => { e.preventDefault(); if (downOn === b && over(b, e)) fire(); });
       }
       b.addEventListener('pointerup', (e) => {
         if (longFired) { longFired = false; e.stopPropagation(); return; }
+        if (!over(b, e)) { e.stopPropagation(); return; } // slid off the button: nothing (a touch keeps reporting to where it started)
         e.stopPropagation();
         if (downOn !== b) return; // the finger that opened the menu lifting over a button
         if (item.hold) return; // acts once held long enough (holdToAct)
