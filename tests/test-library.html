@@ -175,7 +175,7 @@ function fakeWeb(log) {
   check('the screen starts hidden, on Built in', !panel.opened && panel.el.hidden && panel.source === 'samples');
   check('one tab per source', panel.el.querySelectorAll('.lib-tabs button').length === SOURCES.length);
   panel.open('music');
-  await tick(); await tick();
+  await until(() => panel.el.querySelectorAll('.lib-list li').length > 0);
   const rows = panel.el.querySelectorAll('.lib-list li');
   check('Free music lists the free song with its licence badge and page link', rows.length === 1
     && rows[0].querySelector('.lib-badge')?.textContent === 'CC BY 3.0' && rows[0].querySelector('a')?.href.includes('jamendo'));
@@ -200,7 +200,7 @@ function fakeWeb(log) {
   const saved = [];
   const keeper = createLibraryPanel({ library: lib, onPick: async () => {}, onSave: async (t) => { saved.push(t); return 'Music/Pointella/x.mp3'; } });
   keeper.open('music');
-  await tick(); await tick();
+  await until(() => keeper.el.querySelector('.lib-save'));
   const saveButton = keeper.el.querySelector('.lib-save');
   saveButton?.click();
   await tick(); await tick();

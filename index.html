@@ -173,6 +173,7 @@
 <script type="module">
 import { TESTS, GROUPS, NEWEST } from './tests.js';
 import { FEATURED, NEWS, NEWS_SHOWN, REPO } from './home.js';
+import { realErrors } from './tests/judge.js';
 // The build under the name, so a new one is easy to spot (stamped by the Pages
 // workflow). Fetched fresh each time: a cached copy would show an old build.
 import(`./version.js?t=${Date.now()}`).then(({ VERSION }) => {
@@ -419,7 +420,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function readPage(doc) {
   const box = [...doc.querySelectorAll('pre')].find((p) => p.textContent.startsWith('ERROR'));
   const out = doc.getElementById('out')?.textContent.trim() ?? '';
-  return { box: box?.textContent.trim() ?? '', out };
+  return { box: realErrors(box?.textContent.trim() ?? '', out), out };
 }
 
 function judge({ box, out }, finished) {

@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella test runner checks</title>
+<!-- How the start page's Run judges a page's error box (tests/judge.js). -->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+</style>
+<pre id="out">running…</pre>
+<script type="module">
+import { createChecks } from './test-touch.js';
+import { realErrors } from './judge.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check } = t;
+const HEAD = 'ERROR (this page did not run as intended)';
+const slow = `${HEAD}\n\nThe page is still loading after 8 s. Checking its files...`;
+const slowDone = `${slow}\n\n...it has finished loading since, so it was only slow.`;
+const broken = `${HEAD}\n\nTypeError: x is undefined  in tests/test-x.html line 3:1`;
+const stuck = `${slow}\n\nThese files failed or never answered:\nsrc/a.js (404)`;
+
+check('a slow load with a passing summary is not an error', realErrors(slow, '76 checks, all passed') === '');
+check('"only slow" with a summary is not an error', realErrors(slowDone, '12 checks, 1 FAILED') === '');
+check('a slow load without a summary yet still counts', realErrors(slow, 'running… 10 checks so far') === slow);
+check('a real error always counts, summary or not', realErrors(broken, '76 checks, all passed') === broken);
+check('a slow load that found broken files counts', realErrors(stuck, '5 checks, all passed') === stuck);
+check('no box, nothing to report', realErrors('', '3 checks, all passed') === '');
+t.done();
+</script>
