@@ -95,4 +95,4 @@ jobs:
           gh release delete "$TAG" --cleanup-tag --yes || true
           gh release create "$TAG" pointella.apk $PRE --latest=false \
             --target "$GITHUB_SHA" --title "$TITLE" \
-            --notes "Built from ${GITHUB_SHA::7}. On the phone: download pointella.apk, open it and allow installing from this source. Then open Pointella, tap Start and allow \"display over other apps\"."
+            --notes "Built from ${GITHUB_SHA::7}, versionCode $((10000 + GITHUB_RUN_NUMBER)) (Settings › Update in the app reads this). On the phone: download pointella.apk, open it and allow installing from this source. Then open Pointella, tap Start and allow \"display over other apps\"."

@@ -36,7 +36,8 @@
   Tools (app only, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
   floater and taps that account in Play Games' list; Restart leaves the pick to you),
-  Settings and Close (app only; Close must be held). A group opens its own
+  Settings (app only: Update fetches and installs the newest build, Setup opens the settings screen)
+  and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
 
@@ -62,7 +63,7 @@
                   Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
                   Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
-                  Android.singerOverlay(), Android.singerLibrary() (Music),
+                  Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
@@ -655,7 +656,7 @@ const RINGS = {
     { icon: '🎤', label: 'Singer', ring: 'singer' },
     { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library') }, // the singer's song Library
     { icon: '🧰', label: 'Tools', ring: 'tools', app: true }, // switch a game's Play Games account
-    { icon: '⚙️', label: 'Settings', act: () => app?.openSettings(), app: true },
+    { icon: '⚙️', label: 'Settings', ring: 'settings', app: true }, // Update, Setup
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
   you: () => [
@@ -715,6 +716,12 @@ const RINGS = {
     { icon: '🪞', label: 'Copy me', act: () => startGame('copy'), keepOpen: true },
     { icon: '🎶', label: 'Sing-off', act: () => startGame('sing'), keepOpen: true },
     { icon: '🐄', label: 'Herd Guard', act: () => startGame('herd'), keepOpen: true },
+    back,
+  ],
+  // Settings (app only): Update = the newest build from GitHub (Updater.java), Setup = the settings screen.
+  settings: [
+    { icon: '⬇️', label: 'Update', act: () => app?.update?.() },
+    { icon: '🛠️', label: 'Setup', act: () => app?.openSettings() },
     back,
   ],
   // Tools (src/app/tools.js): Pick game, Restart, Switch account, Shizuku; its game picker.

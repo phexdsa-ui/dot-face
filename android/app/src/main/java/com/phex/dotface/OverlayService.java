@@ -937,6 +937,10 @@ public class OverlayService extends Service {
         /** Restart the game and tap that Google account (an e-mail) in Play Games' list. */
         @JavascriptInterface public void toolsRestartAs(String pkg, String account) { tools.restart(pkg, account); }
         @JavascriptInterface public void toolsSwitch(String pkg) { tools.switchAccount(pkg); }
+        /** Settings › Update: the newest build from the repo's "app" release (Updater). */
+        @JavascriptInterface public void update() {
+            main.post(() -> { closeMenu(); Updater.run(OverlayService.this); });
+        }
         @JavascriptInterface public void openSettings() {
             main.post(() -> {
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
