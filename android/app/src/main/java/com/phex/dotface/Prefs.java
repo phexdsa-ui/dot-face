@@ -68,11 +68,33 @@ final class Prefs {
     int y() { return p.getInt("y", -1); }
     void place(int x, int y) { p.edit().putInt("x", x).putInt("y", y).apply(); }
 
+    /**
+     * The menu's feature sets (main ring groups) that can be switched off in
+     * Setup: key (as overlay.html's main ring knows it) and name.
+     */
+    static final String[][] FEATURES = {
+        { "you", "You (your face, camera)" }, { "moods", "Mood" }, { "action", "Action (sing, mic, listen, sleep, wander)" },
+        { "look", "Look (colours, darkness)" }, { "games", "Games" }, { "singer", "Singer" }, { "music", "Music" },
+        { "switcher", "Game switcher (Play Games accounts, needs Shizuku)" },
+    };
+
+    /** Is that feature set in the menu? All are, until switched off. */
+    boolean feature(String key) { return !p.getBoolean("off." + key, false); }
+    void feature(String key, boolean on) { p.edit().putBoolean("off." + key, !on).apply(); }
+
+    /** The switched-off feature sets, comma separated ("" = none). */
+    String featuresOff() {
+        StringBuilder b = new StringBuilder();
+        for (String[] f : FEATURES) if (!feature(f[0])) b.append(b.length() > 0 ? "," : "").append(f[0]);
+        return b.toString();
+    }
+
     /** The page address inside the app, with the settings in it. */
     String url() {
         return "https://appassets.androidplatform.net/assets/web/overlay.html"
                 + "?surface=" + (darkness() / 100f)
-                + "&dots=" + dots();
+                + "&dots=" + dots()
+                + (featuresOff().isEmpty() ? "" : "&off=" + featuresOff());
     }
 
     static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }

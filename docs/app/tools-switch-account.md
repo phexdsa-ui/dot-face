@@ -1,7 +1,7 @@
-# Tools › Switch account (Android app)
+# Switcher: a game's Play Games account (Android app)
 
 Switch the Google Play Games account of a game without closing it by hand.
-Hold the face, tap 🧰 Tools.
+Hold the face, tap 🔀 Switcher. (Setup › In the menu can switch it off.)
 
 | Button | What it does |
 | --- | --- |
