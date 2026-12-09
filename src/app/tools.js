@@ -22,6 +22,8 @@ const ACCOUNTS = 6; // accounts per page in the Tools ring
 const KEY = 'dotface:tools:accounts'; // the accounts, so the ring has them before the app answers
 const ORDER = 'dotface:tools:order'; // Phex's order of the accounts (long press moves one between pages)
 const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
+const GAME_ACCOUNTS = 'dotface:tools:gameAccounts'; // {pkg: [emails]}: the accounts a game uses (Phex: "matching to the game")
+const MODE = 'dotface:tools:mode'; // game mode on: the menu opens on the picked game's ring (overlay.html)
 
 const SHIZUKU = {
   ready: { icon: '🔑', label: 'Shizuku ✓' },
@@ -73,6 +75,10 @@ export function createTools({ app, say, react, repaint, relayout }) {
   try { order = JSON.parse(localStorage.getItem(ORDER)) || []; } catch { /* none yet */ }
   try { kept = JSON.parse(localStorage.getItem(KEY)) || []; } catch { /* none yet */ }
   try { keptGame = JSON.parse(localStorage.getItem(GAME)); } catch { /* none yet */ }
+  let gameAccounts = {};
+  try { gameAccounts = JSON.parse(localStorage.getItem(GAME_ACCOUNTS)) || {}; } catch { /* none yet */ }
+  let mode = false;
+  try { mode = localStorage.getItem(MODE) === '1' && !!keptGame; } catch { /* private */ }
   const st = { shizuku: 'missing', top: null, picked: keptGame, games: [], page: 0, onlyGames: true,
     accounts: kept, accountPage: 0, lastAccount: '' };
 
@@ -87,6 +93,28 @@ export function createTools({ app, say, react, repaint, relayout }) {
     try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch { /* private */ }
     say(onFirst ? `${email.split('@')[0]}: moved back` : `${email.split('@')[0]}: moved to page 1`);
     relayout('tools');
+  }
+  // The accounts of the game in hand: those marked for it (✏️ Which), else all.
+  const listFor = (pkg) => (pkg && Array.isArray(gameAccounts[pkg]) ? gameAccounts[pkg] : null);
+  const mine = () => { const l = listFor(target()?.pkg); return l ? sorted().filter((e) => l.includes(e)) : sorted(); };
+  function toggleAccount(email) {
+    const pkg = target()?.pkg;
+    if (!pkg) return;
+    const now = listFor(pkg) ?? [...st.accounts];
+    const next = now.includes(email) ? now.filter((e) => e !== email) : [...now, email];
+    gameAccounts = { ...gameAccounts, [pkg]: next };
+    try { localStorage.setItem(GAME_ACCOUNTS, JSON.stringify(gameAccounts)); } catch { /* private */ }
+    st.accountPage = 0;
+  }
+  const keepPicked = () => {
+    try { st.picked ? localStorage.setItem(GAME, JSON.stringify(st.picked)) : localStorage.removeItem(GAME); } catch { /* private */ }
+  };
+  // Game mode: the picked game (else the one under the floater) becomes the menu's focus.
+  function setMode(on) {
+    if (on && !st.picked && st.top) { st.picked = st.top; keepPicked(); }
+    mode = !!on && !!st.picked;
+    try { localStorage.setItem(MODE, mode ? '1' : '0'); } catch { /* private */ }
+    if (on && !mode) say('Pick a game first');
   }
   const ready = () => st.shizuku === 'ready';
 
@@ -115,6 +143,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
       }
     } else if (msg.type === 'status') {
       if (msg.text) say(msg.text);
+      if (msg.step === 'error' && mode && /Shizuku/.test(msg.text ?? '')) st.shizuku = app.toolsState();
       react(msg.step);
     }
     repaint();
@@ -151,20 +180,33 @@ export function createTools({ app, say, react, repaint, relayout }) {
       },
       // One tap: restart the game as that account.
       // Hold one to move it between page 1 and the rest.
-      ...sorted().slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
+      ...mine().slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
         icon: badge(email, st.accounts), label: coinName(email.split('@')[0]), theme: 'coin', on: () => st.lastAccount === email,
         act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
         long: () => move(email),
       })),
-      ...(st.accounts.length > ACCOUNTS ? [{
-        icon: '⏭️', label: `More ${st.accountPage + 1}/${Math.ceil(st.accounts.length / ACCOUNTS)}`,
-        act: () => { st.accountPage = (st.accountPage + 1) % Math.ceil(st.accounts.length / ACCOUNTS); },
+      ...(mine().length > ACCOUNTS ? [{
+        icon: '⏭️', label: `More ${st.accountPage + 1}/${Math.ceil(mine().length / ACCOUNTS)}`,
+        act: () => { st.accountPage = (st.accountPage + 1) % Math.ceil(mine().length / ACCOUNTS); },
         ring: 'tools', again: true,
       }] : []),
+      // Which accounts this game uses: the rest stay out of its ring.
+      ...(target() && st.accounts.length > 1 ? [{ icon: '✏️', label: 'Which', ring: 'toolPickAccounts' }] : []),
       { icon: '🔄', label: 'Restart', act: whenReady((pkg) => app.toolsRestart(pkg)) },
       // Closes the menu: Shizuku's own question must not sit under the big window.
       { icon: () => SHIZUKU[st.shizuku]?.icon ?? '🔑', label: () => SHIZUKU[st.shizuku]?.label ?? 'Shizuku', act: () => app.toolsSetup() },
+      // Game mode: the menu opens on this game's own ring from now on.
+      ...(!mode && target() ? [{ icon: '🎯', label: 'Game mode', act: () => setMode(true), ring: 'main', again: true }] : []),
       back('main'),
+    ],
+    // ✏️ Which: every account, lit = this game uses it; a tap switches it.
+    toolPickAccounts: () => [
+      ...sorted().map((email) => ({
+        icon: badge(email, st.accounts), label: coinName(email.split('@')[0]), theme: 'coin',
+        on: () => (listFor(target()?.pkg) ?? st.accounts).includes(email),
+        act: () => toggleAccount(email), stay: true,
+      })),
+      back('tools'),
     ],
     // The picker: a page of games, More for the next page, Back to Tools.
     toolGames: () => {
@@ -175,10 +217,11 @@ export function createTools({ app, say, react, repaint, relayout }) {
           icon: iconOf(g), label: coinName(g.label), theme: 'coin', on: () => st.picked?.pkg === g.pkg,
           // Picked stays picked (also after a restart of the app); the lit one again unpicks it.
           act: () => {
-            st.picked = st.picked?.pkg === g.pkg ? null : g;
-            try { st.picked ? localStorage.setItem(GAME, JSON.stringify(st.picked)) : localStorage.removeItem(GAME); } catch { /* private */ }
+            // In game mode a pick changes the game (no unpicking: Leave ends game mode).
+            st.picked = st.picked?.pkg === g.pkg && !mode ? null : g;
+            keepPicked();
           },
-          ring: 'tools',
+          ring: mode ? 'main' : 'tools', again: mode,
         })),
         ...(pages > 1 ? [{ icon: '⏭️', label: `More ${st.page + 1}/${pages}`, act: () => { st.page = (st.page + 1) % pages; }, ring: 'toolGames', again: true }] : []),
         ...(!shown.length ? [{ icon: '🤷', label: 'No games', act: () => say('No apps found to pick'), stay: true }] : []),
@@ -187,5 +230,11 @@ export function createTools({ app, say, react, repaint, relayout }) {
     },
   };
 
-  return { can, refresh, receive, rings, get state() { return st; } };
+  return {
+    can, refresh, receive, rings, setMode, loadGames,
+    get state() { return st; },
+    get mode() { return mode && !!st.picked; },
+    get game() { return target(); },
+    restart: whenReady((pkg) => app.toolsRestart(pkg)),
+  };
 }

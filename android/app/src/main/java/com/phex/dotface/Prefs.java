@@ -63,6 +63,50 @@ final class Prefs {
     String accountScreen() { return p.getString("accountScreen", ""); }
     void accountScreen(String component) { p.edit().putString("accountScreen", component).apply(); }
 
+    /** Discord: the channel webhook quick posts go to ("" = not set up). */
+    String discordWebhook() { return p.getString("discordWebhook", ""); }
+    void discordWebhook(String url) { p.edit().putString("discordWebhook", url.trim()).apply(); }
+
+    /** Discord: quick posts, one per line as "label | text" (Phex: an @everyone call to arms). */
+    static final String DISCORD_POSTS = "📣 Call to arms | @everyone call to arms! Get in voice 🎮\n"
+            + "⏳ 5 min | On in 5 min\n"
+            + "🛑 Done | Done for today, gg all";
+    String discordPosts() { return p.getString("discordPosts", DISCORD_POSTS); }
+    void discordPosts(String lines) { p.edit().putString("discordPosts", lines).apply(); }
+
+    /** Discord: quick replies to a message, one per line. */
+    static final String DISCORD_REPLIES = "👍\nomw\n1 min\nin game, later\ngg";
+    String discordReplies() { return p.getString("discordReplies", DISCORD_REPLIES); }
+    void discordReplies(String lines) { p.edit().putString("discordReplies", lines).apply(); }
+
+    // Game mode (overlay.html): a game's own Discord webhook and posts ("" = the main ones above),
+    // and its "Say in game" texts.
+    private static String k(String key, String game) { return key + "." + game; }
+    String gameWebhook(String game) { return p.getString(k("discordWebhook", game), ""); }
+    void gameWebhook(String game, String url) { p.edit().putString(k("discordWebhook", game), url.trim()).apply(); }
+    String gamePosts(String game) { return p.getString(k("discordPosts", game), ""); }
+    void gamePosts(String game, String lines) { p.edit().putString(k("discordPosts", game), lines).apply(); }
+    /** The webhook and posts a game uses: its own if set, else the main ones. */
+    String webhookFor(String game) {
+        String own = game == null || game.isEmpty() ? "" : gameWebhook(game);
+        return own.isEmpty() ? discordWebhook() : own;
+    }
+    String postsFor(String game) {
+        String own = game == null || game.isEmpty() ? "" : gamePosts(game);
+        return own.trim().isEmpty() ? discordPosts() : own;
+    }
+    /** Say in game: texts pasted into the game's chat, one per line. */
+    static final String GAME_TEXTS = "gg\nwait for me\nneed help\ngo go go\nbrb";
+    String gameTexts(String game) { return p.getString(k("gameTexts", game), GAME_TEXTS); }
+    void gameTexts(String game, String lines) { p.edit().putString(k("gameTexts", game), lines).apply(); }
+    /** Say in game: press Enter after the text (sends it in most chats). */
+    boolean gameEnter(String game) { return p.getBoolean(k("gameEnter", game), true); }
+    void gameEnter(String game, boolean on) { p.edit().putBoolean(k("gameEnter", game), on).apply(); }
+
+    /** Discord: messages peek on the face as they come. */
+    boolean discordPeek() { return p.getBoolean("discordPeek", true); }
+    void discordPeek(boolean on) { p.edit().putBoolean("discordPeek", on).apply(); }
+
     /** Window position in pixels; -1 = not placed yet. */
     int x() { return p.getInt("x", -1); }
     int y() { return p.getInt("y", -1); }
@@ -76,6 +120,7 @@ final class Prefs {
         { "you", "You (your face, camera)" }, { "moods", "Mood" }, { "action", "Action (sing, mic, listen, sleep, wander)" },
         { "look", "Look (colours, darkness)" }, { "games", "Games" }, { "singer", "Singer" }, { "music", "Music" },
         { "switcher", "Game switcher (Play Games accounts, needs Shizuku)" },
+        { "discord", "Discord (voice buttons, messages, quick posts)" },
     };
 
     /** Is that feature set in the menu? All are, until switched off. */

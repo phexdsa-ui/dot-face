@@ -1,6 +1,8 @@
 package com.phex.dotface;
 
 import android.content.ComponentName;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -553,6 +555,37 @@ final class GameTools {
         } catch (Exception ignored) { }
         return o;
     }
+
+    // ---------- say in game (game mode) ----------
+
+    /**
+     * Types text into the game's focused chat box: plain ASCII as key
+     * presses (`input text`), anything else (emoji, umlauts) through the
+     * clipboard and the Paste key. Enter after it if asked. The floater never
+     * takes the keyboard, so the box the player tapped keeps it.
+     */
+    void say(String text, boolean enter) {
+        if (text.isEmpty()) return;
+        boolean plain = text.matches("[\\x20-\\x7E]+");
+        if (!plain) {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Pointella", text));
+        }
+        work.execute(() -> {
+            try {
+                Thread.sleep(350); // the menu folds away first
+                String cmd = plain ? "input text " + shellQuote(text.replace("%", "\\%").replace(" ", "%s"))
+                        : "input keyevent 279"; // KEYCODE_PASTE
+                String[] r = run(cmd + (enter ? " && sleep 0.15 && input keyevent 66" : ""));
+                if (!"0".equals(r[0].trim())) throw new IOException("The game did not take it (" + r[0].trim() + ")");
+                status("said", "");
+            } catch (Exception e) {
+                fail(e);
+            }
+        });
+    }
+
+    private static String shellQuote(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 
     // ---------- talking ----------
 
