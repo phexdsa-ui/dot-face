@@ -36,6 +36,13 @@ jobs:
           rm -rf .git
           touch .nojekyll
 
+      # The build shown under the name on the start page (version.js).
+      - name: Stamp the version
+        run: |
+          printf "export const VERSION = { build: %s, sha: '%s', at: '%s' };\n" \
+            "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > version.js
+          cat version.js
+
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3

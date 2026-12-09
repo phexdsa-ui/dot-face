@@ -23,8 +23,9 @@
          background: #000d; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
          border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
   #nav::-webkit-scrollbar { display: none; }
-  #nav .brand { font-weight: 700; color: var(--fg); text-decoration: none; margin-right: 6px; letter-spacing: 0.02em; }
-  #nav .brand i { color: var(--accent); font-style: normal; }
+  #nav .brand { display: flex; flex-direction: column; line-height: 1.1; font-weight: 700; color: var(--fg);
+                text-decoration: none; margin-right: 6px; letter-spacing: 0.02em; }
+  #nav .brand small { font: 400 10px/1.2 ui-monospace, monospace; color: var(--dim); letter-spacing: 0; }
   #nav a.tab { color: var(--dim); text-decoration: none; font-size: 14px; padding: 6px 9px; border-radius: 6px; }
   #nav a.tab.here { color: var(--fg); background: #0d1a2a; }
   #nav .page { display: none; align-items: center; gap: 6px; margin-left: auto; }
@@ -117,7 +118,7 @@
            opacity: 0; pointer-events: none; z-index: -1; }
 </style>
 <nav id="nav">
-  <a class="brand" href="#top">dot<i>·</i>face</a>
+  <a class="brand" href="#top"><span>Pointella</span><small id="version" title="The site's build: Pages build number, commit, when it was published">local copy</small></a>
   <a class="tab" href="#top" data-section="top">Start</a>
   <a class="tab" href="#news-section" data-section="news-section">News</a>
   <a class="tab" href="#visuals" data-section="visuals">Visuals</a>
@@ -157,6 +158,14 @@
 <script type="module">
 import { TESTS, GROUPS, NEWEST } from './tests.js';
 import { FEATURED, NEWS, NEWS_SHOWN, REPO } from './home.js';
+// The build under the name, so a new one is easy to spot (stamped by the Pages
+// workflow). Fetched fresh each time: a cached copy would show an old build.
+import(`./version.js?t=${Date.now()}`).then(({ VERSION }) => {
+  if (!VERSION) return;
+  const at = new Date(VERSION.at);
+  const when = Number.isNaN(at.getTime()) ? '' : ` · ${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  document.getElementById('version').textContent = `v${VERSION.build} · ${VERSION.sha}${when}`;
+}).catch(() => {});
 
 const $ = (id) => document.getElementById(id);
 const lists = $('lists');
