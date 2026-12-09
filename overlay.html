@@ -80,7 +80,7 @@
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
                   discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
-                  Android.gameTexts(game), gameSay(text, enter) (game mode › Say)
+                  Android.gameTexts(game), gameSay(text, enter), gameSayIn(game, text, enter), gameTeach(game, label), gameTaught(game) (game mode › Say)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
@@ -789,9 +789,12 @@ const RINGS = {
   ]),
   gameSay: () => [
     ...(says.texts ?? []).map((t) => ({ icon: '💬', label: gameShort(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])),
-      act: () => app.gameSay(t, says.enter !== false) })),
+      act: () => (app.gameSayIn ? app.gameSayIn(tools.game?.pkg ?? '', t, says.enter !== false) : app.gameSay(t, says.enter !== false)) })),
     ...(!(says.texts ?? []).length ? [{ icon: '🤷', label: 'No texts', act: () => app?.discordSetup?.(tools.game?.pkg ?? '', tools.game?.label ?? '') }] : []),
     { icon: '🛠️', label: 'Edit', act: () => app?.discordSetup?.(tools.game?.pkg ?? '', tools.game?.label ?? '') },
+    // Teach the taps around the typing once per game: what opens the chat box, and Send.
+    ...(app?.gameTeach ? [{ icon: '📍', label: () => (app.gameTaught?.(tools.game?.pkg ?? '') ? 'Taps ✓' : 'Taps'),
+      act: () => app.gameTeach(tools.game?.pkg ?? '', tools.game?.label ?? 'the game') }] : []),
     back,
   ],
   you: () => [

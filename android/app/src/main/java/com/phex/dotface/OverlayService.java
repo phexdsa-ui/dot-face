@@ -1064,6 +1064,16 @@ public class OverlayService extends Service {
         @JavascriptInterface public void gameSay(String text, boolean enter) {
             main.post(() -> { closeMenu(); tools.say(text == null ? "" : text, enter); });
         }
+        /** Say in that game: with its taps around the typing (ChatTeach), if taught. */
+        @JavascriptInterface public void gameSayIn(String game, String text, boolean enter) {
+            main.post(() -> { closeMenu(); tools.say(text == null ? "" : text, enter, game == null ? "" : game); });
+        }
+        /** Say › Taps: teach where the chat box opens and where Send is, for that game. */
+        @JavascriptInterface public void gameTeach(String game, String label) {
+            main.post(() -> { closeMenu(); main.postDelayed(() -> ChatTeach.show(OverlayService.this, game == null ? "" : game, label == null ? "" : label), 400); });
+        }
+        /** Has that game's chat been taught (Say › Taps)? */
+        @JavascriptInterface public boolean gameTaught(String game) { return !new Prefs(OverlayService.this).chatTaps(game == null ? "" : game).isEmpty(); }
         /** Settings › Update: the newest build from the repo's "app" release (Updater). */
         @JavascriptInterface public void update() {
             main.post(() -> { closeMenu(); Updater.run(OverlayService.this); });

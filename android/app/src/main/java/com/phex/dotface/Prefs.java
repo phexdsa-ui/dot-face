@@ -100,6 +100,9 @@ final class Prefs {
     String gameTexts(String game) { return p.getString(k("gameTexts", game), GAME_TEXTS); }
     void gameTexts(String game, String lines) { p.edit().putString(k("gameTexts", game), lines).apply(); }
     /** Say in game: press Enter after the text (sends it in most chats). */
+    /** Game mode › Say › Taps (ChatTeach): JSON {"before": [[x, y]...], "after": [[x, y]]}, "" = none. */
+    String chatTaps(String game) { return p.getString(k("chatTaps", game), ""); }
+    void chatTaps(String game, String json) { p.edit().putString(k("chatTaps", game), json).apply(); }
     boolean gameEnter(String game) { return p.getBoolean(k("gameEnter", game), true); }
     void gameEnter(String game, boolean on) { p.edit().putBoolean(k("gameEnter", game), on).apply(); }
 

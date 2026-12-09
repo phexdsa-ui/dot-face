@@ -89,5 +89,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     // Tools › Switch account: ADB shell commands through Shizuku (no root).
     implementation("dev.rikka.shizuku:api:13.1.5")
+    // JVM unit tests for plain Java logic (src/test, run by the workflow).
+    testImplementation("junit:junit:4.13.2")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }

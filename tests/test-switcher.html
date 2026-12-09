@@ -6,7 +6,8 @@
 <!--
   The floater's 🔀 Switcher (src/app/tools.js in overlay.html) played with
   simulated touches, with a fake window.Android that answers like the app
-  (GameTools.java) and writes down every call: the account buttons and their
+  (GameTools.java) and writes down every call: Say's chat taps (📍 Taps,
+  said in the picked game), the account buttons and their
   pages, a tap restarts the game as that account, a long press moves an
   account to page 1 or back (kept), sliding off a button does nothing, the
   picked game is kept between starts, Shizuku not ready asks for setup.
@@ -58,6 +59,14 @@ function fakeApp(getFrame, state = 'ready') {
     toolsRestart: note('toolsRestart'),
     toolsRestartAs: note('toolsRestartAs'),
     toolsSwitch: note('toolsSwitch'),
+    // Game mode › Say: two texts; the chat's taps taught or not (taught).
+    taught: false,
+    gameTexts: note('gameTexts', JSON.stringify({ texts: ['gg', 'omw'], enter: true })),
+    gameSay: note('gameSay'),
+    gameSayIn: note('gameSayIn'),
+    gameTeach: (...a) => { calls.push(['gameTeach', ...a]); },
+    gameTaught(...a) { calls.push(['gameTaught', ...a]); return this.taught; },
+    discordSetup: note('discordSetup'),
   };
 }
 
@@ -200,6 +209,32 @@ try {
   check('an account tap without Shizuku asks for setup, restarts nothing',
     app.called('toolsSetup').length === 1 && app.called('toolsRestartAs').length === 0, JSON.stringify(app.calls.slice(-3)));
   frame.remove();
+
+  // ======================= Game mode › Say: taps around the typing =======================
+  section('Say in game: the chat taps');
+  localStorage.setItem('dotface:tools:game', JSON.stringify({ pkg: 'com.example.game', label: 'Example' }));
+  localStorage.setItem('dotface:tools:mode', '1');
+  ({ frame, app, f } = await appFloater());
+  await f.open();
+  check('game mode: the menu opens on the game\'s ring with Say', f.labels().includes('Say'), f.labels().join(', '));
+  await f.press('Say');
+  check('Say: the texts, Edit and 📍 Taps', ['gg', 'omw', 'Edit', 'Taps'].every((l) => f.labels().includes(l)), f.labels().join(', '));
+  await f.press('Taps');
+  const teach = app.called('gameTeach');
+  check('📍 Taps asks the app to teach that game\'s chat taps', teach.length === 1 && teach[0][1] === 'com.example.game' && teach[0][2] === 'Example', JSON.stringify(teach));
+  check('... and the menu closes (the teaching layer needs the screen)', await until(() => !f.has('menu'), 1500));
+  app.taught = true;
+  await f.open();
+  await f.press('Say');
+  check('once taught the button says Taps ✓', f.labels().includes('Taps ✓'), f.labels().join(', '));
+  await f.press('omw');
+  const said = app.called('gameSayIn');
+  check('a text is said in that game (so its taps are used)', said.length === 1 && said[0][1] === 'com.example.game' && said[0][2] === 'omw' && said[0][3] === true, JSON.stringify(said));
+  check('... not through the old call without the game', app.called('gameSay').length === 0);
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+  localStorage.removeItem('dotface:tools:mode');
+  localStorage.removeItem('dotface:tools:game');
 
   // ======================= Setup's feature switches =======================
   section('feature sets switched off in Setup (?off=)');

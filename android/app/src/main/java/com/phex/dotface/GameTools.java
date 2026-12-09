@@ -564,9 +564,22 @@ final class GameTools {
      * clipboard and the Paste key. Enter after it if asked. The floater never
      * takes the keyboard, so the box the player tapped keeps it.
      */
-    void say(String text, boolean enter) {
+    void say(String text, boolean enter) { say(text, enter, ""); }
+
+    /** Says it in that game's chat: its taps (ChatTeach) open the chat box and send. */
+    void say(String text, boolean enter, String game) {
         if (text.isEmpty()) return;
-        boolean plain = text.matches("[\\x20-\\x7E]+");
+        boolean plain = ChatSay.plain(text);
+        int[][] before = new int[0][], after = new int[0][];
+        String taps = game == null || game.isEmpty() ? "" : prefs.chatTaps(game);
+        if (!taps.isEmpty()) {
+            try {
+                JSONObject o = new JSONObject(taps);
+                before = points(o.optJSONArray("before"));
+                after = points(o.optJSONArray("after"));
+            } catch (JSONException e) { Log.w(TAG, "chat taps", e); }
+        }
+        final int[][] b = before, a = after;
         if (!plain) {
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Pointella", text));
@@ -574,15 +587,20 @@ final class GameTools {
         work.execute(() -> {
             try {
                 Thread.sleep(350); // the menu folds away first
-                String cmd = plain ? "input text " + shellQuote(text.replace("%", "\\%").replace(" ", "%s"))
-                        : "input keyevent 279"; // KEYCODE_PASTE
-                String[] r = run(cmd + (enter ? " && sleep 0.15 && input keyevent 66" : ""));
+                String[] r = run(ChatSay.command(text, b, a, enter));
                 if (!"0".equals(r[0].trim())) throw new IOException("The game did not take it (" + r[0].trim() + ")");
                 status("said", "");
             } catch (Exception e) {
                 fail(e);
             }
         });
+    }
+
+    private static int[][] points(JSONArray a) throws JSONException {
+        if (a == null) return new int[0][];
+        int[][] out = new int[a.length()][];
+        for (int i = 0; i < a.length(); i++) out[i] = new int[] { a.getJSONArray(i).getInt(0), a.getJSONArray(i).getInt(1) };
+        return out;
     }
 
     private static String shellQuote(String s) { return "'" + s.replace("'", "'\\''") + "'"; }

@@ -72,6 +72,9 @@ jobs:
           rm -rf spleeter.tar.bz2 sherpa-onnx-spleeter-2stems-int8
           ls -la
 
+      - name: Unit tests (plain Java logic, no phone)
+        run: gradle -p android testDebugUnitTest --no-daemon
+
       - name: Build APK
         run: gradle -p android assembleDebug --no-daemon
 
