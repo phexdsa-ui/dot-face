@@ -78,8 +78,7 @@ final class Updater {
 
     /** The versionCode of the "app" release, from its notes. */
     private static long latest() throws IOException {
-        HttpURLConnection c = open(RELEASE);
-        c.setRequestProperty("Accept", "application/vnd.github+json");
+        HttpURLConnection c = open(RELEASE, "application/vnd.github+json");
         String json;
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -94,12 +93,14 @@ final class Updater {
         return Long.parseLong(m.group(1));
     }
 
-    private static HttpURLConnection open(String url) throws IOException {
+    /** Connected, headers set first (they can't be set once it is connected). */
+    private static HttpURLConnection open(String url, String accept) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
         c.setInstanceFollowRedirects(true);
         c.setRequestProperty("User-Agent", "Pointella-updater");
+        if (accept != null) c.setRequestProperty("Accept", accept);
         if (c.getResponseCode() / 100 != 2) throw new IOException("HTTP " + c.getResponseCode());
         return c;
     }
@@ -112,7 +113,7 @@ final class Updater {
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         int id = pi.createSession(params);
         try (PackageInstaller.Session session = pi.openSession(id)) {
-            HttpURLConnection c = open(APK);
+            HttpURLConnection c = open(APK, null);
             try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("pointella.apk", 0, c.getContentLengthLong())) {
                 byte[] buf = new byte[64 * 1024];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
