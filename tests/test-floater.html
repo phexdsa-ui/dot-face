@@ -95,8 +95,8 @@ function fakeApp(getFrame) {
   return app;
 }
 
-const MAIN = ['You', 'Mood', 'Action', 'Look', 'Games', 'Singer', 'Music'];
-const APP_ONLY = ['Switcher', 'Settings', 'Close'];
+const MAIN = ['You', 'Mood', 'Action', 'Look', 'Games', 'Singer', 'Music', 'Settings'];
+const APP_ONLY = ['Switcher', 'Close'];
 const MOODS = ['Happy', 'Wow', 'Sad', 'Angry', 'Scared', 'Yuck', 'Calm'];
 const GAMES = ['Pool', 'Memory', 'Catch', 'Sculpt', 'Copy me', 'Sing-off', 'Herd Guard'];
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
@@ -117,8 +117,8 @@ try {
   check('a long press on the face opens the menu', f.has('menu'));
   await until(() => f.has('open'), 2000);
   await wait(700);
-  check('main ring: You, Mood, Action, Look, Games, Singer, Music', same(f.labels(), MAIN), f.labels().join(', '));
-  check('no app-only buttons (Switcher, Settings, Close)', !APP_ONLY.some((l) => f.labels().includes(l)));
+  check('main ring: You, Mood, Action, Look, Games, Singer, Music, Settings', same(f.labels(), MAIN), f.labels().join(', '));
+  check('no app-only buttons (Switcher, Close)', !APP_ONLY.some((l) => f.labels().includes(l)));
 
   await f.press('Mood');
   check('Mood opens its ring: seven moods and Back', same(f.labels(), [...MOODS, 'Back']), f.labels().join(', '));
@@ -130,6 +130,19 @@ try {
 
   await f.press('Back');
   check('Back returns to the main ring', same(f.labels(), MAIN) && f.small().length === 0, f.labels().join(', '));
+
+  // Settings in a browser: only the monitor (ui/perf-hud.js) and its report.
+  await f.press('Settings');
+  check('Settings in a browser: Monitor, Report, Back', same(f.labels(), ['Monitor', 'Report', 'Back']), f.labels().join(', '));
+  await f.press('Monitor');
+  await wait(1200);
+  const hud = f.doc().querySelector('.perf-hud');
+  check('Monitor shows the readout on the face', !!hud && /fps/.test(hud.textContent), hud?.textContent.split('\n')[0]);
+  check('... and names the busiest plugins', /dots|renderer|expression|impact|camview/.test(hud?.textContent ?? ''), hud?.textContent.split('\n')[2]);
+  check('... the button now says Monitor off', f.labels().includes('Monitor off'));
+  await f.press('Monitor off');
+  check('Monitor off: readout gone', !f.doc().querySelector('.perf-hud'));
+  await f.press('Back');
 
   await f.press('Mood');
   await f.press('Happy');
@@ -204,7 +217,7 @@ try {
 
   await f.open();
   await f.press('Settings');
-  check('Settings: Update, Setup, Back', same(f.labels(), ['Update', 'Setup', 'Back']), f.labels().join(', '));
+  check('Settings: Update, Setup, Monitor, Report, Back', same(f.labels(), ['Update', 'Setup', 'Monitor', 'Report', 'Back']), f.labels().join(', '));
   await f.press('Update');
   check('Update asks the app to update', app.called('update').length === 1);
   check('... and the menu closes', !f.has('menu'));

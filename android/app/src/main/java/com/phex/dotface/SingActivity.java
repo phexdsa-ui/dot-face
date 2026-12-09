@@ -330,6 +330,8 @@ public class SingActivity extends Activity {
 
     /** What the page may ask of the app (window.AndroidSing; see src/app/android.js). */
     private class Bridge {
+        /** The monitor (ui/perf-hud.js): the app's CPU, memory, battery and thermal numbers (PerfStats). */
+        @JavascriptInterface public String perfStats() { return PerfStats.json(SingActivity.this); }
         /** The phone's songs for the library, or "ask". */
         @JavascriptInterface public String songs() { return songsJson(); }
         /** Asks Android for the music permission; the page hears 'android-songs' after. */

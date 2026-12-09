@@ -52,6 +52,7 @@ import { inSingerApp, useBundledMediaPipe, routeSaves, saveThroughApp } from '..
 import { createLibrary } from '../src/audio/library.js';
 import { createLibraryPanel } from '../ui/library-panel.js';
 import { createSpeechBubble } from '../ui/speech-bubble.js';
+import { createMonitor } from '../ui/perf-hud.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -197,6 +198,10 @@ core.use(faces, { keep: inSingerApp }); // the built-in face (neutral, male, fem
 core.use(colors);
 core.use(renderer.system);
 core.use(backdrop, { canvas });
+// The monitor (ui/perf-hud.js): on with ?perf, or while it is on in the floater
+// (Settings › Monitor; the app's pages share it). 💾 on the readout saves the report.
+createMonitor({ core, app: appBridge, gl: renderer.gl, saveButton: true,
+                info: () => ({ View: 'singer', Dots: core.ctx.dots?.count }) });
 // View small: the preview goes below the hot row (8 px gap), not under it.
 const smallPreview = { top: 'calc(max(8px, env(safe-area-inset-top)) + 60px)' };
 core.use(camview, { canvas, mode: 'mask', small: smallPreview });

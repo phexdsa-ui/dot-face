@@ -257,6 +257,8 @@ final class SingerOverlay {
 
     /** What the page may ask (window.AndroidSing, as in SingActivity; no saving here). */
     private class Bridge {
+        /** The monitor (ui/perf-hud.js): the app's CPU, memory, battery and thermal numbers (PerfStats). */
+        @JavascriptInterface public String perfStats() { return PerfStats.json(context); }
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
         /** Full screen in the page: the singer moves to its own screen (SingActivity). */
         @JavascriptInterface public void fullScreen() {

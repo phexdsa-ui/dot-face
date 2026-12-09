@@ -36,7 +36,9 @@
   Switcher (app only, the game switcher, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
   floater and taps that account in Play Games' list; Restart leaves the pick to you),
-  Settings (app only: Update fetches and installs the newest build, Setup opens the settings screen)
+  Settings (Update fetches and installs the newest build, Setup opens the settings screen, both app only;
+  Monitor shows fps, frame time, the busiest plugins, memory and the app's CPU on the face, ui/perf-hud.js;
+  Report saves the monitor's numbers as pointella-perf-<time>.txt in Downloads)
   and Close (app only; Close must be held). A group opens its own
   ring around the main one, which moves a layer in; Back is always at the
   bottom of the outer ring.
@@ -46,6 +48,7 @@
     ?surface=0.5  darkness of the face surface, 0 (none) to 1
     ?scheme=blue  dot colours: blue, amber, green, rose, white (else the last one picked in the menu)
     ?idle=0       no looking around and no mood drift
+    ?perf         the monitor on from the start (Settings › Monitor)
     ?off=a,b      feature sets left out of the menu (the app's Setup): you, moods, action, look, games, singer, music, switcher
 
   Talking to the app (android/.../OverlayService.java):
@@ -65,6 +68,7 @@
                   Android.game(name), Android.gameOver(), Android.savePicture(name, base64Png),
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
+                  Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
@@ -156,6 +160,7 @@ import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
 import { createTools } from './src/app/tools.js';
+import { createMonitor } from './ui/perf-hud.js';
 
 const q = new URLSearchParams(location.search);
 const num = (key, fallback, min, max) => {
@@ -199,6 +204,17 @@ core.use(lipsync);
 core.use(facetrack);
 core.use(person, { keep: true }); // your face stays for the next start
 core.use(faces, { keep: true }); // so does the built-in face picked (face/faces.js)
+
+// Settings › Monitor: fps, frame time per plugin, memory, the app's CPU (ui/perf-hud.js).
+// Stays on between starts until switched off; Report saves it all to Downloads.
+const monitor = createMonitor({
+  core, app, gl: renderer.gl,
+  info: () => ({
+    Dots: count, Scheme: dots.scheme, Face: state.person ? 'person' : state.face,
+    Doing: Object.entries(state).filter(([, v]) => v === true).map(([k]) => k).join(', ') || 'idle',
+    Game: game ? gameName : 'none', Camera: state.me ? 'on' : 'off',
+  }),
+});
 
 // The app bundles MediaPipe and its model (android/app/build.gradle.kts), so
 // the camera face works offline there. A plain browser loads them from the web.
@@ -508,6 +524,7 @@ core.use({
   },
 });
 let game = null;
+let gameName = null; // for the monitor's report
 const sideAt = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] };
 const bump = (side, strength) => {
   const [u, v] = sideAt[side] ?? [0.5, 0.5];
@@ -535,6 +552,8 @@ function gameStart(name) {
   if (!make || game) return;
   root.classList.remove('menu', 'open');
   root.classList.add('game');
+  gameName = name;
+  monitor.mark(`game ${name}`);
   game = make({
     host: document.body,
     face: document.getElementById('face'),
@@ -581,6 +600,7 @@ function endGame() {
   if (!game) return;
   game.stop();
   game = null;
+  monitor.mark(`game ${gameName} over`);
   gameLayer.clear();
   tintParts(null);
   state.walkX = 0;
@@ -671,7 +691,7 @@ const RINGS = {
     { icon: '🎤', label: 'Singer', ring: 'singer', feature: 'singer' },
     { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library'), feature: 'music' }, // the singer's song Library
     { icon: '🔀', label: 'Switcher', ring: 'tools', app: true, feature: 'switcher' }, // game switcher: a game's Play Games account
-    { icon: '⚙️', label: 'Settings', ring: 'settings', app: true }, // Update, Setup
+    { icon: '⚙️', label: 'Settings', ring: 'settings' }, // Update, Setup (app only), Monitor, Report
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
   you: () => [
@@ -733,16 +753,30 @@ const RINGS = {
     { icon: '🐄', label: 'Herd Guard', act: () => startGame('herd'), keepOpen: true },
     back,
   ],
-  // Settings (app only): Update = the newest build from GitHub (Updater.java), Setup = the settings screen.
+  // Settings: Update = the newest build from GitHub (Updater.java), Setup = the settings screen
+  // (both app only); Monitor = speed readout on the face, Report = save it (ui/perf-hud.js).
   settings: [
-    { icon: '⬇️', label: 'Update', act: () => app?.update?.() },
-    { icon: '🛠️', label: 'Setup', act: () => app?.openSettings() },
+    { icon: '⬇️', label: 'Update', act: () => app?.update?.(), app: true },
+    { icon: '🛠️', label: 'Setup', act: () => app?.openSettings(), app: true },
+    { icon: '📊', label: () => (monitor.on ? 'Monitor off' : 'Monitor'), on: () => monitor.on, act: () => monitor.toggle(), stay: true },
+    { icon: '💾', label: 'Report', act: () => saveReport(), stay: true },
     back,
   ],
   // Tools (src/app/tools.js): Pick game, Restart, Switch account, Shizuku; its game picker.
   ...tools.rings,
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
+
+// Settings › Report: the monitor's numbers to Downloads (pointella-perf-....txt).
+function saveReport() {
+  if (!monitor.profiler) {
+    const say = 'Switch Monitor on and use the app a while first';
+    if (app?.toast) app.toast(say); else console.info(`[pointella] ${say}`);
+    return;
+  }
+  const where = monitor.save();
+  if (!app && where) console.info(`[pointella] report saved: ${where}`);
+}
 
 // A coin button's name: along the lower half of a circle just inside the rim,
 // upright, centred, letters smaller the longer it is. label is HTML-escaped already.
@@ -997,6 +1031,7 @@ const dotface = {
   menu(open, faceWidth) {
     menuOpen = !!open;
     closingMenu = false;
+    monitor.mark(open ? 'menu open' : 'menu closed');
     if (open) {
       const fw = faceWidth ?? Math.min(innerWidth, innerHeight / 1.25) * 0.45;
       root.style.setProperty('--fw', `${fw}px`);

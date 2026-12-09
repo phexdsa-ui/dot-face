@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="../test-errors.js"></script>
+<title>Monitor and profiler test</title>
+<style>body { background: #0a0c16; color: #cde; font: 13px system-ui, sans-serif; } pre { white-space: pre-wrap; }</style>
+<p>Checks the frame profiler (src/core/profiler.js) with a fake clock, then the monitor readout
+(ui/perf-hud.js) on a real loop with a fake Android app. The report it would save is shown below.</p>
+<pre id="out"></pre>
+<pre id="report" style="opacity:.75"></pre>
+<script type="module">
+import { createCore } from '../src/core/core.js';
+import { createConfig } from '../src/config.js';
+import { createProfiler, percentile } from '../src/core/profiler.js';
+import { createMonitor } from '../ui/perf-hud.js';
+
+const out = document.getElementById('out');
+let checks = 0;
+let failed = 0;
+const lines = [];
+function check(ok, what, detail = '') {
+  checks++;
+  if (!ok) failed++;
+  lines.push(`${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? `  (${detail})` : ''}`);
+  out.textContent = lines.join('\n');
+}
+
+// ---------- profiler with a fake clock ----------
+// Each plugin "takes" a fixed time by moving the clock on.
+let clock = 0;
+const realNow = performance.now.bind(performance);
+performance.now = () => clock; // core.js reads performance.now
+const prof = createProfiler({ now: () => clock });
+
+const core = createCore({ config: createConfig({ seed: 1 }), schema: { a: { default: 0, min: 0, max: 1 } } });
+core.use({ name: 'slow', update() { clock += 3; } });
+core.use({ name: 'quick', update() { clock += 0.5; }, render() { clock += 1; } });
+core.use({ name: 'spiky', simulate() { clock += (core.time.frame % 10 === 0 ? 12 : 0.25); } });
+core.profile(prof);
+check(core.profiler === prof, 'core.profile() sets the profiler');
+
+for (let i = 0; i < 100; i++) {
+  const start = clock;
+  core.tick(1 / 60);
+  clock = start + 20; // a frame every 20 ms
+}
+prof.other(50); // other loops: 0.5 ms a frame over 100 frames
+
+const s = prof.summary();
+check(s.frames === 100, 'counts frames', s.frames);
+check(Math.abs(s.interval50 - 20) < 1e-6, 'frame interval median is 20 ms', s.interval50);
+const slow = s.plugins.find((p) => p.name === 'slow');
+const quick = s.plugins.find((p) => p.name === 'quick');
+const spiky = s.plugins.find((p) => p.name === 'spiky');
+check(s.plugins[0].name === 'slow', 'busiest plugin first', s.plugins.map((p) => p.name).join(' > '));
+check(Math.abs(slow.avg - 3) < 1e-6, 'slow takes 3 ms a frame', slow.avg);
+check(Math.abs(quick.avg - 1.5) < 1e-6 && Math.abs(quick.phases.render.avg - 1) < 1e-6, 'quick split by phase (0.5 update + 1 render)', JSON.stringify(quick.phases));
+check(spiky.spikes === 10 && spiky.max === 12, 'spiky: 10 frames over 8 ms, worst 12', `${spiky.spikes}, ${spiky.max}`);
+const expectWork = 3 + 1.5 + (10 * 12 + 90 * 0.25) / 100;
+check(Math.abs(s.work - expectWork) < 1e-6, 'frame work = sum of the plugins', `${s.work} vs ${expectWork}`);
+check(Math.abs(s.phases.update - 3.5) < 1e-6 && Math.abs(s.phases.render - 1) < 1e-6, 'phase times', JSON.stringify(s.phases));
+check(Math.abs(s.other - 0.5) < 1e-6, 'other loops per frame', s.other);
+check(s.buckets[1] === 99, 'interval histogram (17-25 ms bucket)', s.buckets.join(','));
+
+const live = prof.live();
+check(live.top[0].name === 'slow' && Math.abs(live.top[0].ms - 3) < 1e-6, 'live(): busiest plugin and its ms', JSON.stringify(live.top[0]));
+const live2 = prof.live();
+check(live2.top.length === 0 && live2.work === 0, 'live() starts a new window each call');
+
+prof.mark('menu open');
+prof.sample({ fps: 50, heap: 30 });
+const hints = prof.hints();
+check(hints.some((h) => h.includes('"spiky"')), 'hints name the spiky plugin', hints.join(' | '));
+const text = prof.report({ Device: 'test' });
+check(text.includes('Plugins') && text.includes('slow') && text.includes('menu open') && text.includes('Device'), 'report lists plugins, marks and info');
+
+// GPU-bound: little work, long frames.
+const gpu = createProfiler({ now: () => clock });
+for (let i = 0; i < 60; i++) { gpu.begin(clock); clock += 2; gpu.end(clock); clock += 38; }
+check(gpu.hints().some((h) => h.includes('drawing')), 'hint: slow frames with little work point at drawing', gpu.hints()[0]);
+
+check(percentile([5, 1, 3], 0.5) === 3, 'percentile');
+
+core.profile(null);
+const before = prof.frames;
+core.tick(1 / 60);
+check(prof.frames === before && core.profiler === null, 'profile(null) stops it');
+performance.now = realNow;
+
+// ---------- the monitor on a real loop, with a fake app ----------
+const calls = [];
+let cpuMs = 1000;
+const fakeApp = {
+  perfStats() {
+    calls.push('perfStats');
+    cpuMs += 500;
+    return JSON.stringify({ wallMs: realNow(), cpuMs, cores: 8, threads: 42, pssKb: 180 * 1024, javaHeapKb: 8000,
+      nativeHeapKb: 40000, graphicsKb: 60000, codeKb: 30000, availMb: 2000, totalMb: 8000, lowMemory: false,
+      batteryC: 36.5, batteryPct: 80, charging: false, thermal: 1, powerSave: false, refreshHz: 60,
+      maker: 'Test', model: 'Phone', release: '15', sdk: 35, version: '0.1.1 (10001)', webview: 'com.google.android.webview 140' });
+  },
+  saveText(name, body) { calls.push(['saveText', name, body.length]); this.saved = body; return `Download/${name}`; },
+};
+const live3 = createCore({ config: createConfig({ seed: 2 }), schema: { a: { default: 0, min: 0, max: 1 } } });
+live3.use({ name: 'busy', update() { const t = realNow(); while (realNow() - t < 1) { /* 1 ms */ } } });
+live3.start();
+let otherRan = 0;
+const monitor = createMonitor({ core: live3, app: fakeApp, persist: false, info: () => ({ Dots: 1234 }) });
+monitor.set(true);
+check(!!document.querySelector('.perf-hud'), 'readout on screen');
+// Another loop (like a game) goes through the patched requestAnimationFrame.
+(function spin() { if (otherRan++ < 120) requestAnimationFrame(spin); })();
+await new Promise((r) => setTimeout(r, 2600));
+const hud = document.querySelector('.perf-hud')?.textContent ?? '';
+check(/\d+ fps/.test(hud), 'readout shows fps', hud.split('\n')[0]);
+check(hud.includes('busy'), 'readout names the busiest plugin', hud.split('\n')[2]);
+check(/cpu \d+%/.test(hud) && hud.includes('pss 180 MB'), 'readout shows the app\'s CPU and memory', hud.split('\n').pop());
+check(monitor.profiler.timeline.length >= 1 && monitor.profiler.timeline[0].pss === 180, 'timeline sample with native numbers');
+const where = monitor.save();
+check(where.startsWith('Download/pointella-perf-') && fakeApp.saved.includes('Test Phone'), 'Report goes to the app\'s Downloads', where);
+check(fakeApp.saved.includes('busy'), 'report has the plugin');
+document.getElementById('report').textContent = fakeApp.saved;
+monitor.set(false);
+live3.stop();
+check(!document.querySelector('.perf-hud') && live3.profiler === null, 'off: readout gone, core not profiled');
+
+out.textContent += `\n\n${checks} checks, ${failed ? `${failed} failed` : 'all passed'}`;
+</script>
