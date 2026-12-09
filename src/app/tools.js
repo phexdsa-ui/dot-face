@@ -91,6 +91,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
     const onFirst = sorted().indexOf(email) < ACCOUNTS;
     order = onFirst ? [...list, email] : [email, ...list];
     try { localStorage.setItem(ORDER, JSON.stringify(order)); } catch { /* private */ }
+    st.accountPage = 0; // page 1, where it went or where it left
     say(onFirst ? `${email.split('@')[0]}: moved back` : `${email.split('@')[0]}: moved to page 1`);
     relayout('tools');
   }
