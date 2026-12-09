@@ -312,8 +312,10 @@ final class GameTools {
      */
     private void pick(int id, String game, String account) {
         String want = account.toLowerCase(Locale.ROOT);
+        // The whole address: a@x.com must not match aa@x.com.
+        Pattern mine = Pattern.compile("(^|[^a-z0-9._%+-])" + Pattern.quote(want) + "($|[^a-z0-9.-])");
         long start = System.currentTimeMillis();
-        int swipes = 0, reads = 0;
+        int swipes = 0, reads = 0, opens = 0;
         boolean sawList = false;
         String last = "", seen = "";
         try {
@@ -323,8 +325,9 @@ final class GameTools {
                 if (!xml.contains("<hierarchy")) { seen = xml; Thread.sleep(250); continue; }
                 reads++;
                 seen = xml;
-                int[] hit = null, list = null;
+                int[] hit = null, list = null, shown = null;
                 boolean picker = false;
+                int emails = 0;
                 Matcher m = NODE.matcher(xml);
                 while (m.find()) {
                     String node = m.group();
@@ -333,9 +336,19 @@ final class GameTools {
                     if (list == null && node.contains("scrollable=\"true\"")
                             && !node.contains("package=\"" + ctx.getPackageName() + "\"")) list = bounds(node);
                     boolean ours = node.contains("package=\"" + ctx.getPackageName() + "\"") || node.contains("package=\"" + game + "\"");
-                    if (hit == null && !ours && text.contains(want)) hit = bounds(node);
+                    if (hit == null && !ours && mine.matcher(text).find()) hit = bounds(node);
+                    if (!ours && attr(node, "text").contains("@")) { emails++; shown = bounds(node); }
                 }
                 sawList |= picker;
+                // A dropdown (Phex's sign-in screen): one e-mail shown, the others
+                // behind it. Tap it to open the list; with several shown it is the
+                // list itself, and tapping one would pick the wrong account.
+                if (hit == null && emails == 1 && shown != null && opens < 3) {
+                    run("input tap " + (shown[0] + shown[2]) / 2 + " " + (shown[1] + shown[3]) / 2);
+                    opens++;
+                    Thread.sleep(500);
+                    continue;
+                }
                 if (hit != null) {
                     run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
                     status("done", "");
