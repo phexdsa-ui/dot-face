@@ -142,7 +142,9 @@ try {
     && look.some((l) => /^Dark \d+%$/.test(l)), look.join(', '));
   await f.press('Amber');
   check('a colour stays open and lights its button', f.has('open') && f.button('Amber')?.classList.contains('lit'));
-  check('the colour is kept for next time', localStorage.getItem('dotface-overlay-scheme') === 'amber');
+  const keptScheme = await until(() => f.win().localStorage.getItem('dotface-overlay-scheme') === 'amber', 1500);
+  check('the colour is kept for next time', keptScheme,
+    `the page kept "${f.win().localStorage.getItem('dotface-overlay-scheme')}", this page sees "${localStorage.getItem('dotface-overlay-scheme')}"`);
   check('Darkness starts at 50%', !!f.button('Dark 50%'));
   await f.press('Dark 50%');
   check('a tap on Darkness steps it to 75%', !!f.button('Dark 75%'), f.labels().join(', '));
@@ -192,10 +194,11 @@ try {
   check('opening the menu asks for Shizuku\'s state', app.called('toolsState').length === 1);
   check('Shizuku ready: it asks which app is under the floater', app.called('toolsPeek').length === 1);
 
-  await tap(f.button('Close'), { win: f.win(), hold: 150 });
+  const closeButton = f.button('Close'); // its name turns to "Hold" for a moment, so kept by reference
+  await tap(closeButton, { win: f.win(), hold: 150 });
   await wait(100);
   check('Close let go early does not quit', app.called('quit').length === 0);
-  check('... and says to hold it', /Hold/.test(f.button('Close')?.textContent ?? ''));
+  check('... and says to hold it', /Hold/.test(closeButton?.textContent ?? ''), closeButton?.textContent);
   await wait(1500); // its name comes back
   await f.press('Close', { hold: 1400 });
   check('Close held 1 s quits', app.called('quit').length === 1);
