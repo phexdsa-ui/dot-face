@@ -105,6 +105,11 @@
   #menu button.small img.ic { width: 20px; height: 20px; }
   #menu button .acc { display: block; width: 26px; height: 26px; margin: 1px auto 2px; border-radius: 50%;
                       font: bold 15px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
+  /* Button themes (item.theme). coin: big icon in the middle, the name curving
+     along the lower rim inside the button (accounts, games). */
+  #menu button.coin b { margin-top: -9px; }
+  #menu button.coin svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  #menu button.coin text { fill: currentColor; font-family: system-ui, sans-serif; paint-order: stroke; stroke: #000a; stroke-width: 2.2px; }
   #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
@@ -736,6 +741,18 @@ const RINGS = {
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
 
+// A coin button's name: along the lower half of a circle just inside the rim,
+// upright, centred, letters smaller the longer it is. label is HTML-escaped already.
+let coinIds = 0;
+function coinLabel(label, size) {
+  const r = size / 2 - 8.5, c = size / 2, id = `coin${coinIds++}`;
+  const plain = label.replace(/<[^>]*>/g, '').replace(/&[a-z]+;/g, 'x');
+  const arc = Math.PI * r * 0.95;
+  const font = Math.max(6.5, Math.min(10.5, arc / (plain.length * 0.56))); // too long even so: squeezed to fit
+  return `<svg viewBox="0 0 ${size} ${size}"><path id="${id}" fill="none" d="M ${c - r} ${c} A ${r} ${r} 0 0 0 ${c + r} ${c}"/>`
+    + `<text font-size="${font.toFixed(1)}" text-anchor="middle"${plain.length * 0.56 * font > arc ? ` textLength="${arc.toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : ''}><textPath href="#${id}" startOffset="${(Math.PI * r / 2).toFixed(1)}">${label}</textPath></text></svg>`;
+}
+
 // A round sample of a dot colour, for the Look ring.
 function swatch(name) {
   const c = config.render.schemes[name]?.color;
@@ -836,7 +853,9 @@ function layoutRing(faceWidth, name = 'main') {
       if (layer.lit && item.ring === layer.lit) b.classList.add('lit');
       b.style.setProperty('--s', `${layer.size}px`);
       const paint = () => {
-        b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : value(item.label)}`;
+        const theme = !layer.small && item.theme;
+        b.classList.toggle('coin', theme === 'coin');
+        b.innerHTML = `<b>${value(item.icon)}</b>${layer.small ? '' : theme === 'coin' ? coinLabel(value(item.label), layer.size) : value(item.label)}`;
         if (item.on) b.classList.toggle('lit', !!item.on());
       };
       paint();

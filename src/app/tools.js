@@ -33,12 +33,30 @@ const SHIZUKU = {
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const short = (s, n = 11) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// Accounts and games are 'coin' buttons (overlay.html): the whole name curves
+// along the lower rim, so it is only cut when very long.
+const coinName = (s) => esc(short(s, 24));
+// How far an account's name runs the same as another's (iglegion001, iglegion002).
+function sharedStart(email, all) {
+  const me = email.split('@')[0];
+  let p = 0;
+  for (const other of all) {
+    if (other === email) continue;
+    const o = other.split('@')[0];
+    let i = 0;
+    while (i < me.length && i < o.length && me[i] === o[i]) i++;
+    p = Math.max(p, i);
+  }
+  return p < me.length ? p : 0;
+}
 const iconOf = (app) => (app?.icon ? `<img class="ic" src="${app.icon}" alt="">` : '🎮');
-// An account's button: its first letter on a colour of its own.
-function badge(email) {
+// An account's button: a letter on a colour of its own. Look-alike accounts
+// show the first letter that tells them apart (1, 2, 3 for iglegion001…003).
+function badge(email, all = []) {
   let h = 0;
   for (const c of email) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `<i class="acc" style="background:hsl(${h},55%,42%)">${esc(email[0].toUpperCase())}</i>`;
+  const letter = email[sharedStart(email, all) >= 4 ? sharedStart(email, all) : 0];
+  return `<i class="acc" style="background:hsl(${h},55%,42%)">${esc(letter.toUpperCase())}</i>`;
 }
 
 /**
@@ -126,14 +144,14 @@ export function createTools({ app, say, react, repaint, relayout }) {
     tools: () => [
       {
         icon: () => iconOf(target()),
-        label: () => (target() ? esc(short(target().label)) : 'Pick game'),
+        label: () => (target() ? coinName(target().label) : 'Pick game'), theme: 'coin',
         on: () => !!st.picked,
         ring: 'toolGames', act: loadGames,
       },
       // One tap: restart the game as that account.
       // Hold one to move it between page 1 and the rest.
       ...sorted().slice(st.accountPage * ACCOUNTS, st.accountPage * ACCOUNTS + ACCOUNTS).map((email) => ({
-        icon: badge(email), label: esc(short(email.split('@')[0])), on: () => st.lastAccount === email,
+        icon: badge(email, st.accounts), label: coinName(email.split('@')[0]), theme: 'coin', on: () => st.lastAccount === email,
         act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
         long: () => move(email),
       })),
@@ -153,7 +171,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
       const shown = st.games.slice(st.page * PAGE, st.page * PAGE + PAGE);
       return [
         ...shown.map((g) => ({
-          icon: iconOf(g), label: esc(short(g.label)), on: () => st.picked?.pkg === g.pkg,
+          icon: iconOf(g), label: coinName(g.label), theme: 'coin', on: () => st.picked?.pkg === g.pkg,
           // Picked stays picked (also after a restart of the app); the lit one again unpicks it.
           act: () => {
             st.picked = st.picked?.pkg === g.pkg ? null : g;
