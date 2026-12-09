@@ -107,6 +107,20 @@
   #lists li a:hover { color: var(--accent); }
   #lists li .file { color: var(--dim); font: 12px monospace; margin-left: 6px; }
   #lists li .about { grid-column: 1; color: var(--dim); font-size: 13px; }
+  /* The page Run all is on now. */
+  #lists li.running { background: #0b2238; box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+  #lists li.running .result { color: var(--accent); }
+  /* The full summary after Run all. */
+  #report { display: none; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+            background: #050b14; font-size: 13px; }
+  #report.shown { display: block; }
+  #report h4 { margin: 0 0 6px; font-size: 15px; }
+  #report ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  #report li { padding: 4px 0; border-top: 1px solid var(--line); }
+  #report li a { color: var(--fg); font-weight: 600; text-decoration: none; }
+  #report li pre { margin: 2px 0 0; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
+  #report li.bad pre { color: var(--bad); }
+  #report li.info pre { color: var(--info); }
   #lists li .result { grid-column: 1 / -1; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
   #lists li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 4px 10px; font-size: 13px; }
   .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
@@ -151,6 +165,7 @@
       <button id="runAll">Run all</button>
       <span id="summary"></span>
     </div>
+    <div id="report"></div>
     <div id="lists"></div>
   </section>
 </main>
@@ -426,6 +441,7 @@ function judge({ box, out }, finished) {
 }
 
 async function runOne(file, { limit = TESTS.find((t) => t.file === file)?.limit ?? 20000 } = {}) {
+  for (const li of rows.get(file) ?? []) li.classList.add('running');
   for (const li of rows.get(file) ?? []) {
     const el = li.querySelector('.result');
     el.className = 'result';
@@ -463,6 +479,7 @@ async function runOne(file, { limit = TESTS.find((t) => t.file === file)?.limit 
   results[file] = { ...verdict, at: Date.now() };
   localStorage.setItem('dotface-tests', JSON.stringify(results));
   showResult(file);
+  for (const li of rows.get(file) ?? []) li.classList.remove('running');
   frame.contentWindow.location.replace('about:blank');
   updateSummary();
   return verdict;
@@ -484,15 +501,44 @@ function updateSummary() {
     : `${rows.size} pages`;
 }
 
+// Run all: every page again from a clean slate (the old results go first),
+// the one running now marked and kept in view, then a full summary.
+const report = $('report');
+const titleFor = (file) => TESTS.find((t) => t.file === file)?.title ?? file;
+function showReport(files, seconds, stopped) {
+  const by = (kind) => files.filter((f) => results[f]?.kind === kind);
+  const bad = by('bad'), info = by('info'), ok = by('ok');
+  const item = (f, kind) => `<li class="${kind}"><a href="#" data-file="${f}">${titleFor(f)}</a> <span class="file">${f}</span>`
+    + `<pre>${(results[f]?.text ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</pre></li>`;
+  report.innerHTML = `<h4>${stopped ? 'Stopped' : bad.length ? `${bad.length} of ${files.length} pages failing` : `All ${files.length} pages ran, none failing`}</h4>`
+    + `<span class="ok">${ok.length} passed</span> · <span class="bad">${bad.length} failing</span> · `
+    + `<span class="info">${info.length} to look at</span> · ${Math.round(seconds)} s · ${new Date().toLocaleTimeString()}`
+    + (bad.length ? `<ul>${bad.map((f) => item(f, 'bad')).join('')}</ul>` : '')
+    + (info.length ? `<ul>${info.map((f) => item(f, 'info')).join('')}</ul>` : '');
+  report.classList.add('shown');
+  for (const a of report.querySelectorAll('a[data-file]')) {
+    a.onclick = (e) => { e.preventDefault(); rows.get(a.dataset.file)?.at(-1)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  }
+}
+
 runAllButton.onclick = async () => {
   runAllButton.disabled = true;
   const files = [...rows.keys()];
+  for (const f of files) { delete results[f]; showResult(f); }
+  localStorage.setItem('dotface-tests', JSON.stringify(results));
+  report.classList.remove('shown');
+  updateSummary();
+  const t0 = performance.now();
   for (let i = 0; i < files.length; i++) {
     runAllButton.textContent = `Running ${i + 1} of ${files.length}`;
+    // Keep the page being run in view, in its group (its last row).
+    rows.get(files[i])?.at(-1)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     await runOne(files[i]);
   }
   runAllButton.textContent = 'Run all';
   runAllButton.disabled = false;
+  showReport(files, (performance.now() - t0) / 1000, false);
+  report.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 };
 
 // ---------- visual cards and lists ----------
