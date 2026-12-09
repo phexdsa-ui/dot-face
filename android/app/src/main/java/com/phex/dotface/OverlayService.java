@@ -805,6 +805,30 @@ public class OverlayService extends Service {
         }
     };
 
+    /** Writes a text file to the phone's Downloads (the monitor's report). */
+    private String saveTextFile(String name, String text) throws IOException {
+        String safe = (name == null || name.isEmpty() ? "pointella.txt" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safe);
+            v.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
+            android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) throw new IOException("Downloads is not available");
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("Downloads is not available");
+                out.write(bytes);
+            }
+            return "Download/" + safe;
+        }
+        // Before Android 10, without asking for storage: the app's own Downloads folder.
+        java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+        if (dir == null) throw new IOException("no storage");
+        java.io.File f = new java.io.File(dir, safe);
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) { out.write(bytes); }
+        return f.getAbsolutePath();
+    }
+
     /** Writes a PNG to the phone's Pictures/Pointella (gallery apps find it there). */
     private String savePng(String name, byte[] png) throws IOException {
         String safe = (name == null || name.isEmpty() ? "dotface.png" : name).replaceAll("[\\\\/:*?\"<>|]", "_");
@@ -846,6 +870,19 @@ public class OverlayService extends Service {
             try {
                 String where = savePng(name, android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
                 main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_SHORT).show());
+                return where;
+            } catch (IOException | RuntimeException e) {
+                main.post(() -> Toast.makeText(OverlayService.this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                return "";
+            }
+        }
+        /** Settings › Monitor: the app's CPU, memory, battery and thermal numbers, as JSON (PerfStats). */
+        @JavascriptInterface public String perfStats() { return PerfStats.json(OverlayService.this); }
+        /** A text file (the monitor's report) into Downloads. Says where, or "". */
+        @JavascriptInterface public String saveText(String name, String text) {
+            try {
+                String where = saveTextFile(name, text == null ? "" : text);
+                main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_LONG).show());
                 return where;
             } catch (IOException | RuntimeException e) {
                 main.post(() -> Toast.makeText(OverlayService.this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());

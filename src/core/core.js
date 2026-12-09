@@ -39,6 +39,8 @@ export function createCore({ config = {}, seed, schema } = {}) {
   let running = false;
   let handle = 0;
   let last = 0;
+  let prof = null;    // profiler (src/core/profiler.js) while monitoring, else null
+  const clock = () => performance.now();
 
   function rebuild() {
     hooks = {};
@@ -130,15 +132,18 @@ export function createCore({ config = {}, seed, schema } = {}) {
 
   function run(phase, a, b) {
     const list = hooks[phase]; // local reference stays valid if rebuild() runs
+    const p = prof;
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       if (!e.enabled) continue;
+      const t0 = p ? clock() : 0;
       try {
         if (phase === 'params') e.plugin.params(e.layer.values, a);
         else e.plugin[phase](a, b);
       } catch (err) {
         fail(e, phase, err);
       }
+      if (p) p.plugin(e.name, phase, clock() - t0);
     }
   }
 
@@ -148,6 +153,23 @@ export function createCore({ config = {}, seed, schema } = {}) {
     time.now += dt;
     time.frame++;
 
+    const p = prof;
+    if (p) {
+      // Same steps, with the time of each phase (and of each plugin, in run()).
+      let t = clock();
+      p.begin(t);
+      const lap = (name) => { const n = clock(); p.phase(name, n - t); t = n; };
+      run('update', dt); lap('update');
+      run('params', dt); lap('params');
+      layers.resolve(); lap('layers');
+      if (ctx.dots) run('forces', ctx.dots, dt);
+      lap('forces');
+      run('simulate', dt); lap('simulate');
+      run('render', dt); lap('render');
+      run('afterRender', dt); lap('afterRender');
+      p.end(t);
+      return;
+    }
     run('update', dt);
     run('params', dt);
     layers.resolve();
@@ -155,6 +177,13 @@ export function createCore({ config = {}, seed, schema } = {}) {
     run('simulate', dt);
     run('render', dt);
     run('afterRender', dt);
+  }
+
+  // profile(profiler) times every phase and plugin of each frame;
+  // profile(null) stops it. See src/core/profiler.js.
+  function profile(p) {
+    prof = p ?? null;
+    return api;
   }
 
   function frame(t) {
@@ -205,7 +234,8 @@ export function createCore({ config = {}, seed, schema } = {}) {
     ctx, events, layers, rng, time,
     use, remove, enable, provide,
     has: (name) => find(name) !== null,
-    start, stop, tick, dispose,
+    start, stop, tick, dispose, profile,
+    get profiler() { return prof; },
     get running() { return running; },
   };
   return api;
