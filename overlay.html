@@ -35,7 +35,10 @@
   from the cows in their pen; a full meter lets the herd stampede, games/herd-guard.js),
   Switcher (app only, the game switcher, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
-  floater and taps that account in Play Games' list; Restart leaves the pick to you),
+  floater and taps that account in Play Games' list; Restart leaves the pick to you; ✏️ Which marks the
+  accounts a game uses; 🎯 Game mode: the menu opens on that game's ring instead: the game, its Accounts,
+  Restart, Discord with the game's own webhook and posts, ⌨️ Say (texts pasted into the game's chat via
+  Shizuku), Setup, ☰ Full menu, ⏏️ Leave, Close),
   Discord (app only, src/app/discord.js: from Discord's own notifications, once notification access is on:
   the voice notification's buttons (Mute, Deafen, Leave...) and a call's Answer / Decline; new messages
   peek on the face, Messages answers them with quick replies or a typed one; Posts sends fixed posts like
@@ -75,8 +78,9 @@
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
-                  Android.discordState(), discordPress(key, i), discordReply(key, text), discordType(key, title),
-                  discordOpen(key), discordDismiss(key), discordPost(text), discordSetup() (Discord, src/app/discord.js)
+                  Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
+                  discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
+                  Android.gameTexts(game), gameSay(text, enter) (game mode › Say)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
@@ -363,6 +367,7 @@ const tools = createTools({
     else if (step === 'account' || step === 'starting') setFace('joy', 0.4, 6);
     else if (step === 'done') setFace('joy', 1, 4);
     else if (step === 'error') setFace('sadness', 0.8, 4);
+    else if (step === 'said') setFace('joy', 0.6, 2);
   },
   repaint: () => painters.forEach((p) => p()),
   // The ring got more or fewer buttons: lay it out again if it is the one open.
@@ -397,6 +402,7 @@ const discord = createDiscord({
   },
   repaint: () => painters.forEach((p) => p()),
   relayout: () => { if (menuOpen && ringName.startsWith('discord')) layoutRing(ringFace, ringName); },
+  game: () => (tools.mode ? tools.game : null), // game mode: that game's webhook and posts
 });
 discord.refresh(); // the voice badge from the start
 
@@ -730,10 +736,9 @@ const FILTERS = {
   ai: { icon: '🤖', label: 'AI', next: 'both' },
   both: { icon: '🎛️', label: 'AI + filter', next: 'light' },
 };
-const RINGS = {
-  // Groups; each opens its own circle around the main one, which moves a
-  // layer in (layersOf below).
-  main: [
+// The full main ring: groups; each opens its own circle around the main one,
+// which moves a layer in (layersOf below).
+const FULL = [
     { icon: '🙋', label: 'You', ring: 'you', feature: 'you' },
     { icon: '🎭', label: 'Mood', ring: 'moods', feature: 'moods' },
     { icon: '🎬', label: 'Action', ring: 'action', feature: 'action' },
@@ -746,6 +751,48 @@ const RINGS = {
     { icon: '💬', label: 'Discord', ring: 'discord', app: true, feature: 'discord' }, // voice buttons, messages, quick posts
     { icon: '⚙️', label: 'Settings', ring: 'settings' }, // Update, Setup (app only), Monitor, Report
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
+];
+
+// ---------- game mode ----------
+// Switcher › 🎯 Game mode (Phex): the menu focuses on one game. Holding the
+// face opens that game's ring: the game (tap: pick another), its accounts,
+// Restart, Discord with the game's own webhook and posts, Say in game (texts
+// pasted into its chat box), its Setup, the full menu, Leave, Close.
+const gameShort = (s) => { const t = String(s ?? ''); return t.length > 12 ? `${t.slice(0, 11)}…` : t; };
+const gameRing = () => {
+  const g = tools.game;
+  const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  return [
+    { icon: () => (g?.icon ? `<img class="ic" src="${g.icon}" alt="">` : '🎯'), label: esc(gameShort(g?.label)),
+      theme: 'coin', on: () => true, ring: 'toolGames', act: tools.loadGames },
+    { icon: '👤', label: 'Accounts', ring: 'tools' },
+    { icon: '🔄', label: 'Restart', act: tools.restart },
+    { icon: '💬', label: 'Discord', ring: 'discord', feature: 'discord' },
+    { icon: '⌨️', label: 'Say', ring: 'gameSay', act: loadSays },
+    { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
+    { icon: '☰', label: 'Full menu', act: () => { state.full = true; }, ring: 'main', again: true },
+    { icon: '⏏️', label: 'Leave', act: () => { tools.setMode(false); say(`Game mode off`); }, ring: 'main', again: true },
+    { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true },
+  ];
+};
+// Say in game: the game's texts (its Setup), each pasted into the game's chat box.
+let says = { texts: [], enter: true };
+function loadSays() {
+  try { says = JSON.parse(app.gameTexts(tools.game?.pkg ?? '')); } catch { says = { texts: [], enter: true }; }
+}
+
+const RINGS = {
+  // Game mode on: the game's ring instead (☰ Full menu shows this one until the menu closes).
+  main: () => (tools.mode && !state.full ? gameRing() : [
+    ...(tools.mode ? [{ icon: '🎯', label: gameShort(tools.game?.label).replace(/[&<>"]/g, ''), act: () => { state.full = false; }, ring: 'main', again: true }] : []),
+    ...FULL,
+  ]),
+  gameSay: () => [
+    ...(says.texts ?? []).map((t) => ({ icon: '💬', label: gameShort(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])),
+      act: () => app.gameSay(t, says.enter !== false) })),
+    ...(!(says.texts ?? []).length ? [{ icon: '🤷', label: 'No texts', act: () => app?.discordSetup?.(tools.game?.pkg ?? '', tools.game?.label ?? '') }] : []),
+    { icon: '🛠️', label: 'Edit', act: () => app?.discordSetup?.(tools.game?.pkg ?? '', tools.game?.label ?? '') },
+    back,
   ],
   you: () => [
     { icon: () => (state.me ? '📷' : '🤳'), label: () => (state.me ? 'Not me' : 'Me'), act: () => me(!state.me) },
@@ -904,7 +951,7 @@ let ringName = 'main'; // the outer ring now open
 // Every ring but main: main moves a layer in (small, icons only, the open
 // group lit) and the group pops out around it. Games get bigger circles.
 // A sub-ring lights its group in the main ring.
-const GROUP = { toolGames: 'tools', discordMsgs: 'discord', discordMsg: 'discord', discordPosts: 'discord' };
+const GROUP = { toolGames: 'tools', toolPickAccounts: 'tools', discordMsgs: 'discord', discordMsg: 'discord', discordPosts: 'discord' };
 const layersOf = (name) => (name === 'main'
   ? [{ ring: 'main', scale: 1, size: 58 }]
   : [{ ring: 'main', scale: 0.62, size: 34, small: true, lit: GROUP[name] ?? name },
@@ -1105,6 +1152,7 @@ const dotface = {
       else showRing();
     } else {
       root.classList.remove('menu', 'open');
+      state.full = false; // game mode: the next menu opens on the game's ring again
     }
   },
   closing() { clearTimeout(openTimer); root.classList.remove('open'); },

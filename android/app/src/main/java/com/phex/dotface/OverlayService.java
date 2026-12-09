@@ -135,20 +135,23 @@ public class OverlayService extends Service {
         // Discord's notifications changed (a message came, the voice buttons changed): tell the page.
         DiscordListener.watch(peek -> main.post(() -> {
             if (web == null) return;
-            String msg = "{\"state\":" + discordState() + ",\"peek\":" + (peek == null ? "null" : peek.toString()) + "}";
+            String msg = "{\"state\":" + discordState(discordGame) + ",\"peek\":" + (peek == null ? "null" : peek.toString()) + "}";
             web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord(" + msg + ")", null);
         }));
     }
 
+    /** The game in game mode (its own webhook and posts), "" for none: the page says with discordState. */
+    private volatile String discordGame = "";
+
     /** DiscordListener.state plus the quick posts and replies from Setup, for src/app/discord.js. */
-    private String discordState() {
+    private String discordState(String game) {
         try {
             Prefs prefs = new Prefs(this); // also before onStartCommand
             org.json.JSONObject o = new org.json.JSONObject(DiscordListener.state(this));
-            o.put("posts", DiscordPost.parse(prefs.discordPosts()));
+            o.put("posts", DiscordPost.parse(prefs.postsFor(game)));
             org.json.JSONArray replies = new org.json.JSONArray();
             for (String r : prefs.discordReplies().split("\n")) if (!r.trim().isEmpty()) replies.put(r.trim());
-            o.put("replies", replies).put("webhook", DiscordPost.valid(prefs.discordWebhook()))
+            o.put("replies", replies).put("webhook", DiscordPost.valid(prefs.webhookFor(game)))
                     .put("peekOn", prefs.discordPeek());
             return o.toString();
         } catch (org.json.JSONException e) {
@@ -1001,7 +1004,11 @@ public class OverlayService extends Service {
         @JavascriptInterface public void toolsRestartAs(String pkg, String account) { tools.restart(pkg, account); }
         @JavascriptInterface public void toolsSwitch(String pkg) { tools.switchAccount(pkg); }
         // Discord (DiscordListener: its notifications; DiscordPost: quick posts through a webhook).
-        @JavascriptInterface public String discordState() { return OverlayService.this.discordState(); }
+        /** game: the package in game mode ("" = none): its own webhook and posts if it has them. */
+        @JavascriptInterface public String discordState(String game) {
+            discordGame = game == null ? "" : game;
+            return OverlayService.this.discordState(discordGame);
+        }
         /** Presses a button of a Discord notification (voice: Mute, Disconnect...; call: Accept...). */
         @JavascriptInterface public void discordPress(String key, int index) {
             discordToast(DiscordListener.press(OverlayService.this, key, index));
@@ -1017,29 +1024,45 @@ public class OverlayService extends Service {
             main.post(() -> { closeMenu(); discordToast(DiscordListener.open(OverlayService.this, key)); });
         }
         /** A box to type in: an answer to that message, or (key "") a post through the webhook. */
-        @JavascriptInterface public void discordType(String key, String title) {
+        @JavascriptInterface public void discordType(String key, String title, String game) {
             main.post(() -> {
                 Intent i = new Intent(OverlayService.this, DiscordActivity.Type.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
                 if (key != null && !key.isEmpty()) i.putExtra(DiscordActivity.Type.EXTRA_KEY, key);
                 if (title != null && !title.isEmpty()) i.putExtra(DiscordActivity.Type.EXTRA_TITLE, title);
+                if (game != null && !game.isEmpty()) i.putExtra(DiscordActivity.Type.EXTRA_GAME, game);
                 closeMenu();
                 startActivity(i);
             });
         }
         /** Sends a fixed post through the channel's webhook; the page hears back via dotface.discord({posted}). */
-        @JavascriptInterface public void discordPost(String text) {
-            main.post(() -> DiscordPost.send(new Prefs(OverlayService.this).discordWebhook(), text == null ? "" : text, err -> {
+        @JavascriptInterface public void discordPost(String text, String game) {
+            main.post(() -> DiscordPost.send(new Prefs(OverlayService.this).webhookFor(game), text == null ? "" : text, err -> {
                 Toast.makeText(OverlayService.this, err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show();
                 if (web != null) web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord({posted:"
                         + err.isEmpty() + "})", null);
             }));
         }
-        @JavascriptInterface public void discordSetup() {
+        /** Discord's Setup; with a game (game mode) that game's Say texts, webhook and posts first. */
+        @JavascriptInterface public void discordSetup(String game, String label) {
             main.post(() -> {
                 closeMenu();
-                startActivity(new Intent(OverlayService.this, DiscordActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent i = new Intent(OverlayService.this, DiscordActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (game != null && !game.isEmpty()) i.putExtra(DiscordActivity.EXTRA_GAME, game).putExtra(DiscordActivity.EXTRA_LABEL, label);
+                startActivity(i);
             });
+        }
+        // Game mode › Say in game: a text pasted into the game's chat box (GameTools, Shizuku).
+        /** {texts: [...], enter} for that game. */
+        @JavascriptInterface public String gameTexts(String game) {
+            Prefs p = new Prefs(OverlayService.this);
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (String t : p.gameTexts(game == null ? "" : game).split("\n")) if (!t.trim().isEmpty()) a.put(t.trim());
+            try { return new org.json.JSONObject().put("texts", a).put("enter", p.gameEnter(game == null ? "" : game)).toString(); }
+            catch (org.json.JSONException e) { return "{\"texts\":[]}"; }
+        }
+        @JavascriptInterface public void gameSay(String text, boolean enter) {
+            main.post(() -> { closeMenu(); tools.say(text == null ? "" : text, enter); });
         }
         /** Settings › Update: the newest build from the repo's "app" release (Updater). */
         @JavascriptInterface public void update() {

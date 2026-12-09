@@ -108,6 +108,8 @@ function fakeApp(getFrame) {
     discordDismiss: note('discordDismiss'),
     discordPost: note('discordPost'),
     discordSetup: note('discordSetup'),
+    gameTexts: note('gameTexts', JSON.stringify({ texts: ['gg', 'need heal'], enter: true })),
+    gameSay: note('gameSay'),
   };
   return app;
 }
@@ -212,7 +214,7 @@ try {
 
   // ======================= as in the Android app =======================
   section('as in the app (fake window.Android)');
-  for (const k of ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts']) localStorage.removeItem(k);
+  for (const k of ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts', 'dotface:tools:gameAccounts', 'dotface:tools:mode']) localStorage.removeItem(k);
   let appFrame = null;
   const app = fakeApp(() => appFrame);
   appFrame = await openOverlay({ app, parent: holder });
@@ -352,12 +354,54 @@ try {
   const posts = f.labels();
   check('Posts: Call to arms, 5 min, Write, Back', ['Call to arms', '5 min', 'Write', 'Back'].every((l) => posts.includes(l)), posts.join(', '));
   await f.press('Call to arms');
-  check('Call to arms posts its text', JSON.stringify(app.called('discordPost').at(-1)) === '["discordPost","@everyone call to arms!"]');
+  check('Call to arms posts its text', JSON.stringify(app.called('discordPost').at(-1)) === '["discordPost","@everyone call to arms!",""]');
   await f.open();
   await f.press('Discord');
   await f.press('Posts');
   await f.press('Write');
-  check('Write opens the typing box for a post', JSON.stringify(app.called('discordType').at(-1)) === '["discordType","","Post to the channel"]');
+  check('Write opens the typing box for a post', JSON.stringify(app.called('discordType').at(-1)) === '["discordType","","Post to the channel",""]');
+
+  // Game mode: Switcher › 🎯 Game mode; the menu then opens on the game's ring.
+  await f.open();
+  f.win().dotface.tools(top);
+  await f.press('Switcher');
+  await f.press('Game mode');
+  const gm = f.labels();
+  check('Game mode: the game, Accounts, Restart, Discord, Say, Setup, Full menu, Leave, Close',
+    ['Example', 'Accounts', 'Restart', 'Discord', 'Say', 'Setup', 'Full menu', 'Leave', 'Close'].every((l) => gm.includes(l)), gm.join(', '));
+  check('... kept for next time', localStorage.getItem('dotface:tools:mode') === '1');
+  f.win().dotface.menu(false);
+  await wait(200);
+  await f.open();
+  check('the next menu opens on the game\'s ring', f.labels().includes('Say') && !f.labels().includes('Mood'), f.labels().join(', '));
+  await f.press('Accounts');
+  await f.press('Which');
+  check('✏️ Which: every account, all lit at first', ['alpha', 'beta'].every((l) => f.button(l)?.classList.contains('lit')), f.labels().join(', '));
+  await f.press('beta');
+  check('... a tap takes beta out of this game', !f.button('beta')?.classList.contains('lit'));
+  await f.press('Back');
+  check('the game\'s Accounts ring shows only its accounts', f.labels().includes('alpha') && !f.labels().includes('beta'), f.labels().join(', '));
+  await f.press('Back');
+  await f.press('Say');
+  check('Say: the game\'s texts and Edit', ['gg', 'need heal', 'Edit', 'Back'].every((l) => f.labels().includes(l)), f.labels().join(', '));
+  await f.press('need heal');
+  check('a text is said in the game, with Enter', JSON.stringify(app.called('gameSay').at(-1)) === '["gameSay","need heal",true]');
+  await f.open();
+  await f.press('Discord');
+  check('Discord in game mode asks for the game\'s own posts', JSON.stringify(app.called('discordState').at(-1)) === '["discordState","com.example.game"]');
+  await f.press('Posts');
+  await f.press('Call to arms');
+  check('a post goes through the game\'s webhook', JSON.stringify(app.called('discordPost').at(-1)) === '["discordPost","@everyone call to arms!","com.example.game"]');
+  await f.open();
+  await f.press('Setup');
+  check('Setup opens the game\'s setup', JSON.stringify(app.called('discordSetup').at(-1)) === '["discordSetup","com.example.game","Example"]');
+  await f.open();
+  await f.press('Full menu');
+  check('Full menu: every group and the game to go back', ['Mood', 'Games', 'Switcher', 'Example'].every((l) => f.labels().includes(l)), f.labels().join(', '));
+  await f.press('Example');
+  check('... the game goes back to the game\'s ring', f.labels().includes('Say'), f.labels().join(', '));
+  await f.press('Leave');
+  check('Leave: game mode off, the full menu again', f.labels().includes('Mood') && !f.labels().includes('Say') && localStorage.getItem('dotface:tools:mode') === '0', f.labels().join(', '));
   await f.open();
 
   await f.press('Games');

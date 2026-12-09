@@ -36,3 +36,22 @@ to what your Discord version shows.
 
 Not possible this way: push-to-talk, and seeing who is talking. Those need a
 Discord bot in your server (later).
+
+# Game mode
+
+Switcher › 🎯 **Game mode** makes the menu focus on one game: the one you picked
+with 🎮, or else the one under the floater. From then on, holding the face opens
+that game's ring:
+
+- **The game**: tap it to pick another game.
+- **👤 Accounts**: only the accounts this game uses. In there, ✏️ **Which**
+  marks them: tap an account to take it out of this game or add it back.
+- **🔄 Restart**, as in the Switcher.
+- **💬 Discord**: as above, but the posts go to this game's own channel if it
+  has a webhook of its own (Setup). Otherwise they go to the main channel.
+- **⌨️ Say**: tap the game's chat box first, then a text. Pointella pastes it
+  in through Shizuku and presses Enter (switch Enter off in Setup if your game
+  sends on its own button).
+- **🛠️ Setup**: this game's Say texts, its webhook and posts, and Discord access.
+- **☰ Full menu**: every group, until the menu closes. 🎯 goes back.
+- **⏏️ Leave**: game mode off.

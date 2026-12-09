@@ -70,9 +70,10 @@ export function splitIcon(text, fallback) {
  * app: window.Android (or undefined in a browser); say(text): a toast;
  * react(what): the face answers (message, posted, error, voice);
  * peek(msg): show a new message on the face; badge(status): the voice badge
- * (null = not in voice); repaint(), relayout(name) as for the Tools ring.
+ * (null = not in voice); repaint(), relayout(name) as for the Tools ring;
+ * game(): the game in game mode ({pkg, label}) or null: its own webhook and posts.
  */
-export function createDiscord({ app, say, react, peek, badge: showBadge, repaint, relayout }) {
+export function createDiscord({ app, say, react, peek, badge: showBadge, repaint, relayout, game = () => null }) {
   const can = !!app?.discordState;
   const st = { access: false, voice: null, call: null, messages: [], posts: [], replies: [], webhook: false,
     peekOn: true, picked: null };
@@ -93,7 +94,7 @@ export function createDiscord({ app, say, react, peek, badge: showBadge, repaint
   // The menu opened: what Discord shows now.
   function refresh() {
     if (!can) return;
-    try { take(JSON.parse(app.discordState())); } catch { /* keep what we had */ }
+    try { take(JSON.parse(app.discordState(game()?.pkg ?? ''))); } catch { /* keep what we had */ }
   }
 
   function receive(msg) {
@@ -108,7 +109,8 @@ export function createDiscord({ app, say, react, peek, badge: showBadge, repaint
   const back = (ring) => ({ icon: '↩', label: 'Back', ring, back: true });
   const press = (n, a) => () => { app.discordPress(n.key, a.i); react('voice'); };
   const buttonsOf = (n) => (n?.actions ?? []).map((a) => ({ ...voiceButton(a.title), act: press(n, a) }));
-  const setup = () => app.discordSetup();
+  const pkg = () => game()?.pkg ?? '';
+  const setup = () => app.discordSetup(pkg(), game()?.label ?? '');
 
   const rings = {
     discord: () => [
@@ -138,7 +140,7 @@ export function createDiscord({ app, say, react, peek, badge: showBadge, repaint
       return [
         ...(m.reply ? st.replies.map((r) => ({ ...splitIcon(esc(short(r, 14)), '💬'),
           act: () => { app.discordReply(m.key, r); react('posted'); } })) : []),
-        ...(m.reply ? [{ icon: '✍️', label: 'Type', act: () => app.discordType(m.key, `Answer ${m.from}`) }] : []),
+        ...(m.reply ? [{ icon: '✍️', label: 'Type', act: () => app.discordType(m.key, `Answer ${m.from}`, '') }] : []),
         { icon: '👀', label: 'Open', act: () => app.discordOpen(m.key) },
         { icon: '🗑️', label: 'Clear', act: () => { app.discordDismiss(m.key); st.messages = st.messages.filter((x) => x !== m); st.picked = null; }, ring: 'discordMsgs' },
         back('discordMsgs'),
@@ -148,8 +150,8 @@ export function createDiscord({ app, say, react, peek, badge: showBadge, repaint
     discordPosts: () => [
       ...(!st.webhook ? [{ icon: '🛠️', label: 'Set webhook', act: setup }] : []),
       ...st.posts.map((p) => ({ ...splitIcon(esc(short(p.label, 16)), '📣'),
-        act: () => (st.webhook ? app.discordPost(p.text) : setup()) })),
-      { icon: '✍️', label: 'Write', act: () => (st.webhook ? app.discordType('', 'Post to the channel') : setup()) },
+        act: () => (st.webhook ? app.discordPost(p.text, pkg()) : setup()) })),
+      { icon: '✍️', label: 'Write', act: () => (st.webhook ? app.discordType('', 'Post to the channel', pkg()) : setup()) },
       back('discord'),
     ],
   };

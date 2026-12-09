@@ -79,6 +79,30 @@ final class Prefs {
     String discordReplies() { return p.getString("discordReplies", DISCORD_REPLIES); }
     void discordReplies(String lines) { p.edit().putString("discordReplies", lines).apply(); }
 
+    // Game mode (overlay.html): a game's own Discord webhook and posts ("" = the main ones above),
+    // and its "Say in game" texts.
+    private static String k(String key, String game) { return key + "." + game; }
+    String discordWebhook(String game) { return p.getString(k("discordWebhook", game), ""); }
+    void discordWebhook(String game, String url) { p.edit().putString(k("discordWebhook", game), url.trim()).apply(); }
+    String discordPosts(String game) { return p.getString(k("discordPosts", game), ""); }
+    void discordPosts(String game, String lines) { p.edit().putString(k("discordPosts", game), lines).apply(); }
+    /** The webhook and posts a game uses: its own if set, else the main ones. */
+    String webhookFor(String game) {
+        String own = game == null || game.isEmpty() ? "" : discordWebhook(game);
+        return own.isEmpty() ? discordWebhook() : own;
+    }
+    String postsFor(String game) {
+        String own = game == null || game.isEmpty() ? "" : discordPosts(game);
+        return own.trim().isEmpty() ? discordPosts() : own;
+    }
+    /** Say in game: texts pasted into the game's chat, one per line. */
+    static final String GAME_TEXTS = "gg\nwait for me\nneed help\ngo go go\nbrb";
+    String gameTexts(String game) { return p.getString(k("gameTexts", game), GAME_TEXTS); }
+    void gameTexts(String game, String lines) { p.edit().putString(k("gameTexts", game), lines).apply(); }
+    /** Say in game: press Enter after the text (sends it in most chats). */
+    boolean gameEnter(String game) { return p.getBoolean(k("gameEnter", game), true); }
+    void gameEnter(String game, boolean on) { p.edit().putBoolean(k("gameEnter", game), on).apply(); }
+
     /** Discord: messages peek on the face as they come. */
     boolean discordPeek() { return p.getBoolean("discordPeek", true); }
     void discordPeek(boolean on) { p.edit().putBoolean("discordPeek", on).apply(); }

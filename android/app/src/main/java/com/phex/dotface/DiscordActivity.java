@@ -23,6 +23,10 @@ import android.widget.Toast;
  * the channel webhook and the quick posts and replies. Saved as typed.
  */
 public class DiscordActivity extends Activity {
+    /** Game mode: set up this game (package) instead: Say in game, its own webhook and posts. */
+    static final String EXTRA_GAME = "game";
+    static final String EXTRA_LABEL = "label";
+
     private Prefs prefs;
     private TextView access;
     private Button accessButton;
@@ -35,7 +39,39 @@ public class DiscordActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(24), dp(32), dp(24), dp(32));
 
-        col.addView(text("Discord", 26));
+        String game = getIntent().getStringExtra(EXTRA_GAME);
+        String label = getIntent().getStringExtra(EXTRA_LABEL);
+        boolean forGame = game != null && !game.isEmpty();
+        if (forGame) {
+            // Game mode: this game's own things first.
+            col.addView(text("🎯 " + (label == null || label.isEmpty() ? game : label), 26));
+            col.addView(pad(text("Game mode: what the menu offers for this game. Discord access is further down.", 15), 8, 12));
+            col.addView(pad(text("Say in game", 18), 12, 4));
+            col.addView(text("One per line. Tap the game's chat box first, then pick one in ⌨️ Say: Pointella pastes "
+                    + "it in (needs Shizuku, like the Switcher).", 13));
+            EditText says = field(prefs.gameTexts(game), "", true);
+            says.addTextChangedListener(saver(v -> prefs.gameTexts(game, v)));
+            col.addView(says);
+            android.widget.Switch enter = new android.widget.Switch(this);
+            enter.setText("Press Enter after it (sends it in most chats)");
+            enter.setTextColor(Color.rgb(205, 221, 238));
+            enter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            enter.setPadding(0, dp(10), 0, dp(10));
+            enter.setChecked(prefs.gameEnter(game));
+            enter.setOnCheckedChangeListener((b, on) -> prefs.gameEnter(game, on));
+            col.addView(enter);
+            col.addView(pad(text("This game's Discord channel", 18), 20, 4));
+            col.addView(text("Its own webhook and posts. Left empty, the main ones below are used.", 13));
+            EditText gh = field(prefs.discordWebhook(game), "https://discord.com/api/webhooks/… (empty = main)", false);
+            gh.addTextChangedListener(saver(v -> prefs.discordWebhook(game, v)));
+            col.addView(gh);
+            EditText gp = field(prefs.discordPosts(game), "📣 Raid | @everyone raid now! (empty = main)", true);
+            gp.addTextChangedListener(saver(v -> prefs.discordPosts(game, v)));
+            col.addView(gp);
+            col.addView(pad(text("Discord", 26), 28, 0));
+        } else {
+            col.addView(text("Discord", 26));
+        }
         col.addView(pad(text("Discord has no remote control for its app, so Pointella uses Discord's own "
                 + "notifications: new messages peek on the face and you can answer them, and the buttons of "
                 + "Discord's voice notification (mute, leave, ...) are in the menu. Quick posts go to one "
@@ -74,7 +110,7 @@ public class DiscordActivity extends Activity {
         col.addView(hook);
         Button test = new Button(this);
         test.setText("Send a test post");
-        test.setOnClickListener(v -> DiscordPost.send(prefs.discordWebhook(), "Pointella is set up 👋",
+        test.setOnClickListener(v -> DiscordPost.send(prefs.webhookFor(game), "Pointella is set up 👋",
                 err -> toast(err.isEmpty() ? "Posted: look in the channel" : err)));
         col.addView(test);
 
@@ -162,6 +198,7 @@ public class DiscordActivity extends Activity {
     public static class Type extends Activity {
         static final String EXTRA_KEY = "key";
         static final String EXTRA_TITLE = "title";
+        static final String EXTRA_GAME = "game"; // a post: that game's webhook (game mode)
 
         @Override
         protected void onCreate(Bundle saved) {
@@ -195,7 +232,7 @@ public class DiscordActivity extends Activity {
                 Toast.makeText(this, err.isEmpty() ? "Sent" : err, Toast.LENGTH_SHORT).show();
                 finish();
             } else {
-                DiscordPost.send(new Prefs(this).discordWebhook(), text, err ->
+                DiscordPost.send(new Prefs(this).webhookFor(getIntent().getStringExtra(EXTRA_GAME)), text, err ->
                         Toast.makeText(getApplicationContext(), err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show());
                 finish();
             }
