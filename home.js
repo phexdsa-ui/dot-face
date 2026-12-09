@@ -32,6 +32,13 @@ export const FEATURED = [
   },
   {
     kind: 'page',
+    title: 'Mini games',
+    about: 'Catch, Memory, Sculpt, Copy me, Sing-off, Pool and Herd Guard, each with its own page and leaderboard.',
+    file: 'games/index.html',
+    card: 'thumbs/games.jpg',
+  },
+  {
+    kind: 'page',
     title: 'Sing along',
     about: 'Your face drives the head, the song drives the mouth. Throw it around too.',
     file: 'tests/test-sing.html',
@@ -43,6 +50,7 @@ export const NEWS_SHOWN = 6;
 
 export const NEWS = [
   // ---- newest first: add new entries here ----
+  { date: '2026-12-09', text: 'Mini games in the browser: a games hub with every game on its own page, and its best score.', page: 'games/index.html' },
   { date: '2026-12-08', text: 'More faces: pick Neutral, Male, Female, Elder or your own face in the floater\'s You ring and the singer\'s You sheet.', page: 'tests/test-faces.html' },
   { date: '2026-12-08', text: 'A demo video on the start page: the singer and the floating face on a phone.' },
   { date: '2026-12-08', text: 'Listen along: the floating face sings with what other apps play, like Spotify. Pick a light filter, an AI filter or both to take the voice out of the song.' },

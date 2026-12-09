@@ -65,8 +65,11 @@
                   Android.singerOverlay(), Android.singerLibrary() (Music),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools)
   In a plain browser the page does all of it itself.
+  ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
+                 dark page, the game starts at once, ✕ goes back to the games hub.
 -->
 <style>
+  html.standalone, html.standalone body { background: radial-gradient(circle at 50% 35%, #1d2140, #0a0c16 70%); }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
                touch-action: none; user-select: none; -webkit-user-select: none;
                -webkit-tap-highlight-color: transparent; }
@@ -134,6 +137,7 @@ import { createHerdGuard } from './games/herd-guard.js';
 import { createDotSculpt } from './games/dot-sculpt.js';
 import { createCopyMe } from './games/copy-me.js';
 import { createSingOff } from './games/sing-off.js';
+import { GAME_LIST } from './games/list.js';
 import { SAMPLES } from './media/samples.js';
 import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
@@ -147,6 +151,8 @@ const num = (key, fallback, min, max) => {
 const count = Math.round(num('dots', 20000, 1000, 200000));
 const surface = num('surface', 0.5, 0, 1);
 const idle = q.get('idle') !== '0';
+// A game page of its own (games/<name>.html): only in a plain browser.
+const standalone = !globalThis.Android && q.has('game') ? q.get('game') : null;
 const app = globalThis.Android; // the overlay app's bridge, if this runs in it
 const root = document.documentElement;
 
@@ -565,6 +571,7 @@ function endGame() {
   tintParts(null);
   state.walkX = 0;
   root.classList.remove('game');
+  if (standalone) { location.href = new URL('games/index.html', location.href).href; return; } // back to the hub
   if (app) {
     root.classList.add('menu'); // the face back in the middle while the window shrinks
     closingMenu = false;
@@ -965,4 +972,10 @@ canvas.addEventListener('pointerup', (e) => {
 addEventListener('pointerup', (e) => { if (downOn === e.target && e.target !== canvas && !guide.active && !game) closeMenu(); });
 
 core.start();
+if (standalone) {
+  root.classList.add('standalone');
+  const listed = GAME_LIST.find((g) => g.name === standalone);
+  if (listed) document.title = `${listed.title} · Pointella`;
+  setTimeout(() => dotface.gameStart(standalone), 600); // the face settles first
+}
 </script>
