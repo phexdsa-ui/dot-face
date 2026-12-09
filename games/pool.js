@@ -1,9 +1,8 @@
 // Pool for the floating face (overlay.html): the table is the whole screen,
 // see-through, and the dot face is the cue ball. Pull back from the face (or
 // drag anywhere on the table, like a slingshot) and let go to shoot. Pocket every ball to win. The face feels every bump.
-// The power scaler at the bottom (×1 to ×4) multiplies the pull, so a short
-// pull is a hard shot too: for a cue ball close to the border, where there is
-// no room to pull back far.
+// A face against the rail is shot by dragging anywhere there is room (the
+// drag is the pull), so there is no power bar (Phex dropped it).
 //
 // 👤/👥 switches between one player and two players on one phone (simple
 // 8-ball): the first ball potted gives that player solids (1-7) or stripes
@@ -13,6 +12,18 @@
 //
 //   const game = createPool({ host, face, events });
 //   game.stop();
+//   game.state()   what is on the table, for the test page (tests/test-pool.html)
+//
+// Landscape: the table's long side runs across the screen, so the rack, the
+// side pockets and the face's spot turn with it. Turning the phone keeps
+// every ball where it was on the glass: positions are kept as fractions of
+// the phone's own (natural) frame and laid back out for the new orientation,
+// a turn of the layout and not a stretch. While the window settles (a turn
+// can come as a few resizes) the balls stand still.
+//
+// Two players: the rail glows in the colour of the player whose turn it is,
+// a small tag under the face says who (P1 blue, P2 orange) and which group,
+// and a large name fades in and out in the middle when the turn passes.
 //
 // host:   element the game fills (it adds its own canvas and buttons)
 // face:   the element holding the dot face; the game moves it with the cue
@@ -28,7 +39,37 @@ const COLORS = ['#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a'
   '#f5c400', '#1f5fd6', '#d62a2a', '#6b2bb5', '#f07a12', '#1a8a3a', '#8a1c1c'];
 const STRIPES = [false, false, false, false, false, false, false, false, true, true, true, true, true, true, true];
 
-export function createPool({ host, face, events = {} }) {
+// The player colours: the rail glow, the tag under the face, the turn flash.
+export const PLAYER_COLORS = ['#4aa3ff', '#ff9a55'];
+
+// The screen's rotation (0, 90, 180, 270), or null when the browser does not say.
+const screenAngle = () => {
+  const a = globalThis.screen?.orientation?.angle ?? globalThis.orientation;
+  return typeof a === 'number' ? ((a % 360) + 360) % 360 : null;
+};
+
+// A point on the screen (w × h, turned by angle) as fractions u, v of the
+// phone's natural frame, and back. A turn of 90 then back gives the same point.
+export function toNatural(x, y, w, h, angle) {
+  const fx = x / w, fy = y / h;
+  switch (angle) {
+    case 90: return [1 - fy, fx];
+    case 180: return [1 - fx, 1 - fy];
+    case 270: return [fy, 1 - fx];
+    default: return [fx, fy];
+  }
+}
+export function fromNatural(u, v, w, h, angle) {
+  switch (angle) {
+    case 90: return [v * w, (1 - u) * h];
+    case 180: return [(1 - u) * w, (1 - v) * h];
+    case 270: return [(1 - v) * w, u * h];
+    default: return [u * w, v * h];
+  }
+}
+
+// opts.angle: for the test page, a stand-in for the screen's rotation.
+export function createPool({ host, face, events = {}, angle: angleOf = screenAngle }) {
   const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
   const canvas = document.createElement('canvas');
   Object.assign(canvas.style, { position: 'fixed', left: '0', top: '0', width: '100%', height: '100%', touchAction: 'none' });
@@ -71,26 +112,20 @@ export function createPool({ host, face, events = {} }) {
       }
     }, 1400); // the last ball drops first
   }
-  // The power scaler: the pull times scale, up to full power.
-  let scale = 1;
-  const scaler = document.createElement('label');
-  Object.assign(scaler.style, {
-    position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', zIndex: '5',
-    display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 14px', borderRadius: '22px',
-    background: 'rgba(8, 14, 28, 0.8)', border: '1px solid #6af8', color: '#cde', font: '14px system-ui',
-    touchAction: 'none', whiteSpace: 'nowrap',
-  });
-  const scaleText = document.createElement('span');
-  const slider = document.createElement('input');
-  Object.assign(slider, { type: 'range', min: '1', max: '4', step: '0.25', value: '1' });
-  slider.style.width = 'min(42vw, 220px)';
-  slider.setAttribute('aria-label', 'Power scaler');
-  const showScale = () => { scale = Number(slider.value); scaleText.textContent = `Power ×${scale % 1 ? scale.toFixed(2).replace(/0$/, '') : scale}`; };
-  slider.addEventListener('input', showScale);
-  for (const type of ['pointerdown', 'pointerup']) scaler.addEventListener(type, (e) => e.stopPropagation());
-  showScale();
-  scaler.append(scaleText, slider);
-  host.append(canvas, bar, scaler);
+  // The score line, top left, on a dark pill so it reads over any app.
+  const pill = {
+    position: 'fixed', zIndex: '4', pointerEvents: 'none', whiteSpace: 'nowrap',
+    padding: '3px 10px', borderRadius: '12px', font: '13px system-ui', color: '#dde8f4',
+    background: 'rgba(8, 14, 28, 0.82)', border: '1px solid rgba(110, 170, 255, 0.35)',
+  };
+  const status = document.createElement('div');
+  status.className = 'pool-status';
+  Object.assign(status.style, pill);
+  // Two players: a small tag under the face, in the colour of whose turn it is.
+  const tag = document.createElement('div');
+  tag.className = 'pool-turn';
+  Object.assign(tag.style, pill, { font: 'bold 13px system-ui', color: '#08101c', border: '0', display: 'none', transform: 'translateX(-50%)' });
+  host.append(canvas, bar, status, tag);
   const g = canvas.getContext('2d');
 
   let W = 0, H = 0, R = 10, RC = 15, POCKET = 20, RAIL = 12;
@@ -108,10 +143,31 @@ export function createPool({ host, face, events = {} }) {
   let raf = 0;
   let last = performance.now();
   let scratchAt = 0;
+  let flash = { text: '', sub: '', at: -Infinity, color: '#fff' }; // the turn passing, large in the middle
+  let angle = 0;         // the screen's rotation the balls are laid out for
+  let settle = null;     // a turn in progress: { list: balls as natural fractions, until }
+  const landscape = () => W > H;
+  // The rotation for this window: the screen's, unless it does not match the
+  // window's shape (some browsers do not say, or not in time): then a quarter
+  // turn from the portrait one.
+  function readAngle() {
+    const a = angleOf();
+    if (a !== null && (a % 180 !== 0) === landscape()) return a;
+    return landscape() ? 90 : 0;
+  }
+  // A point on the table: `along` the long side (0 far end, 1 near end, where
+  // the face starts), `across` it (0 left in portrait), plus pixels along/across.
+  function table(along, across, dAlong = 0, dAcross = 0) {
+    return landscape()
+      ? [along * W + dAlong, (1 - across) * H - dAcross]
+      : [across * W + dAcross, along * H + dAlong];
+  }
 
+  // Six pockets: the corners and the middle of the long sides.
   const pockets = () => {
     const m = RAIL;
-    return [[m, m], [W - m, m], [m, H / 2], [W - m, H / 2], [m, H - m], [W - m, H - m]];
+    const sides = landscape() ? [[W / 2, m], [W / 2, H - m]] : [[m, H / 2], [W - m, H / 2]];
+    return [[m, m], [W - m, m], ...sides, [m, H - m], [W - m, H - m]];
   };
 
   function size() {
@@ -131,20 +187,25 @@ export function createPool({ host, face, events = {} }) {
     scratches = 0;
     kit.closeScreen();
     turn = 0; groups = [null, null]; winner = -1; shot = null; note = '';
-    // A triangle of 15 in the top third, the 8 (black) in the middle.
+    angle = readAngle(); settle = null; aim = null;
+    if (players === 2) showTurn('');
+    else flash.at = -Infinity;
+    // A triangle of 15 a third down the long side, the 8 (black) in the middle,
+    // its tip towards the face.
     const order = [0, 9, 1, 10, 7, 2, 11, 3, 12, 4, 13, 5, 14, 6, 8];
-    const top = H * 0.33;
     let k = 0;
     for (let row = 0; row < 5; row++) {
       for (let i = 0; i <= row; i++) {
         const n = order[k++];
+        const [x, y] = table(0.33, 0.5, -row * R * 1.75, (i - row / 2) * R * 2.02);
         balls.push({
-          x: W / 2 + (i - row / 2) * R * 2.02, y: top - row * R * 1.75, vx: 0, vy: 0, r: R,
+          x, y, vx: 0, vy: 0, r: R,
           color: COLORS[n], stripe: STRIPES[n], n: n + 1, sunk: false, fade: 1,
         });
       }
     }
-    cue = { x: W / 2, y: H * 0.72, vx: 0, vy: 0, r: RC, cue: true, sunk: false, fade: 1 };
+    const [cx, cy] = table(0.72, 0.5);
+    cue = { x: cx, y: cy, vx: 0, vy: 0, r: RC, cue: true, sunk: false, fade: 1 };
     balls.push(cue);
     placeFace();
   }
@@ -271,10 +332,15 @@ export function createPool({ host, face, events = {} }) {
       groups[other] = groups[me] === 'solids' ? 'stripes' : 'solids';
     }
     const mine = groups[me] ? own.filter((n) => groupOf(n) === groups[me]).length : own.length;
-    if (scratch) { note = `Face in the pocket: ${name(other)}'s turn`; turn = other; return; }
+    if (scratch) { note = 'Face in the pocket'; turn = other; showTurn(note); return; }
     if (mine > 0) { note = `${name(me)} again`; return; }
     note = `${name(me)} potted none of theirs`;
     turn = other;
+    showTurn(note);
+  }
+  // The turn passes: the next player's name, large, fading out in the middle.
+  function showTurn(sub) {
+    flash = { text: `Player ${turn + 1}`, sub, at: performance.now(), color: PLAYER_COLORS[turn] };
   }
 
   // ---------- touch: pull back from the face, let go to shoot ----------
@@ -302,7 +368,7 @@ export function createPool({ host, face, events = {} }) {
     const off = inCancel();
     aim = null;
     if (!shoot || off) { if (off) cancelled = performance.now(); return; }
-    const power = Math.min(1, (raw * scale) / maxPull()); // the scaler: a short pull can be a hard shot
+    const power = Math.min(1, raw / maxPull());
     const pull = power * maxPull();
     const speed = power * R * 85;
     const d = Math.hypot(dx, dy);
@@ -320,9 +386,12 @@ export function createPool({ host, face, events = {} }) {
     // A see-through felt, a rail and the pockets.
     g.fillStyle = 'rgba(0, 70, 40, 0.28)';
     g.fillRect(0, 0, W, H);
-    g.strokeStyle = 'rgba(120, 220, 160, 0.5)';
-    g.lineWidth = 2;
+    const two = players === 2 && !won;
+    g.strokeStyle = two ? PLAYER_COLORS[turn] : 'rgba(120, 220, 160, 0.5)';
+    g.lineWidth = two ? 3 : 2;
+    if (two) { g.shadowColor = PLAYER_COLORS[turn]; g.shadowBlur = 12; } // the rail glows in whose turn it is
     g.strokeRect(RAIL, RAIL, W - 2 * RAIL, H - 2 * RAIL);
+    g.shadowBlur = 0;
     for (const [px, py] of pockets()) {
       g.fillStyle = 'rgba(0, 0, 0, 0.85)';
       g.beginPath(); g.arc(px, py, POCKET, 0, Math.PI * 2); g.fill();
@@ -348,7 +417,7 @@ export function createPool({ host, face, events = {} }) {
         g.beginPath(); g.arc(aim.sx, aim.sy, 6, 0, Math.PI * 2); g.moveTo(aim.sx, aim.sy); g.lineTo(aim.x, aim.y); g.stroke();
       }
       const d = Math.hypot(dx, dy) || 1;
-      const pull = Math.min(d * scale, maxPull()); // as hard as the shot will be
+      const pull = Math.min(d, maxPull()); // as hard as the shot will be
       const len = RC + pull * 2.2;
       g.setLineDash([6, 6]);
       g.strokeStyle = `rgba(255, 255, 255, ${0.4 + 0.5 * pull / maxPull()})`;
@@ -398,34 +467,59 @@ export function createPool({ host, face, events = {} }) {
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('Shot cancelled', W / 2, H * 0.55);
     }
-    g.fillStyle = 'rgba(205, 221, 238, 0.85)';
-    g.font = '14px system-ui';
-    g.textAlign = 'left'; g.textBaseline = 'top';
-    const left = balls.filter((b) => !b.cue && !b.sunk).length;
-    if (players === 1) {
-      g.fillText(won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots · drag back to shoot`, RAIL + 8, RAIL + 8);
-    } else {
-      const tag = (p) => `P${p + 1}${groups[p] ? ` ${groups[p]} ${7 - leftOf(groups[p])}/7` : ''}`;
-      g.fillText(won ? `Player ${winner + 1} wins! ↺ for another` : `${tag(0)} · ${tag(1)}`, RAIL + 8, RAIL + 8);
-      if (!won) {
-        g.font = 'bold 16px system-ui';
-        g.fillStyle = turn === 0 ? 'rgba(130, 200, 255, 0.95)' : 'rgba(255, 170, 120, 0.95)';
-        g.fillText(`Player ${turn + 1}'s turn`, RAIL + 8, RAIL + 28);
-      }
-      if (note) { g.font = '13px system-ui'; g.fillStyle = 'rgba(205, 221, 238, 0.75)'; g.fillText(note, RAIL + 8, RAIL + 50); }
+    // The turn passing: large and see-through, gone after a second and a half.
+    const since = performance.now() - flash.at;
+    if (since < 1600) {
+      const a = Math.min(1, since / 200, (1600 - since) / 500);
+      g.globalAlpha = 0.85 * a;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = flash.color;
+      g.shadowColor = 'rgba(0, 0, 0, 0.8)'; g.shadowBlur = 8;
+      g.font = `bold ${Math.round(Math.min(W, H) * 0.09)}px system-ui`;
+      g.fillText(flash.text, W / 2, H * 0.45);
+      if (flash.sub) { g.font = 'bold 15px system-ui'; g.fillStyle = '#eef3fa'; g.fillText(flash.sub, W / 2, H * 0.45 + Math.min(W, H) * 0.07); }
+      g.shadowBlur = 0; g.globalAlpha = 1;
     }
+    hud();
+  }
+
+  // The score line and the turn tag (HTML, so they stay sharp and readable).
+  const groupMark = { solids: '●', stripes: '◐' };
+  function hud() {
+    const left = balls.filter((b) => !b.cue && !b.sunk).length;
+    let text;
+    if (players === 1) text = won ? `All in, ${shots} shots! ↺ for another` : `${left} left · ${shots} shots`;
+    else if (won) text = `Player ${winner + 1} wins! ↺ for another`;
+    else text = [0, 1].map((p) => `P${p + 1}${groups[p] ? ` ${groupMark[groups[p]]} ${7 - leftOf(groups[p])}/7` : ''}`).join(' · ');
+    if (status.textContent !== text) status.textContent = text;
+    status.style.left = `${RAIL + POCKET + 6}px`; status.style.top = `${RAIL + 6}px`; // right of the corner pocket
+    // Under the face (above it near the bottom), hidden while the balls roll.
+    const show = players === 2 && !won && !cue.sunk && !moving() && !shot;
+    tag.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    const label = `P${turn + 1}${groups[turn] ? ` ${groupMark[groups[turn]]} ${groups[turn]}` : ''}`;
+    if (tag.textContent !== label) tag.textContent = label;
+    tag.style.background = PLAYER_COLORS[turn];
+    const below = cue.y + RC * 1.7 + 26 < H - RAIL;
+    tag.style.left = `${cue.x}px`;
+    tag.style.top = `${below ? cue.y + RC * 1.7 : cue.y - RC * 1.7 - 22}px`;
   }
 
   function frame(now) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.033, (now - last) / 1000);
     last = now;
-    if (innerWidth !== W || innerHeight !== H) { const ox = W, oy = H; size(); rescale(ox, oy); }
-    step(dt);
+    if (innerWidth !== W || innerHeight !== H) resized(now);
+    if (settle && now > settle.until) settle = null;
+    if (!settle) step(dt);
     for (const b of balls) if (b.sunk && b.fade > 0) b.fade = Math.max(0, b.fade - dt * 2.5);
     if (cue.sunk && performance.now() > scratchAt) { // back on the table
-      Object.assign(cue, { sunk: false, fade: 1, x: W / 2, y: H * 0.72, vx: 0, vy: 0 });
-      for (const b of balls) if (!b.sunk && !b.cue && Math.hypot(b.x - cue.x, b.y - cue.y) < b.r + RC) b.y -= (b.r + RC) * 2;
+      const [x, y] = table(0.72, 0.5);
+      Object.assign(cue, { sunk: false, fade: 1, x, y, vx: 0, vy: 0 });
+      for (const b of balls) {
+        if (b.sunk || b.cue || Math.hypot(b.x - cue.x, b.y - cue.y) >= b.r + RC) continue;
+        if (landscape()) b.x -= (b.r + RC) * 2; else b.y -= (b.r + RC) * 2; // towards the far end
+      }
     }
     // Two players: once everything stands still (and the face is back), the turn is decided.
     if (shot && !moving() && !cue.sunk) { const done = shot; shot = null; judge(done); }
@@ -434,24 +528,48 @@ export function createPool({ host, face, events = {} }) {
     draw();
   }
 
-  // The window changed size (e.g. the phone turned): keep everything in place.
-  function rescale(ox, oy) {
-    if (!ox || !oy) return;
-    for (const b of balls) {
-      b.x *= W / ox; b.y *= H / oy;
+  // The window changed size (e.g. the phone turned): every ball stays where it
+  // was on the glass. The first resize keeps the balls as fractions of the
+  // phone's natural frame; every resize until the window settles lays them out
+  // again from those, so a turn that comes in steps ends the same.
+  function resized(now) {
+    if (!settle) {
+      settle = { list: balls.map((b) => {
+        const [u, v] = toNatural(b.x, b.y, W, H, angle);
+        const [u2, v2] = toNatural(b.x + b.vx, b.y + b.vy, W, H, angle);
+        return { b, u, v, du: u2 - u, dv: v2 - v };
+      }) };
+    }
+    size();
+    angle = readAngle();
+    aim = null; // a pull in the old layout points somewhere else now
+    for (const { b, u, v, du, dv } of settle.list) {
+      [b.x, b.y] = fromNatural(u, v, W, H, angle);
+      const [x2, y2] = fromNatural(u + du, v + dv, W, H, angle);
+      b.vx = x2 - b.x; b.vy = y2 - b.y;
       b.r = b.cue ? RC : R;
     }
+    settle.until = now + 400;
   }
 
   rack();
   raf = requestAnimationFrame(frame);
 
   return {
+    state: () => ({
+      W, H, angle, landscape: landscape(), settling: !!settle, players, turn, groups: [...groups], won, R, RC, RAIL,
+      balls: balls.map(({ n, x, y, r, sunk, cue: c }) => ({ n: c ? 0 : n, x, y, r, sunk })),
+      pockets: pockets(), status: status.textContent, tag: tag.style.display === 'none' ? '' : tag.textContent,
+      tagColor: tag.style.background, flash: performance.now() - flash.at < 1600 ? flash.text : '',
+    }),
+    // For the test page: the turn passes as after a missed shot.
+    pass() { turn = 1 - turn; showTurn('test'); },
     stop() {
       cancelAnimationFrame(raf);
       canvas.remove();
       bar.remove();
-      scaler.remove();
+      status.remove();
+      tag.remove();
       kit.stop();
       for (const k of ['position', 'width', 'height', 'left', 'top', 'transform', 'opacity']) face.style[k] = '';
     },

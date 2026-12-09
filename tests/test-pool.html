@@ -1,0 +1,218 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella Pool test</title>
+<!--
+  Pool (games/pool.js) in a frame that turns: the frame goes from a phone's
+  portrait size to landscape and back, as when the phone is turned.
+    1. the table in portrait and in landscape: rack along the long side,
+       inside the rails, no two balls overlapping, the side pockets on the
+       long sides, the face's spot at the near end
+    2. turning: the rack keeps its shape (a turn, not a stretch), the balls
+       stand still while the window settles, turning back puts every ball
+       back where it was; a turn that comes in steps ends the same; with the
+       screen saying 270 the layout turns the other way
+    3. two players: the tag under the face (P1 blue, P2 orange), the large
+       name when the turn passes, the score line on its own pill, no power bar
+    4. a shot in landscape with a simulated drag; stop() leaves nothing
+  The phone itself (does the WebView say its rotation in time) is checked on
+  the phone: turn it with Pool open.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; position: relative; z-index: 30; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, drag, safeCapture } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section, note } = t;
+const holder = document.getElementById('frames');
+const root = new URL('../', import.meta.url).href;
+
+// A frame with Pool in it; angle: what the frame's screen says its rotation is.
+async function openPool(width, height) {
+  const frame = document.createElement('iframe');
+  Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, border: '1px solid #345', display: 'block', margin: '8px 0' });
+  frame.srcdoc = `<!doctype html><base href="${root}"><style>html,body{margin:0;background:#123}</style><body>
+    <div id="face" style="background:#fff3"></div>
+    <script>window.caught = []; addEventListener('error', (e) => caught.push(String(e.message || e.error)));<\/script>
+    <script type="module">
+      import { createPool } from './games/pool.js';
+      window.angle = null;
+      window.startPool = () => createPool({ host: document.body, face: document.getElementById('face'), events: {}, angle: () => window.angle });
+      window.ready = true;
+    <\/script></body>`;
+  holder.append(frame);
+  await until(() => frame.contentWindow?.ready, 8000);
+  safeCapture(frame.contentWindow);
+  return frame;
+}
+const resize = async (frame, w, h) => { frame.style.width = `${w}px`; frame.style.height = `${h}px`; await wait(120); };
+const settled = (game) => until(() => !game.state().settling, 2000);
+
+const table = (s) => s.balls.filter((b) => !b.sunk);
+const pairs = (s) => { const out = []; const b = table(s); for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) out.push([b[i], b[j]]); return out; };
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const overlaps = (s) => pairs(s).filter(([a, b]) => dist(a, b) < a.r + b.r - 0.5).length;
+const outside = (s) => table(s).filter((b) => b.x - b.r < s.RAIL - 0.5 || b.x + b.r > s.W - s.RAIL + 0.5 || b.y - b.r < s.RAIL - 0.5 || b.y + b.r > s.H - s.RAIL + 0.5).length;
+const ball = (s, n) => s.balls.find((b) => b.n === n);
+const rackOnly = (s) => s.balls.filter((b) => b.n > 0);
+const spread = (s, k) => { const v = rackOnly(s).map((b) => b[k]); return Math.max(...v) - Math.min(...v); };
+// How far the rack's own shape changed: the largest change of a distance between two balls.
+const shapeChange = (a, b) => {
+  let worst = 0;
+  const ra = rackOnly(a), rb = rackOnly(b);
+  for (let i = 0; i < ra.length; i++) for (let j = i + 1; j < ra.length; j++) {
+    worst = Math.max(worst, Math.abs(dist(ra[i], ra[j]) - dist(rb[i], rb[j])));
+  }
+  return worst;
+};
+const moved = (a, b) => Math.max(...a.balls.map((x, i) => dist(x, b.balls[i])));
+
+try {
+  // ======================= 1. the table =======================
+  section('portrait: the table');
+  const frame = await openPool(360, 640);
+  const win = frame.contentWindow;
+  const game = win.startPool();
+  await wait(200);
+  let p = game.state();
+  check('portrait is not landscape', !p.landscape && p.W === 360 && p.H === 640, `${p.W}x${p.H}`);
+  check('16 balls on the table', table(p).length === 16);
+  check('no two balls overlap', overlaps(p) === 0, overlaps(p));
+  check('every ball inside the rails', outside(p) === 0, outside(p));
+  check('the face below the rack', ball(p, 0).y > Math.max(...rackOnly(p).map((b) => b.y)));
+  check('the 1 is the tip, nearest the face', rackOnly(p).every((b) => dist(b, ball(p, 0)) >= dist(ball(p, 1), ball(p, 0)) - 0.01));
+  check('side pockets on the long sides (left and right)', p.pockets.some(([x, y]) => x < 30 && Math.abs(y - 320) < 1) && p.pockets.some(([x, y]) => x > 330 && Math.abs(y - 320) < 1));
+  check('no power bar', !frame.contentDocument.querySelector('input[type=range]'));
+
+  section('landscape: a fresh rack');
+  await resize(frame, 640, 360);
+  await settled(game);
+  await tap([...frame.contentDocument.querySelectorAll('button')].find((b) => b.textContent === '↺'), { win });
+  await wait(150);
+  let l = game.state();
+  check('landscape', l.landscape && l.W === 640 && l.H === 360, `${l.W}x${l.H}`);
+  check('no two balls overlap', overlaps(l) === 0, overlaps(l));
+  check('every ball inside the rails (the rack was squeezed into the top before)', outside(l) === 0, outside(l));
+  check('the rack lies along the long side: left of the face, level with it',
+    ball(l, 0).x > Math.max(...rackOnly(l).map((b) => b.x)) && Math.abs(ball(l, 1).y - ball(l, 0).y) < 1);
+  check('the rack is in the middle of the short side', Math.abs(rackOnly(l).reduce((a, b) => a + b.y, 0) / 15 - 180) < 1);
+  check('side pockets on the long sides (top and bottom)', l.pockets.some(([x, y]) => Math.abs(x - 320) < 1 && y < 30) && l.pockets.some(([x, y]) => Math.abs(x - 320) < 1 && y > 330));
+  check('the same rack shape as in portrait (turned)', Math.abs(spread(l, 'x') - spread(p, 'y')) < 1 && Math.abs(spread(l, 'y') - spread(p, 'x')) < 1);
+
+  // ======================= 2. turning =======================
+  section('turning the phone and back (the screen does not say its rotation)');
+  await resize(frame, 360, 640);
+  await settled(game);
+  await tap([...frame.contentDocument.querySelectorAll('button')].find((b) => b.textContent === '↺'), { win });
+  await wait(150);
+  const before = game.state();
+  await resize(frame, 640, 360);
+  const during = game.state();
+  check('the balls stand still while the window settles', during.settling);
+  await wait(150);
+  check('…and have not moved meanwhile', moved(during, game.state()) < 0.01);
+  await settled(game);
+  const turned = game.state();
+  check('laid out for landscape (a quarter turn)', turned.landscape && turned.angle === 90, turned.angle);
+  check('the rack keeps its shape (it was stretched before)', shapeChange(before, turned) < 1, shapeChange(before, turned).toFixed(2));
+  check('no two balls overlap after the turn', overlaps(turned) === 0, overlaps(turned));
+  check('every ball inside the rails after the turn', outside(turned) === 0, outside(turned));
+  await wait(400);
+  check('nothing rolls off after the turn', moved(turned, game.state()) < 0.5, moved(turned, game.state()).toFixed(2));
+  await resize(frame, 360, 640);
+  await settled(game);
+  const back = game.state();
+  check('back in portrait every ball is where it was', moved(before, back) < 1, moved(before, back).toFixed(2));
+  // Five times back and forth: nothing drifts.
+  for (let i = 0; i < 5; i++) { await resize(frame, 640, 360); await resize(frame, 360, 640); }
+  await settled(game);
+  check('five turns back and forth: nothing drifts', moved(before, game.state()) < 1, moved(before, game.state()).toFixed(2));
+
+  section('a turn that comes in steps');
+  await resize(frame, 640, 360); await settled(game);
+  const direct = game.state();
+  await resize(frame, 360, 640); await settled(game);
+  await resize(frame, 640, 640);
+  await resize(frame, 640, 380);
+  await resize(frame, 640, 360);
+  await settled(game);
+  check('ends where a single turn ends', moved(direct, game.state()) < 1, moved(direct, game.state()).toFixed(2));
+  await resize(frame, 360, 640); await settled(game);
+
+  section('the screen says 270');
+  win.angle = 0;
+  await resize(frame, 360, 640); await settled(game);
+  const up = game.state();
+  win.angle = 270;
+  await resize(frame, 640, 360); await settled(game);
+  const other = game.state();
+  check('laid out for 270', other.angle === 270, other.angle);
+  check('the rack keeps its shape', shapeChange(up, other) < 1, shapeChange(up, other).toFixed(2));
+  check('turned the other way: the face left of the rack', ball(other, 0).x < Math.min(...rackOnly(other).map((b) => b.x)));
+  win.angle = 0;
+  await resize(frame, 360, 640); await settled(game);
+  check('back: every ball where it was', moved(up, game.state()) < 1, moved(up, game.state()).toFixed(2));
+  win.angle = null;
+
+  // ======================= 3. two players =======================
+  section('two players: whose turn');
+  const doc = frame.contentDocument;
+  const status = doc.querySelector('.pool-status');
+  const tagEl = doc.querySelector('.pool-turn');
+  check('one player: the score line on a dark pill', !!status && /left/.test(status.textContent) && status.style.background.includes('rgba'), status?.style.background);
+  check('one player: no turn tag', game.state().tag === '');
+  await tap([...doc.querySelectorAll('button')].find((b) => b.textContent === '👤'), { win });
+  await wait(150);
+  let s = game.state();
+  check('two players', s.players === 2);
+  check('the tag under the face says P1', s.tag === 'P1', s.tag);
+  check('in player 1\'s blue', /74, 163, 255/.test(s.tagColor), s.tagColor);
+  const tr = tagEl.getBoundingClientRect(), cueAt = ball(s, 0);
+  check('the tag is small', tr.width < 120 && tr.height < 30, `${tr.width}x${tr.height}`);
+  check('the tag sits just under the face', Math.abs(tr.left + tr.width / 2 - cueAt.x) < 2 && tr.top > cueAt.y && tr.top - cueAt.y < s.RC * 2.5, `${tr.top} vs ${cueAt.y}`);
+  check('"Player 1" shows large when the game starts', s.flash === 'Player 1', s.flash);
+  check('the score line says both players', /P1.*P2/.test(status.textContent), status.textContent);
+  game.pass();
+  await wait(100);
+  s = game.state();
+  check('the turn passes: the tag says P2', s.tag === 'P2', s.tag);
+  check('in player 2\'s orange', /255, 154, 85/.test(s.tagColor), s.tagColor);
+  check('"Player 2" shows large', s.flash === 'Player 2', s.flash);
+  await wait(1800);
+  check('…and is gone after a moment (the game shows through)', game.state().flash === '');
+  game.pass();
+  await resize(frame, 640, 360); await settled(game);
+  s = game.state();
+  const lr = tagEl.getBoundingClientRect();
+  check('landscape: the tag follows the face', Math.abs(lr.left + lr.width / 2 - ball(s, 0).x) < 2, `${lr.left + lr.width / 2} vs ${ball(s, 0).x}`);
+  check('landscape: the tag stays on the screen', lr.top >= 0 && lr.bottom <= s.H, `${lr.top}..${lr.bottom}`);
+
+  // ======================= 4. a shot =======================
+  section('a shot in landscape');
+  const canvas = doc.querySelector('canvas');
+  const c = ball(s, 0);
+  await drag(canvas, { x: c.x, y: c.y }, { x: c.x + 90, y: c.y + 4 }, { win, ms: 200 });
+  await wait(100);
+  const rolling = game.state();
+  check('the face rolls towards the rack', moved(s, rolling) > 5);
+  check('the tag hides while the balls roll', rolling.tag === '');
+  await until(() => game.state().tag !== '', 15000);
+  check('the tag is back once they stop', game.state().tag !== '');
+  check('no errors in the frame', win.caught.length === 0, win.caught[0]);
+
+  section('stop');
+  game.stop();
+  check('stop() leaves nothing behind', doc.body.children.length === 3, [...doc.body.children].map((e) => e.tagName).join(','));
+  frame.remove();
+} catch (e) {
+  check('the page ran to the end', false, e.message);
+}
+t.done();
+</script>
