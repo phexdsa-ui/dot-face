@@ -113,7 +113,25 @@ public class MainActivity extends Activity {
         col.addView(slider("Dots (fewer is lighter on the battery)", 2, 100, prefs.dots() / 1000, " thousand",
                 v -> { prefs.dots(v * 1000); apply(); }));
 
-        setContentView(col);
+        // Which feature sets the menu offers (Phex: switch off what you don't use).
+        TextView menu = text("In the menu", 18);
+        menu.setPadding(0, dp(28), 0, dp(4));
+        col.addView(menu);
+        for (String[] f : Prefs.FEATURES) {
+            android.widget.Switch sw = new android.widget.Switch(this);
+            sw.setText(f[1]);
+            sw.setTextColor(Color.rgb(205, 221, 238));
+            sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            sw.setPadding(0, dp(8), 0, dp(8));
+            sw.setChecked(prefs.feature(f[0]));
+            sw.setOnCheckedChangeListener((b, on) -> { prefs.feature(f[0], on); apply(); });
+            col.addView(sw);
+        }
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(8, 12, 22));
+        scroll.addView(col);
+        setContentView(scroll);
         refresh();
     }
 

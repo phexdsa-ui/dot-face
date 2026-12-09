@@ -1,4 +1,5 @@
-// The floater's Tools ring (overlay.html), in the Android app only.
+// The floater's game switcher (🔀 Switcher in the main ring, ring name 'tools'),
+// in the Android app only.
 //
 // Switch account: a game's Google Play Games account, without closing the
 // game by hand. The app (android/.../GameTools.java) does it through Shizuku,

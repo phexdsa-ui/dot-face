@@ -33,7 +33,7 @@
   Sing-off: your voice's pitch flies the face through gaps, games/sing-off.js;
   Herd Guard: fling the face to bowl over lumberjacks (they throw from stumps by the woods) and knock their axes away
   from the cows in their pen; a full meter lets the herd stampede, games/herd-guard.js),
-  Tools (app only, src/app/tools.js: switch a game's Google Play Games account
+  Switcher (app only, the game switcher, src/app/tools.js: switch a game's Google Play Games account
   through Shizuku: a button per Google account restarts the game under the
   floater and taps that account in Play Games' list; Restart leaves the pick to you),
   Settings (app only: Update fetches and installs the newest build, Setup opens the settings screen)
@@ -46,6 +46,7 @@
     ?surface=0.5  darkness of the face surface, 0 (none) to 1
     ?scheme=blue  dot colours: blue, amber, green, rose, white (else the last one picked in the menu)
     ?idle=0       no looking around and no mood drift
+    ?off=a,b      feature sets left out of the menu (the app's Setup): you, moods, action, look, games, singer, music, switcher
 
   Talking to the app (android/.../OverlayService.java):
     app -> page   dotface.menu(true, faceWidth)  open the menu; the face keeps faceWidth CSS px
@@ -650,6 +651,8 @@ if (idle) {
 // after it. ring: opens that ring instead. app: only in the overlay app.
 const mood = (icon, label, name) => ({ icon, label, act: () => { sleep(false); stopSinging(); setFace(name); } });
 const back = { icon: '↩', label: 'Back', ring: 'main', back: true };
+// Feature sets switched off in the app's Setup (?off=games,singer,...): their main ring item is left out.
+const OFF = new Set((q.get('off') ?? '').split(',').filter(Boolean));
 const FILTERS = {
   light: { icon: '🎚️', label: 'Filter', next: 'ai' },
   ai: { icon: '🤖', label: 'AI', next: 'both' },
@@ -659,15 +662,15 @@ const RINGS = {
   // Groups; each opens its own circle around the main one, which moves a
   // layer in (layersOf below).
   main: [
-    { icon: '🙋', label: 'You', ring: 'you' },
-    { icon: '🎭', label: 'Mood', ring: 'moods' },
-    { icon: '🎬', label: 'Action', ring: 'action' },
-    { icon: '🎨', label: 'Look', ring: 'look' },
-    { icon: '🎮', label: 'Games', ring: 'games' },
+    { icon: '🙋', label: 'You', ring: 'you', feature: 'you' },
+    { icon: '🎭', label: 'Mood', ring: 'moods', feature: 'moods' },
+    { icon: '🎬', label: 'Action', ring: 'action', feature: 'action' },
+    { icon: '🎨', label: 'Look', ring: 'look', feature: 'look' },
+    { icon: '🎮', label: 'Games', ring: 'games', feature: 'games' },
     // Singer: Sing along, everything of tests/test-sing.html.
-    { icon: '🎤', label: 'Singer', ring: 'singer' },
-    { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library') }, // the singer's song Library
-    { icon: '🧰', label: 'Tools', ring: 'tools', app: true }, // switch a game's Play Games account
+    { icon: '🎤', label: 'Singer', ring: 'singer', feature: 'singer' },
+    { icon: '🎵', label: 'Music', act: () => openSinger(false, 'library'), feature: 'music' }, // the singer's song Library
+    { icon: '🔀', label: 'Switcher', ring: 'tools', app: true, feature: 'switcher' }, // game switcher: a game's Play Games account
     { icon: '⚙️', label: 'Settings', ring: 'settings', app: true }, // Update, Setup
     { icon: '✕', label: 'Close', act: () => app?.quit(), app: true, hold: 1, bottom: true }, // held, so it is not hit by accident; where Back is in the other rings
   ],
@@ -830,7 +833,7 @@ function layoutRing(faceWidth, name = 'main') {
   halo.reset();
   let n = 0;
   for (const layer of layers) {
-    const items = value(RINGS[layer.ring]).filter((item) => !item.app || app);
+    const items = value(RINGS[layer.ring]).filter((item) => (!item.app || app) && !OFF.has(item.feature));
     const rr = r * layer.scale;
     // Back (Close in the main ring) always sits at the bottom of its ring; the rest spread over the
     // remaining places, starting at the top.

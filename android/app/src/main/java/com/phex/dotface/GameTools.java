@@ -182,9 +182,9 @@ final class GameTools {
 
     private static String why(String state) {
         switch (state) {
-            case "missing": return "Shizuku is not installed: tap Shizuku in Tools";
-            case "stopped": return "Shizuku is not running: tap Shizuku in Tools";
-            case "ask": return "Pointella may not use Shizuku yet: tap Shizuku in Tools";
+            case "missing": return "Shizuku is not installed: tap Shizuku in Switcher";
+            case "stopped": return "Shizuku is not running: tap Shizuku in Switcher";
+            case "ask": return "Pointella may not use Shizuku yet: tap Shizuku in Switcher";
             case "denied": return "Shizuku refused Pointella: allow it in Shizuku";
             case "old": return "Shizuku is too old: update it";
             default: return "Shizuku is not ready";
@@ -520,7 +520,7 @@ final class GameTools {
         if (pkg != null && !isUsable(pkg)) pkg = null;
         if (pkg == null) pkg = prefs.lastGame();
         if (pkg == null || !PKG.matcher(pkg).matches())
-            throw new IllegalStateException("Open the game first, or pick it in Tools");
+            throw new IllegalStateException("Open the game first, or pick it in Switcher");
         prefs.usedGame(pkg);
         return pkg;
     }
