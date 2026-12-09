@@ -1161,6 +1161,7 @@ const dotface = {
   closing() { clearTimeout(openTimer); root.classList.remove('open'); },
   opened() { if (menuOpen && !closingMenu) showRing(); },
   gameStart,
+  game: () => game, // the game playing now (tests)
   // The app threw the window: vx, vy in screen short sides a second (y down).
   kick(vx, vy) {
     if (state.sleeping) sleep(false);

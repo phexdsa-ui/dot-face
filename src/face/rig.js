@@ -5,6 +5,7 @@
 //   rig.pose(params)                          once per frame
 //   rig.placeAll(home, record, count)         once per frame
 //   rig.setOffset(fn | null)                  a person's shape; dots bound after it take it
+//   rig.offset                                that shape now (a new fn each time it changes)
 //   rig.setBody(body | null)                  moves the whole posed head as one body
 //
 // body: { matrix: 9 numbers, row by row (rotation and squash about the
@@ -149,6 +150,7 @@ export function createRig({
     state: pose.state,
     surface,
     setOffset: surface.setOffset,
+    get offset() { return surface.offset; }, // the shape set now (null: the built-in one)
     setBody,
     get body() { return body; },
     slotsInUse: binder.slotsInUse,
