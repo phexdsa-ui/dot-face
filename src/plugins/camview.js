@@ -43,6 +43,7 @@
 // moves them.
 
 import { SKIN, LAYOUT } from '../face/regions.js';
+import { SHAPE_POINTS } from '../face/faces.js';
 import { BACKDROP_ATTR } from './backdrop.js';
 
 // Camera layers go just above the backdrop, if there is one, and below the dots.
@@ -116,6 +117,11 @@ export default {
     this.ringRecords = new Float32Array(ctx.rig.recordSize * ring.length);
     this.ring = ring;
     this.ringPoints = new Float32Array(3 * ring.length);
+    // The face's shape points (faces.js), for a face moulded or kept wider
+    // than the ring: those that moved push the surface out (see bindShape).
+    this.shapeUV = SHAPE_POINTS.map((p) => [p.u, p.v]);
+    this.shapeOffset = undefined; // the rig's shape the ring was bound with
+    this.moved = { n: 0 };
 
     // The rig's two eye centres, bound like dots, so the rig can pose them
     // (head turn and nod included) the same way it poses the drawn face.
@@ -153,6 +159,40 @@ export default {
     this.ring.forEach(([u, v], i) => rig.bind(this.ringRecords, i * rig.recordSize, SKIN, u, v));
   },
 
+  // The rig's shape changed (a person, a built-in face, Dot sculpt's Shape
+  // mode moulding it live): the ring is bound again, so it moves with the
+  // dots, and the shape points that the shape moved off the built-in face
+  // are kept, each with where it would be on the built-in face.
+  bindShape() {
+    const rig = this.ctx.rig, R = rig.recordSize;
+    this.shapeOffset = rig.offset;
+    this.bindEyes();
+    const n = this.shapeUV.length;
+    const shaped = new Float32Array(R * n), plain = new Float32Array(R * n);
+    this.shapeUV.forEach(([u, v], i) => rig.bind(shaped, i * R, SKIN, u, v));
+    const offset = rig.offset;
+    if (offset) {
+      rig.setOffset(null);
+      this.shapeUV.forEach(([u, v], i) => rig.bind(plain, i * R, SKIN, u, v));
+      rig.setOffset(offset);
+    }
+    const moved = [];
+    if (offset) {
+      for (let i = 0; i < n; i++) {
+        for (let k = i * R; k < (i + 1) * R; k++) {
+          if (Math.abs(shaped[k] - plain[k]) > 1e-4) { moved.push(i); break; }
+        }
+      }
+    }
+    const m = moved.length;
+    const keep = (from) => {
+      const out = new Float32Array(R * Math.max(1, m));
+      moved.forEach((i, j) => out.set(from.subarray(i * R, (i + 1) * R), j * R));
+      return out;
+    };
+    this.moved = { n: m, shaped: keep(shaped), plain: keep(plain), at: new Float32Array(3 * Math.max(1, m)), was: new Float32Array(3 * Math.max(1, m)) };
+  },
+
   set(mode) {
     if (!MODES.includes(mode) || mode === this.mode) return;
     this.mode = mode;
@@ -178,6 +218,7 @@ export default {
     if (staged && !this.stage && typeof document !== 'undefined') {
       this.stage = document.createElement('canvas');
       Object.assign(this.stage.style, STAGE_STYLE);
+      this.stage.dataset.camview = 'stage';
     }
     if (this.stage) {
       this.stage.style.display = staged ? 'block' : 'none';
@@ -295,6 +336,7 @@ export default {
     g.clearRect(0, 0, W, H);
     const canvas = this.canvas;
     if (!canvas.width || !canvas.height) return;
+    if (this.ctx.rig.offset !== this.shapeOffset) this.bindShape();
     const n = this.ringCount;
     const e = this.ringPoints;
     this.ctx.rig.placeAll(e, this.ringRecords, n);
@@ -312,10 +354,33 @@ export default {
       if (!this.ctx.camera.project(p, e[3 * i], e[3 * i + 1], e[3 * i + 2])) continue;
       pts.push([x0 + p[0] * kx, y0 + p[1] * ky]);
     }
+    // Shape points moved off the built-in face (a cheek pulled out...): each
+    // one, a little out from the face's middle, so the surface reaches past
+    // the dots around it, as the ring does. The margin grows in with the move.
+    const mv = this.moved;
+    if (mv.n && pts.length > 2) {
+      let cx = 0, cy = 0, lo = Infinity, hi = -Infinity;
+      for (const [x, y] of pts) { cx += x; cy += y; lo = Math.min(lo, x); hi = Math.max(hi, x); }
+      cx /= pts.length; cy /= pts.length;
+      const width = hi - lo, margin = width * 0.05, ramp = width * 0.03;
+      this.ctx.rig.placeAll(mv.at, mv.shaped, mv.n);
+      this.ctx.rig.placeAll(mv.was, mv.plain, mv.n);
+      const q = [0, 0, 0, 0];
+      for (let i = 0; i < mv.n; i++) {
+        if (!this.ctx.camera.project(p, mv.at[3 * i], mv.at[3 * i + 1], mv.at[3 * i + 2])) continue;
+        if (!this.ctx.camera.project(q, mv.was[3 * i], mv.was[3 * i + 1], mv.was[3 * i + 2])) continue;
+        const x = x0 + p[0] * kx, y = y0 + p[1] * ky;
+        const moved = Math.hypot((p[0] - q[0]) * kx, (p[1] - q[1]) * ky);
+        const out = Math.hypot(x - cx, y - cy) || 1;
+        const k = (margin * Math.min(1, moved / ramp)) / out;
+        pts.push([x + (x - cx) * k, y + (y - cy) * k]);
+      }
+    }
     const hull = convexHull(pts);
     if (hull.length < 3) return;
     let minX = Infinity, maxX = -Infinity;
     for (const [x] of hull) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
+    this.hull = hull; // stage pixels, for tests
     const soft = Math.max(1, (maxX - minX) * this.feather);
     g.save();
     g.filter = `blur(${soft.toFixed(1)}px)`;

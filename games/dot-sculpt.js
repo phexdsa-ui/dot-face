@@ -14,8 +14,14 @@
 //            only (a crooked smile, one brow higher...). A tap off the
 //            points lets go of it.
 //            ⭐ keeps it as your own face (⭐ Mine in the You ring).
+//            The group button (bottom left, ◎ 1 / S / M / L) moves the
+//            neighbours too: the points around the selected one follow it,
+//            less the further away (a soft brush), so a whole cheek or jaw
+//            moves at once.
 //
-// 🎲 a random face, ↺ back to plain, 📸 saves a picture (Pictures/Pointella).
+// ↶ (bottom left) takes back the last change, one step a tap (each mode has
+// its own steps). 🎲 a random face, ↺ back to plain, 📸 saves a picture
+// (Pictures/Pointella).
 //
 //   const game = createDotSculpt({ host, face, events, act, app });
 //   game.stop();
@@ -32,6 +38,7 @@ import { PARAMS } from '../src/face/params.js';
 import { REGIONS, REGION_COLOR } from '../src/face/regions.js';
 import { ANCHORS } from '../src/face/person/anchors.js';
 import { SHAPE_POINTS } from '../src/face/faces.js';
+import { LAYOUT } from '../src/face/regions/layout.js';
 
 const BONES = 'cheekbones' in PARAMS && 'cheekboneHeight' in PARAMS;
 const anchor = Object.fromEntries(ANCHORS.map((a) => [a.name, a]));
@@ -99,6 +106,38 @@ const PUFF = 1.2, CHEEK_REACH = 0.3;
 const NEXT_MODE = { mood: 'shape', shape: 'mood' };
 const MODE_ICON = { mood: '🙂', shape: '🗿' };
 const LONG_PRESS = 450; // ms held still on a point: that side only
+const UNDO_STEPS = 40;
+// Group sizes: how far (face-map units, u times the aspect) the neighbours
+// of the selected point follow it. The first is the point alone.
+export const GROUP_SIZES = [0, 0.2, 0.35, 0.55];
+const GROUP_LABEL = ['1', 'S', 'M', 'L'];
+const GROUP_SAY = ['Group: the point alone', 'Group: the point and its near neighbours',
+  'Group: a wider patch around the point', 'Group: a large part of the face'];
+
+// The points that move with SHAPE_HANDLES[index], each with how much (1 at
+// the point, fading to 0 at the group's edge): Map key -> weight, where key
+// is the shift's name (the pair's base name, or one side's own name).
+// one: that side only (a midline point has no side, so it moves the pairs).
+export function groupOf(index, one, size) {
+  const h = SHAPE_HANDLES[index];
+  const oneSide = one && h.side !== 0;
+  const keyOf = (x) => (oneSide && x.side ? x.name : x.point);
+  const group = new Map([[keyOf(h), 1]]);
+  if (!size) return group;
+  const A = LAYOUT.aspect;
+  const u0 = oneSide ? h.uv[0] : Math.abs(h.uv[0]);
+  for (const x of SHAPE_HANDLES) {
+    if (oneSide ? x.side !== h.side && x.side !== 0 : x.side < 0) continue;
+    const d = Math.hypot((x.uv[0] - u0) * A, x.uv[1] - h.uv[1]);
+    if (d >= size) continue;
+    const w = 0.5 * (1 + Math.cos((Math.PI * d) / size));
+    const key = keyOf(x);
+    if (w > (group.get(key) ?? 0)) group.set(key, w);
+  }
+  return group;
+}
+// How much handle x moves with a group made for one side or both.
+const weightIn = (group, x, oneSide) => group.get(oneSide && x.side ? x.name : x.point) ?? 0;
 // A net point is named after the area it sits in (u, v on the face map).
 const AREA = [
   [(u, v) => v > 0.3, 'forehead', 'skull'], [(u, v) => v > 0.12, 'brow', 'brow'],
@@ -140,6 +179,25 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   });
   const modeButton = hud.buttons[0];
 
+  // Bottom left: ↶ one step back, and in Shape the group size.
+  const tools = document.createElement('div');
+  Object.assign(tools.style, { position: 'fixed', left: '12px', bottom: '64px', display: 'flex', flexDirection: 'column', gap: '10px', zIndex: '7' });
+  const toolButton = (text, act) => {
+    const b = document.createElement('button');
+    b.className = 'dfg-btn';
+    b.textContent = text;
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('pointerup', (e) => { e.stopPropagation(); act(); });
+    tools.append(b);
+    return b;
+  };
+  const groupButton = toolButton('◎ 1', () => setGroup((group + 1) % GROUP_SIZES.length));
+  Object.assign(groupButton.style, { width: 'auto', minWidth: '52px', borderRadius: '20px', padding: '0 10px', font: "16px 'Fredoka', system-ui, sans-serif" });
+  groupButton.title = 'Group: move the neighbours too';
+  const undoButton = toolButton('↶', () => undo());
+  undoButton.title = 'Undo';
+  kit.add(tools);
+
   // The handles, drawn on a canvas under the touch cover.
   const paint = kit.canvas();
   paint.style.pointerEvents = 'none';
@@ -159,6 +217,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   let sel = null;    // Shape: the selected point { index, one } (moved by drags anywhere)
   let pressTimer = 0;
   let spots = [];
+  let group = 0;     // Shape: index in GROUP_SIZES
+  const steps = { mood: [], shape: [] }; // undo: what each mode was before its changes
   // The handles show only around a touch: all of them as the finger lands
   // (and a moment at the start), then only the one it locked on.
   let showUntil = performance.now() + 1500, seen = 0;
@@ -177,9 +237,46 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   }
   addEventListener('resize', layout);
 
+  // ---------- undo ----------
+  const copy = (v) => JSON.parse(JSON.stringify(v));
+  function remember(was) {
+    const list = steps[mode];
+    list.push(copy(was));
+    if (list.length > UNDO_STEPS) list.shift();
+    showUndo();
+  }
+  function showUndo() { undoButton.style.opacity = steps[mode].length ? '1' : '0.4'; }
+  function undo() {
+    const was = steps[mode].pop();
+    showUndo();
+    if (!was) { say('Nothing to undo'); return; }
+    grab = null;
+    kit.tone(440, 0.06, 'triangle');
+    if (mode === 'mood') {
+      pose = was;
+      if (Object.keys(pose).length) show(); else act.pose?.(null);
+    } else {
+      shape.shift = was;
+      shaped = JSON.stringify(was) !== JSON.stringify(start.shift ?? {});
+      act.shape?.(shape);
+    }
+    say(`Undone · ${steps[mode].length} more step${steps[mode].length === 1 ? '' : 's'} back`);
+  }
+
+  function setGroup(i) {
+    group = i;
+    groupButton.textContent = `◎ ${GROUP_LABEL[group]}`;
+    groupButton.style.boxShadow = group ? 'inset 0 0 0 2px #8fe3ff' : '';
+    showUntil = performance.now() + 900; // the points, to see the group
+    say(GROUP_SAY[group]);
+    kit.tone(500 + group * 120, 0.05, 'triangle');
+  }
+
   function setMode(next) {
     mode = next;
     modeButton.textContent = MODE_ICON[mode];
+    groupButton.style.display = mode === 'shape' ? '' : 'none';
+    showUndo();
     grab = null;
     sel = null;
     act.tint?.(null);
@@ -204,13 +301,17 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     const one = grab ? grab.one : sel?.one;
     const partner = held !== null && held >= 0 && mode === 'shape' && !one ? list[held].point : null;
     const heldPart = held !== null && held >= 0 && mode === 'mood' ? list[held].part : null;
+    // Shape: the selected point's group, each point as big as it moves.
+    const members = held !== null && held >= 0 && mode === 'shape' && group ? (grab?.group ?? groupOf(held, one, GROUP_SIZES[group])) : null;
+    const oneSide = !!one && held !== null && held >= 0 && list[held].side !== 0;
     list.forEach((h, i) => {
       const s = spots[i];
       if (!s) return;
       const on = i === held, twin = !on && ((partner && h.point === partner) || (heldPart && h.part === heldPart));
-      const color = mode === 'mood' ? PART_COLOR[h.part] : on && one ? '#ffc27a' : '#8fe3ff';
-      const r = on ? 11 : twin ? 8 : mode === 'mood' ? 7 : 4.5;
-      g.globalAlpha = 0.95 * (on || twin ? 1 : seen);
+      const w = members && !on && !twin ? weightIn(members, h, oneSide) : 0;
+      const color = mode === 'mood' ? PART_COLOR[h.part] : (on || w) && one ? '#ffc27a' : '#8fe3ff';
+      const r = on ? 11 : twin ? 8 : w ? 3.5 + 4 * w : mode === 'mood' ? 7 : 4.5;
+      g.globalAlpha = 0.95 * (on || twin ? 1 : w ? 0.35 + 0.65 * w : seen);
       if (g.globalAlpha < 0.02) return;
       g.beginPath();
       g.arc(s.x, s.y, r, 0, Math.PI * 2);
@@ -264,6 +365,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       from: mode === 'mood' ? { ...pose } : JSON.parse(JSON.stringify(shape.shift)),
       unit: spots.unit || box.height / 2,
       uDir: screenDirOfU(index >= 0 ? list[index].uv[1] : 0),
+      group: mode === 'shape' ? groupOf(index, one, GROUP_SIZES[group]) : null,
+      kept: false, // its step is in the undo list
     };
     if (mode === 'mood') {
       const part = index < 0 ? 'head' : list[index].part;
@@ -316,6 +419,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     }
     if (!grab) return;
     grab.finger = { x: e.clientX, y: e.clientY };
+    // The first real move of a drag keeps the face before it: one undo step.
+    if (!grab.kept && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) >= 6) { grab.kept = true; remember(grab.from); }
     if (mode === 'mood') {
       const h = grab.index >= 0 ? MOOD_HANDLES[grab.index] : null;
       const dx = (e.clientX - grab.x) / grab.h, dy = (e.clientY - grab.y) / grab.h;
@@ -333,22 +438,37 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
     // midline, +y up). Both sides: the pair's shift, and a midline point only
     // moves up and down. One side: that side's own shift (its L or R name),
     // and a midline point may move sideways too.
+    // With a group, the neighbours too, each by its weight; they move the
+    // same way on screen as the selected point.
     const h = SHAPE_HANDLES[grab.index];
     const one = grab.one && h.side !== 0;
-    const key = one ? h.name : h.point;
-    const was = grab.from[key] ?? [0, 0, 0];
     const dx = (e.clientX - grab.x) / grab.unit, dy = -(e.clientY - grab.y) / grab.unit;
-    const puffy = PUFFY.test(h.point);
-    const r = puffy ? CHEEK_REACH : REACH;
-    const lim = (v) => Math.max(-r, Math.min(r, v));
-    // Screen right is +u or -u on the map, as the camera sees the face.
-    const sideways = h.side ? dx * h.side * grab.uDir : grab.one ? dx * grab.uDir : 0;
-    const x = lim(was[0] + sideways);
-    shape.shift[key] = [x, lim(was[1] + dy), puffy ? lim(was[2] + (x - was[0]) * PUFF) : was[2]];
+    const movedKeys = [];
+    // The selected point first: how far it really goes (it stops at its
+    // reach) is what its neighbours follow, by their weight.
+    let move = null;
+    for (const [key, w] of [...grab.group].sort((a, b) => b[1] - a[1])) {
+      const x = SHAPE_HANDLES.find((m) => (one && m.side ? m.name : m.point) === key);
+      const was = grab.from[key] ?? [0, 0, 0];
+      const puffy = PUFFY.test(x.point);
+      const r = puffy ? CHEEK_REACH : REACH;
+      const lim = (v) => Math.max(-r, Math.min(r, v));
+      // Screen right is +u or -u on the map, as the camera sees the face. A
+      // pair's x is away from the midline; a midline point moves sideways
+      // only when it is the one held for one side.
+      if (!move) {
+        const sideways = h.side ? dx * h.side * grab.uDir : grab.one ? dx * grab.uDir : 0;
+        move = [lim(was[0] + sideways) - was[0], lim(was[1] + dy) - was[1]];
+      }
+      const sideways = x.side ? (h.side ? move[0] : 0) : x.point === h.point ? move[0] : 0;
+      const nx = lim(was[0] + w * sideways);
+      shape.shift[key] = [nx, lim(was[1] + w * move[1]), puffy ? lim(was[2] + (nx - was[0]) * PUFF) : was[2]];
+      movedKeys.push(key);
+    }
     shaped = true;
     if (!pending) { // at most once a frame: every dot is bound again
       pending = true;
-      const moved = (one ? [h] : SHAPE_HANDLES.filter((x) => x.point === h.point)).map((x) => x.uv);
+      const moved = SHAPE_HANDLES.filter((x) => movedKeys.includes(one && x.side ? x.name : x.point)).map((x) => x.uv);
       requestAnimationFrame(() => { pending = false; act.shape?.(shape, moved); });
     }
   });
@@ -376,6 +496,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
   pad.addEventListener('pointercancel', lift);
 
   function reset() {
+    remember(mode === 'mood' ? pose : shape.shift);
     if (mode === 'mood') {
       pose = {};
       act.pose?.(null);
@@ -405,6 +526,7 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   function silly() {
     const r = (a, b) => a + rng() * (b - a);
+    remember(mode === 'mood' ? pose : shape.shift);
     if (shaping()) {
       shape = { shift: startShift(), bands: start.bands ?? [] };
       for (const h of SHAPE_HANDLES) {
@@ -479,6 +601,8 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
 
   layout();
   reset();
+  steps.mood.length = 0; steps.shape.length = 0; // the start is no step
+  setGroup(0);
   setMode('mood');
   draw();
 
@@ -491,6 +615,12 @@ export function createDotSculpt({ host, face, events = {}, act = {}, app = null,
       if (shaped) act.shape?.(null); // a shape not kept goes back
       kit.stop();
     },
-    get state() { return { mode, pose: { ...pose }, shape, lastPicture }; },
+    // Where a handle of the mode now is on screen ({ x, y, index }), by its
+    // name (Shape: e.g. jawCornerR) or part (Mood: e.g. brows); for tests.
+    handleAt(name) {
+      const index = handles().findIndex((h) => h.name === name || h.part === name);
+      return index >= 0 && spots[index] ? { ...spots[index], index } : null;
+    },
+    get state() { return { mode, pose: { ...pose }, shape, lastPicture, group, steps: { mood: steps.mood.length, shape: steps.shape.length }, selected: sel }; },
   };
 }

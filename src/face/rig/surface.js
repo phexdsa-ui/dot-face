@@ -41,6 +41,7 @@ export function buildSurface(head = buildHead(), relief = buildRelief()) {
   return {
     place,
     setOffset(fn) { offset = fn ?? null; },
+    get offset() { return offset; },
     neutral,
     height: relief.height,
     normal: head.normal, // normal of the smooth head, good enough for dots

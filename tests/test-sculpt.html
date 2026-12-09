@@ -1,0 +1,200 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella Sculpt editing test</title>
+<!--
+  Dot sculpt's editing, played with simulated touches in the floater page:
+    1. group select: which points move with the selected one, and how much
+    2. ↶ undo: one step a tap, in Mood and in Shape; a group drag is one step
+    3. the dark surface behind the face grows when a point is pulled out
+       past it, and shrinks back on undo
+    4. the group button: the neighbours follow the selected point, less
+       than it does
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; position: relative; z-index: 30; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, drag, safeCapture, keepStorage } from './test-touch.js';
+import { groupOf, GROUP_SIZES, SHAPE_HANDLES } from '../games/dot-sculpt.js';
+import { LAYOUT } from '../src/face/regions/layout.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const errors = [];
+addEventListener('error', (e) => errors.push(String(e.message || e.error)));
+addEventListener('unhandledrejection', (e) => errors.push(String(e.reason?.message ?? e.reason)));
+
+const handle = (name) => SHAPE_HANDLES.findIndex((h) => h.name === name);
+const shiftX = (shape, key) => (shape.shift[key] ?? [0, 0, 0])[0];
+
+let frame = null;
+try {
+  // ======================= 1. group select =======================
+  section('group select: who moves with a point');
+  {
+    const i = handle('jawCornerR'), iL = handle('jawCornerL');
+    const alone = groupOf(i, false, GROUP_SIZES[0]);
+    check('group 1: the point alone', alone.size === 1 && alone.get('jawCorner') === 1);
+    const small = groupOf(i, false, GROUP_SIZES[1]);
+    check('group S: the point at full weight', small.get('jawCorner') === 1);
+    check('group S: takes some neighbours', small.size >= 3, `${small.size}`);
+    const bases = new Set(SHAPE_HANDLES.map((h) => h.point));
+    check('both sides: neighbours move as pairs (base names)', [...small.keys()].every((k) => bases.has(k)));
+    check('weights between 0 and 1', [...small.values()].every((w) => w > 0 && w <= 1));
+    const medium = groupOf(i, false, GROUP_SIZES[2]), large = groupOf(i, false, GROUP_SIZES[3]);
+    check('bigger groups take more points', medium.size > small.size && large.size > medium.size, `${small.size} ${medium.size} ${large.size}`);
+    // Nearer points move more.
+    const h = SHAPE_HANDLES[i];
+    const dist = (key) => {
+      const x = SHAPE_HANDLES.find((m) => m.point === key && m.side >= 0);
+      return Math.hypot((x.uv[0] - h.uv[0]) * LAYOUT.aspect, x.uv[1] - h.uv[1]);
+    };
+    const byDist = [...medium.entries()].sort((a, b) => dist(a[0]) - dist(b[0]));
+    check('nearer points move more', byDist.every(([, w], k) => k === 0 || w <= byDist[k - 1][1] + 1e-9));
+    const left = groupOf(iL, false, GROUP_SIZES[1]);
+    check('the left twin makes the same group', JSON.stringify([...left]) === JSON.stringify([...small]));
+    const one = groupOf(i, true, GROUP_SIZES[2]);
+    const sideOf = (key) => SHAPE_HANDLES.find((m) => m.name === key || m.point === key).side;
+    check('one side: the point by its own name', one.get('jawCornerR') === 1);
+    check('one side: nothing from the other side', [...one.keys()].every((k) => !/L$/.test(k) || sideOf(k) >= 0)
+      && [...one.keys()].every((k) => SHAPE_HANDLES.some((m) => (m.name === k && m.side === 1) || (m.point === k && m.side === 0))));
+  }
+
+  // ======================= 2-4. in the floater page =======================
+  section('in the floater page');
+  frame = document.createElement('iframe');
+  Object.assign(frame.style, { width: '360px', height: '640px', border: '1px solid #345', display: 'block', margin: '8px 0' });
+  frame.src = '../overlay.html?game=sculpt&dots=3000&idle=0';
+  document.getElementById('frames').append(frame);
+  const win = () => frame.contentWindow, doc = () => frame.contentDocument;
+  check('the page starts Sculpt', !!(await until(() => doc()?.documentElement.classList.contains('game') && win().dotface?.game?.(), 15000)));
+  safeCapture(win());
+  const card = doc().querySelector('.dfg-screen .dfg-play');
+  if (card) await tap(card, { win: win() });
+  await wait(800);
+  const game = win().dotface.game();
+  const buttons = () => [...doc().querySelectorAll('button')];
+  const undoButton = buttons().find((b) => b.textContent === '↶');
+  const groupButton = buttons().find((b) => b.textContent.startsWith('◎'));
+  const modeButton = buttons().find((b) => b.textContent === '🙂');
+  check('an ↶ undo button', !!undoButton);
+  check('a group button', !!groupButton);
+  check('undo looks off with nothing to undo', undoButton?.style.opacity === '0.4');
+  check('the group button only shows in Shape', groupButton?.style.display === 'none');
+  const W = win().innerWidth, H = win().innerHeight;
+  const padAt = (x, y) => doc().elementFromPoint(x, y);
+
+  // ---- 2. undo in Mood ----
+  section('undo in Mood');
+  const brows = await until(() => game.handleAt('brows'), 3000);
+  check('the brow handle is on screen', !!brows);
+  await drag(padAt(brows.x, brows.y), brows, { x: brows.x, y: brows.y - 60 }, { win: win(), ms: 200 });
+  await wait(100);
+  const raised = game.state.pose.browRaise ?? 0;
+  check('a drag up raises the brows', raised > 0.2, `${raised}`);
+  check('that drag is one undo step', game.state.steps.mood === 1, `${game.state.steps.mood}`);
+  check('undo looks on', undoButton.style.opacity === '1');
+  const corner = game.handleAt('corners');
+  await drag(padAt(corner.x, corner.y), corner, { x: corner.x, y: corner.y - 50 }, { win: win(), ms: 200 });
+  await wait(100);
+  check('a second drag (a smile): two steps', game.state.steps.mood === 2 && (game.state.pose.smile ?? 0) > 0.2);
+  await tap(undoButton, { win: win() });
+  check('↶ takes back the smile only', !(game.state.pose.smile > 0) && Math.abs((game.state.pose.browRaise ?? 0) - raised) < 1e-6);
+  await tap(undoButton, { win: win() });
+  check('↶ again: the brows are back', !(game.state.pose.browRaise > 0) && game.state.steps.mood === 0);
+  await tap(undoButton, { win: win() });
+  check('↶ with nothing left says so', /Nothing to undo/.test(doc().body.textContent));
+  // A tap (no drag) is not a step.
+  await tap(padAt(brows.x, brows.y), { win: win(), at: brows });
+  check('a tap that only pokes is no step', game.state.steps.mood === 0);
+
+  // ---- 3. Shape: the dark surface follows ----
+  section('Shape: undo, and the dark surface follows a point pulled out');
+  await tap(modeButton, { win: win() });
+  check('Shape mode', game.state.mode === 'shape');
+  check('the group button shows in Shape', groupButton.style.display === '');
+  check('Shape has its own undo steps (none yet)', game.state.steps.shape === 0 && undoButton.style.opacity === '0.4');
+  await wait(300);
+  const stage = doc().querySelector('canvas[data-camview="stage"]');
+  check('the dark surface is drawn', !!stage);
+  const jaw = game.handleAt('jawCornerR'), chin = game.handleAt('chinBottom');
+  const out = Math.sign(jaw.x - chin.x) || 1; // screen direction away from the middle
+  // How far the dark surface reaches from the face's middle, on the row at y.
+  const reach = (y) => {
+    const k = stage.width / stage.clientWidth;
+    const row = stage.getContext('2d').getImageData(0, Math.round(y * k), stage.width, 1).data;
+    const mid = Math.round(chin.x * k);
+    let far = 0;
+    for (let x = mid; x >= 0 && x < stage.width; x += out) if (row[4 * x + 3] > 60) far = Math.abs(x - mid);
+    return far / k;
+  };
+  const before = reach(jaw.y);
+  check('the surface reaches past the jaw corner', before > Math.abs(jaw.x - chin.x), `${before.toFixed(0)} vs ${Math.abs(jaw.x - chin.x).toFixed(0)}`);
+  await tap(padAt(jaw.x, jaw.y), { win: win(), at: jaw });
+  check('a tap selects the jaw corner', game.state.selected?.index === jaw.index);
+  // Drag anywhere (below the face) outwards: the selected point follows.
+  const from = { x: W / 2, y: H * 0.88 };
+  await drag(padAt(from.x, from.y), from, { x: from.x + out * 90, y: from.y }, { win: win(), ms: 300 });
+  await wait(600);
+  const pulled = shiftX(game.state.shape, 'jawCorner');
+  check('the jaw corner moved out', pulled > 0.05, `${pulled}`);
+  check('one drag, one step', game.state.steps.shape === 1);
+  const jawNow = game.handleAt('jawCornerR');
+  const after = reach(jawNow.y);
+  check('the dark surface grew with it', after > before + 15, `${before.toFixed(0)} -> ${after.toFixed(0)} px`);
+  check('the surface still reaches past the moved point', after > Math.abs(jawNow.x - chin.x) + 4, `${after.toFixed(0)} vs ${Math.abs(jawNow.x - chin.x).toFixed(0)}`);
+  await tap(undoButton, { win: win() });
+  await wait(400);
+  check('↶ puts the jaw corner back', Math.abs(shiftX(game.state.shape, 'jawCorner')) < 1e-6 && game.state.steps.shape === 0);
+  const back = reach(game.handleAt('jawCornerR').y);
+  check('and the surface shrinks back', Math.abs(back - before) < 6, `${before.toFixed(0)} -> ${back.toFixed(0)} px`);
+
+  // ---- 4. group ----
+  section('Shape: a group moves the neighbours too');
+  await tap(groupButton, { win: win() });
+  check('the group button cycles to S', groupButton.textContent === '◎ S' && game.state.group === 1);
+  check('it says what the group is', /Group: the point and its near neighbours/.test(doc().body.textContent));
+  await tap(groupButton, { win: win() });
+  check('then M', groupButton.textContent === '◎ M');
+  check('the jaw corner is still selected', game.state.selected?.index === jaw.index);
+  await drag(padAt(from.x, from.y), from, { x: from.x + out * 90, y: from.y }, { win: win(), ms: 300 });
+  await wait(400);
+  const members = groupOf(jaw.index, false, GROUP_SIZES[2]);
+  const main = shiftX(game.state.shape, 'jawCorner');
+  const others = [...members.keys()].filter((k) => k !== 'jawCorner');
+  const movedOthers = others.filter((k) => shiftX(game.state.shape, k) > 1e-4);
+  check('the selected point moves fully', main > 0.05, `${main}`);
+  check('its neighbours move too', movedOthers.length >= 3, `${movedOthers.length} of ${others.length}`);
+  check('the neighbours move less than it', movedOthers.every((k) => shiftX(game.state.shape, k) < main));
+  check('points outside the group stay', Object.keys(game.state.shape.shift).every((k) => members.has(k)));
+  check('a group drag is one step', game.state.steps.shape === 1);
+  await tap(undoButton, { win: win() });
+  check('one ↶ puts the whole group back', Object.values(game.state.shape.shift).every((v) => Math.abs(v[0]) < 1e-6 && Math.abs(v[1]) < 1e-6));
+  await tap(groupButton, { win: win() });
+  await tap(groupButton, { win: win() });
+  check('the group button goes round to 1', groupButton.textContent === '◎ 1');
+  // ↺ and 🎲 are steps too.
+  const dice = buttons().find((b) => b.textContent === '🎲');
+  await tap(dice, { win: win() });
+  check('🎲 is a step', game.state.steps.shape === 1);
+  await tap(undoButton, { win: win() });
+  check('↶ takes back 🎲', Object.values(game.state.shape.shift).every((v) => Math.abs(v[0]) < 1e-6 && Math.abs(v[1]) < 1e-6));
+
+  const bad = [...doc().querySelectorAll('pre')].find((p) => p.textContent.startsWith('ERROR'));
+  check('no errors in the floater page', !bad, bad?.textContent.split('\n').slice(1, 3).join(' '));
+  check('no errors on this page', errors.length === 0, errors[0]);
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  frame?.remove();
+  restore();
+  t.done();
+}
+</script>
