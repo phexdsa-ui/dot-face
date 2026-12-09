@@ -111,7 +111,10 @@
   .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
              padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
-  #frame { position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; border: 0; }
+  /* On the screen but unseen: a frame off the screen may get no animation
+     frames from the browser, and the pages that play need them. */
+  #frame { position: fixed; left: 0; top: 0; width: 800px; height: 600px; border: 0;
+           opacity: 0; pointer-events: none; z-index: -1; }
 </style>
 <nav id="nav">
   <a class="brand" href="#top">dot<i>·</i>face</a>
