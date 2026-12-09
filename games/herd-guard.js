@@ -246,11 +246,11 @@ function addStyle() {
     .hg-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 380px; }
     .hg-chip { font: 600 13px ${TEXT}; color: #f3fbe9; padding: 7px 12px; border-radius: 16px;
       background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); white-space: nowrap; }
-    .hg-stampede { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6;
-      font: 22px ${DISPLAY}; padding: 14px 26px; border: 0; border-radius: 30px; color: #2a0d00;
+    .hg-stampede { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6;
+      font: 15px ${DISPLAY}; padding: 8px 14px; line-height: 1.1; text-align: center; border: 0; border-radius: 30px; color: #2a0d00;
       background: linear-gradient(90deg, #ffd166, #ff7b3a 55%, #ff3b3b); box-shadow: 0 6px 24px rgba(255, 90, 40, 0.6);
-      animation: hg-shake 0.5s ease-in-out infinite; white-space: nowrap; }
-    @keyframes hg-shake { 0%, 100% { transform: translateX(-50%) rotate(-2deg) scale(1); } 50% { transform: translateX(-50%) rotate(2deg) scale(1.07); } }
+      animation: hg-shake 0.5s ease-in-out infinite; white-space: nowrap; border-radius: 22px; }
+    @keyframes hg-shake { 0%, 100% { transform: translate(-50%, -50%) rotate(-2deg) scale(1); } 50% { transform: translate(-50%, -50%) rotate(2deg) scale(1.07); } }
     .dfg-screen.hg-start .dfg-play { background: linear-gradient(90deg, #ffd166, #ff9f43 50%, #ff6b4a);
       box-shadow: 0 6px 22px rgba(255, 140, 60, 0.5); animation: hg-pulse 1.2s ease-in-out infinite; }
     @keyframes hg-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
@@ -273,7 +273,7 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
   // The stampede button, shown when the meter is full.
   const stampBtn = kit.add(document.createElement('button'));
   stampBtn.className = 'hg-stampede';
-  stampBtn.textContent = '🐂 STAMPEDE!';
+  stampBtn.innerHTML = '<span style="font-size:26px">🐂</span><br>STAMPEDE!';
   stampBtn.style.display = 'none';
   stampBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   stampBtn.addEventListener('pointerup', (e) => { e.stopPropagation(); startStampede(); });
@@ -299,6 +299,9 @@ export function createHerdGuard({ host, face, events = {}, act = {}, rng = Math.
     FR = U * 0.075; CR = U * 0.06; JR = U * 0.055; AR = U * 0.03;
     sprites = makeSprites(U * 0.12, U * 0.15, canvas.dpr);
     layout();
+    // The stampede button sits in the middle of the pen, where no lumberjack ever goes.
+    stampBtn.style.left = `${(pen.x0 + pen.x1) / 2}px`;
+    stampBtn.style.top = `${(pen.y0 + pen.y1) / 2}px`;
     bg = meadow();
     if (ow && oh && (ow !== W || oh !== H)) { // the phone turned: keep everything in place
       const kx = W / ow, ky = H / oh;
