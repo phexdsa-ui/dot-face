@@ -303,6 +303,8 @@ final class GameTools {
         accounts = list;
     }
 
+    /** The sign-in button of Play Games' profile screen (English and German). */
+    private static final Pattern GO = Pattern.compile("(?i)continue|weiter|fortfahren|sign in|anmelden");
     private static final Pattern NODE = Pattern.compile("<node [^>]*>");
     private static final Pattern BOUNDS = Pattern.compile("bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"");
 
@@ -315,7 +317,7 @@ final class GameTools {
         // The whole address: a@x.com must not match aa@x.com.
         Pattern mine = Pattern.compile("(^|[^a-z0-9._%+-])" + Pattern.quote(want) + "($|[^a-z0-9.-])");
         long start = System.currentTimeMillis();
-        int swipes = 0, reads = 0, opens = 0;
+        int swipes = 0, reads = 0, opens = 0, picks = 0;
         boolean sawList = false;
         String last = "", seen = "";
         try {
@@ -325,7 +327,7 @@ final class GameTools {
                 if (!xml.contains("<hierarchy")) { seen = xml; Thread.sleep(250); continue; }
                 reads++;
                 seen = xml;
-                int[] hit = null, list = null, shown = null;
+                int[] hit = null, list = null, shown = null, go = null;
                 boolean picker = false;
                 int emails = 0;
                 Matcher m = NODE.matcher(xml);
@@ -338,6 +340,7 @@ final class GameTools {
                     boolean ours = node.contains("package=\"" + ctx.getPackageName() + "\"") || node.contains("package=\"" + game + "\"");
                     if (hit == null && !ours && mine.matcher(text).find()) hit = bounds(node);
                     if (!ours && attr(node, "text").contains("@")) { emails++; shown = bounds(node); }
+                    if (!ours && GO.matcher(attr(node, "text").trim()).matches()) go = bounds(node);
                 }
                 sawList |= picker;
                 // A dropdown (Phex's sign-in screen): one e-mail shown, the others
@@ -349,10 +352,18 @@ final class GameTools {
                     Thread.sleep(500);
                     continue;
                 }
-                if (hit != null) {
-                    run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
+                // The account shows as the chosen one (alone): sign in with Continue.
+                if (hit != null && emails <= 1 && go != null) {
+                    run("input tap " + (go[0] + go[2]) / 2 + " " + (go[1] + go[3]) / 2);
                     status("done", "");
                     return;
+                }
+                if (hit != null) {
+                    // In the open list: pick it, then look again for Continue.
+                    run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
+                    if (++picks >= 3 || emails <= 1) { status("done", ""); return; } // no Continue on this screen
+                    Thread.sleep(600);
+                    continue;
                 }
                 if (picker && list != null) {
                     // The account is further down: scroll down; once the list stops
