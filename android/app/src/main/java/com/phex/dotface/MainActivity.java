@@ -5,12 +5,10 @@ import android.app.Activity;
 import android.media.projection.MediaProjectionManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -83,29 +81,38 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         if (status != null) return;
+        // The Setup screen in the brand's look (docs/brand.md): night ground,
+        // Fredoka text, Bungee title and tags, rows on night-700, pills and
+        // dot-blue switches and sliders.
+        getWindow().setStatusBarColor(Brand.NIGHT_800);
+        getWindow().setNavigationBarColor(Brand.NIGHT_800);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(24), dp(32), dp(24), dp(24));
-        col.setBackgroundColor(Color.rgb(8, 12, 22));
+        col.setPadding(dp(20), dp(32), dp(20), dp(32));
+        col.setBackgroundColor(Brand.NIGHT_800);
 
-        TextView title = text("Pointella", 26);
+        TextView title = text("Pointella", 30);
+        title.setTypeface(Brand.display(this));
         col.addView(title);
         TextView about = text("Floats the dot face over your other apps. Drag it to move it, "
                 + "pinch it to resize it, tap the face and it reacts. Hold it for the menu. "
                 + "Close it from the menu or its notification.", 15);
+        about.setTextColor(Brand.INK_MUTED);
         about.setPadding(0, dp(8), 0, dp(20));
         col.addView(about);
 
         status = text("", 15);
+        status.setPadding(0, 0, 0, dp(12));
         col.addView(status);
 
         toggle = new Button(this);
         toggle.setOnClickListener(v -> {
             if (OverlayService.running) stop(); else start();
         });
-        col.addView(toggle);
+        col.addView(toggle, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        col.addView(tag("LOOK"));
         col.addView(slider("Darkness behind the face", 0, 100, prefs.darkness(), "%",
                 v -> { prefs.darkness(v); apply(); }));
         col.addView(slider("Size", Prefs.MIN_WIDTH_DP, Prefs.MAX_WIDTH_DP, prefs.widthDp(), " dp",
@@ -114,18 +121,15 @@ public class MainActivity extends Activity {
                 v -> { prefs.dots(v * 1000); apply(); }));
 
         // Which feature sets the menu offers (Phex: switch off what you don't use).
-        TextView menu = text("In the menu", 18);
-        menu.setPadding(0, dp(28), 0, dp(4));
-        col.addView(menu);
+        col.addView(tag("IN THE MENU"));
         for (String[] f : Prefs.FEATURES) {
             android.widget.Switch sw = new android.widget.Switch(this);
             sw.setText(f[1]);
-            sw.setTextColor(Color.rgb(205, 221, 238));
-            sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            sw.setPadding(0, dp(8), 0, dp(8));
+            Brand.body(sw, Brand.INK, 16);
+            brandSwitch(sw);
             sw.setChecked(prefs.feature(f[0]));
             sw.setOnCheckedChangeListener((b, on) -> { prefs.feature(f[0], on); apply(); });
-            col.addView(sw);
+            col.addView(row(sw));
         }
 
         // Which build this is, and whether a newer one is out (tap = Update).
@@ -140,7 +144,7 @@ public class MainActivity extends Activity {
         Updater.check(this, (latest, me) -> runOnUiThread(() -> build.setText(Updater.buildLine(me, latest))));
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(8, 12, 22));
+        scroll.setBackgroundColor(Brand.NIGHT_800);
         scroll.addView(col);
         setContentView(scroll);
         refresh();
@@ -283,12 +287,15 @@ public class MainActivity extends Activity {
         if (OverlayService.running) {
             status.setText("The face is floating.");
             toggle.setText("Close the face");
+            Brand.button(toggle, false);
         } else if (!allowed) {
             status.setText("First allow Pointella to \"display over other apps\". The button opens that setting; come back here after.");
             toggle.setText("Allow and start");
+            Brand.button(toggle, true);
         } else {
             status.setText("Ready.");
             toggle.setText("Start floating face");
+            Brand.button(toggle, true);
         }
     }
 
@@ -297,12 +304,15 @@ public class MainActivity extends Activity {
     private LinearLayout slider(String label, int min, int max, int value, String unit, OnValue on) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, dp(20), 0, 0);
-        TextView name = text("", 15);
+        TextView name = text("", 16);
         box.addView(name);
         SeekBar bar = new SeekBar(this);
         bar.setMax(max - min);
         bar.setProgress(Prefs.clamp(value, min, max) - min);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Brand.DOT));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(Brand.DOT));
+        bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Brand.RIM_STRONG));
+        bar.setPadding(dp(8), dp(12), dp(8), dp(4));
         name.setText(label + ": " + (bar.getProgress() + min) + unit);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
@@ -312,14 +322,44 @@ public class MainActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar b) { on.set(b.getProgress() + min); }
         });
         box.addView(bar);
-        return box;
+        return row(box);
+    }
+
+    /** .pt-row: a Setup row on night-700 with the medium radius, 8dp apart. */
+    private android.view.View row(android.view.View inside) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setPadding(dp(16), dp(12), dp(16), dp(12));
+        r.setBackground(Brand.round(this, Brand.NIGHT_700, 0, 0, 16));
+        r.addView(inside, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        r.setLayoutParams(lp);
+        return r;
+    }
+
+    /** .pt-tag: a small Bungee section tag in dot-soft. */
+    private TextView tag(String s) {
+        TextView t = text(s, 13);
+        t.setTypeface(Brand.display(this));
+        t.setTextColor(Brand.DOT_SOFT);
+        t.setLetterSpacing(0.08f);
+        t.setPadding(dp(4), dp(28), 0, dp(4));
+        return t;
+    }
+
+    /** .pt-switch: on = a dot-blue track with an on-dot thumb; off = night with a muted thumb. */
+    private static void brandSwitch(android.widget.Switch sw) {
+        int[][] states = { { android.R.attr.state_checked }, { } };
+        sw.setThumbTintList(new android.content.res.ColorStateList(states, new int[] { Brand.ON_DOT, Brand.INK_MUTED }));
+        sw.setTrackTintList(new android.content.res.ColorStateList(states, new int[] { Brand.DOT, Brand.RIM_STRONG }));
+        sw.setMinHeight(Math.round(40 * sw.getResources().getDisplayMetrics().density));
     }
 
     private TextView text(String s, int sp) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextColor(Color.rgb(205, 221, 238));
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        Brand.body(t, Brand.INK, sp);
         t.setGravity(Gravity.START);
         return t;
     }

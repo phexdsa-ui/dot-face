@@ -22,7 +22,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 
 /**
  * The singer as an overlay: the whole Sing along page (tests/test-sing.html
@@ -95,7 +94,7 @@ final class SingerOverlay {
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (view == web) {
-                    android.widget.Toast.makeText(context, "The singer ran out of memory and closed", android.widget.Toast.LENGTH_LONG).show();
+                    Toasts.show(context, "The singer ran out of memory and closed");
                     close();
                 }
                 return true;
@@ -251,7 +250,7 @@ final class SingerOverlay {
         }
     }
 
-    private void toast(String text) { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); }
+    private void toast(String text) { Toasts.show(context, text); }
 
     private int dp(float v) { return Math.round(v * context.getResources().getDisplayMetrics().density); }
 

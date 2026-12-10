@@ -11,10 +11,15 @@
 // anchor() may return null: the bubble then sits above the window's middle.
 
 const STYLE_ID = 'speech-bubble-style';
+// The brand's bubble (docs/brand.md: only the face talks in bubbles): paper,
+// a 2px ink outline, Fredoka. The font comes with ui/brand.css; the face
+// added here too, so a page without brand.css gets it.
+const FONT = new URL('../media/fonts/Fredoka.ttf', import.meta.url).href;
 const STYLE = `
+@font-face { font-family: 'Fredoka'; src: url('${FONT}') format('truetype'); font-weight: 300 700; font-display: swap; }
 .speech-bubble { position: fixed; z-index: 6; max-width: min(260px, 70vw); box-sizing: border-box;
   padding: 10px 14px; border-radius: 18px; background: #f4f8ff; color: #0b1626; border: 2px solid #0b1626;
-  font: 13px/1.35 system-ui, sans-serif; box-shadow: 0 4px 18px #0008; cursor: pointer;
+  font: 14px/1.35 'Fredoka', system-ui, sans-serif; box-shadow: 0 4px 18px #0008; cursor: pointer;
   opacity: 0; transform: scale(.85); transform-origin: var(--tail-x, 20px) 100%;
   transition: opacity .2s, transform .2s cubic-bezier(.3, 1.6, .5, 1); pointer-events: none; }
 .speech-bubble.on { opacity: 1; transform: none; pointer-events: auto; }
