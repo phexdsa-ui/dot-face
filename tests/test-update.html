@@ -117,6 +117,34 @@ try {
   win.dotface.menu(false);
   check('menu shut: it comes after all', await until(seen, 6000));
 
+  section('a small face (narrow window)');
+  {
+    // Phex's phone 2026-12-10: on a small face the long words stood one per
+    // line and ran out of the window. A narrow face gets the short words.
+    localStorage.removeItem(SKIP_KEY);
+    const smallApp = fakeApp(() => small);
+    const small = await openOverlay({ app: smallApp, parent: holder, width: 90, height: 112 });
+    const sd = small.contentDocument;
+    const sb = sd.getElementById('upd');
+    await wait(300);
+    small.contentWindow.dotface.update({ latest: 10182, mine: 10170 });
+    await wait(400);
+    check('a small face: the bubble shows the short words', sb.classList.contains('show') && sb.classList.contains('narrow')
+      && /New build 182/.test(sb.textContent) && !/Tap here to update/.test(sb.textContent), sb.textContent);
+    const r = sb.getBoundingClientRect();
+    const f = sd.getElementById('face').getBoundingClientRect();
+    check('... and stays inside the window, not cut off below', r.left >= f.left && r.right <= f.right && r.bottom <= f.top + f.height * 0.75,
+      `${Math.round(r.bottom)} of ${Math.round(f.height)}`);
+    const words = sb.querySelector('.ub-text');
+    const lineH = parseFloat(getComputedStyle(words).lineHeight) || 13;
+    check('... in at most three lines', words.getBoundingClientRect().height <= lineH * 3 + 1, `${Math.round(words.getBoundingClientRect().height)}px`);
+    await tap(sb.querySelector('.ub-text'), { win: small.contentWindow });
+    await wait(300);
+    check('... a tap on it still updates', smallApp.called('update').length === 1);
+    small.remove();
+    localStorage.removeItem(SKIP_KEY);
+  }
+
   section('a tap on the face');
   win.dotface.notice().hide();
   await wait(300);
