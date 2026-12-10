@@ -117,6 +117,7 @@ try {
   localStorage.removeItem('dotface:tools:game');
   localStorage.removeItem('dotface:tools:accounts');
   localStorage.removeItem('dotface:tools:games');
+  localStorage.removeItem('dotface:tools:modeGames');
 
   // ======================= the account buttons =======================
   section('account buttons');
@@ -225,8 +226,8 @@ try {
   await wait(300);
   const peeks = app.called('toolsPeek').length;
   await f.open();
-  check('a game picked: opening the menu asks nothing (no peek, no account read)',
-    app.called('toolsPeek').length === peeks && app.called('toolsReadAccounts').length === 0, JSON.stringify(app.calls.slice(n).map((c) => c[0])));
+  check('a game picked, game mode off: one peek (for auto game mode), no account read',
+    app.called('toolsPeek').length === peeks + 1 && app.called('toolsReadAccounts').length === 0, JSON.stringify(app.calls.slice(n).map((c) => c[0])));
   await f.press('Switcher');
   check('... and the Switcher still has its accounts', accountsShown(f).length === 6, accountsShown(f).join());
   await f.press('Which');

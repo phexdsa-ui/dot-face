@@ -30,7 +30,8 @@ const ORDER = 'dotface:tools:order'; // Phex's order of the accounts (long press
 const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
 const GAME_ACCOUNTS = 'dotface:tools:gameAccounts'; // {pkg: [emails]}: the accounts a game uses (Phex: "matching to the game")
 const GAMES = 'dotface:tools:games'; // the game list, read once (Read again in the picker)
-const MODE = 'dotface:tools:mode'; // game mode on: the menu opens on the picked game's ring (overlay.html)
+const MODE = 'dotface:tools:mode';
+const MODE_GAMES = 'dotface:tools:modeGames'; // games that were in game mode once: auto game mode knows them // game mode on: the menu opens on the picked game's ring (overlay.html)
 
 const SHIZUKU = {
   ready: { icon: '🔑', label: 'Shizuku ✓' },
@@ -74,7 +75,15 @@ function badge(email, all = []) {
  * react(step): the face answers a step (stopping, account, starting, done, error);
  * repaint(): the open ring's buttons show the new labels.
  */
-export function createTools({ app, say, react, repaint, relayout }) {
+// Screens a switch passes through, never "another app" for auto game mode
+// (Phex: "be careful with the turn off, we got a restart in the process").
+const PASSING = /^(com\.google\.android\.(gms|play\.games|gsf)|com\.android\.vending|com\.facebook\.|com\.android\.settings|com\.samsung\.android\.settings|moe\.shizuku|com\.phex\.|com\.android\.systemui|com\.sec\.android\.app\.launcher|com\.google\.android\.apps\.nexuslauncher)/;
+const SWITCH_MS = 90_000; // a switch (restart, Play Games, the game loading) counts as running this long at most
+
+/**
+ * auto(what, game): game mode switched by itself ('on', 'off', 'game': another set-up game).
+ */
+export function createTools({ app, say, react, repaint, relayout, auto = () => {} }) {
   const can = !!app?.toolsState;
   let kept = [];
   let keptGame = null;
@@ -122,11 +131,58 @@ export function createTools({ app, say, react, repaint, relayout }) {
   // Game mode: the picked game (else the one under the floater) becomes the menu's focus.
   function setMode(on) {
     if (on && !st.picked && st.top) { st.picked = st.top; keepPicked(); }
+    // Left by hand: auto game mode leaves this game alone until another app was under the floater.
+    if (!on && mode && st.picked) left = st.picked.pkg;
     mode = !!on && !!st.picked;
     try { localStorage.setItem(MODE, mode ? '1' : '0'); } catch { /* private */ }
+    if (mode) known(st.picked.pkg);
+    app?.gameMode?.(mode); // the app: a short tap opens the quick list, the face stays put
     if (on && !mode) say('Pick a game first');
   }
   const ready = () => st.shizuku === 'ready';
+
+  // ---------- auto game mode ----------
+  // A game set up for game mode (in game mode once, accounts marked in Which,
+  // or chat taps taught) under the floater turns game mode on for it; another
+  // app turns it off. Never while a switch runs, never for the screens a
+  // switch passes. (Texts to say are not a sign: every game has the defaults.)
+  let left = null;
+  let modeGames = [];
+  try { modeGames = JSON.parse(localStorage.getItem(MODE_GAMES)) || []; } catch { /* none yet */ }
+  const known = (pkg) => {
+    if (!pkg || modeGames.includes(pkg)) return;
+    modeGames = [...modeGames, pkg];
+    try { localStorage.setItem(MODE_GAMES, JSON.stringify(modeGames)); } catch { /* private */ }
+  };
+  if (mode) known(st.picked?.pkg);
+  let switching = 0; // when the running switch started (0: none)
+  let checking = false; // a peek asked for auto game mode
+  const isSetUp = (pkg) => {
+    if (!pkg) return false;
+    if (modeGames.includes(pkg) || Array.isArray(gameAccounts[pkg])) return true;
+    return !!app?.gameTaught?.(pkg);
+  };
+  const inSwitch = () => switching && Date.now() - switching < SWITCH_MS;
+  function autoMode(top) {
+    if (!top?.pkg || PASSING.test(top.pkg) || inSwitch()) return;
+    if (left && top.pkg !== left) left = null;
+    if (mode && st.picked) {
+      if (top.pkg === st.picked.pkg) return;
+      if (isSetUp(top.pkg)) { st.picked = top; keepPicked(); auto('game', top); return; }
+      mode = false;
+      try { localStorage.setItem(MODE, '0'); } catch { /* private */ }
+      app?.gameMode?.(false);
+      auto('off', st.picked);
+    } else if (!mode && isSetUp(top.pkg) && top.pkg !== left) {
+      st.picked = top;
+      keepPicked();
+      mode = true;
+      try { localStorage.setItem(MODE, '1'); } catch { /* private */ }
+      app?.gameMode?.(true);
+      auto('on', top);
+    }
+  }
+  if (can) app.gameMode?.(mode); // the app starts not knowing
 
   // Accounts asked for and not yet answered: asked once.
   let asking = false;
@@ -141,11 +197,14 @@ export function createTools({ app, say, react, repaint, relayout }) {
   // The menu opened: what state Shizuku is in, and which app is under the
   // floater (only when no game is picked: a picked game is the one in hand).
   // The accounts only on first use, never again by themselves.
-  function refresh() {
+  // check: game mode's quick list opened, see whether the game is still there.
+  function refresh({ check = false } = {}) {
     if (!can) return;
     st.shizuku = app.toolsState();
     if (!ready()) return;
-    if (!st.picked) { st.top = null; app.toolsPeek(); }
+    // Outside game mode the app under the floater is asked for (the target
+    // when none is picked, and auto game mode); in game mode only on check.
+    if (!st.picked || !mode || check) { st.top = null; checking = true; app.toolsPeek(); }
     if (!st.accounts.length) readAccounts();
   }
 
@@ -166,6 +225,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
     } else if (msg.type === 'top') {
       st.top = msg.app ?? null;
       st.lastAccount = msg.lastAccount ?? st.lastAccount;
+      if (checking) { checking = false; autoMode(st.top); }
       // An older app still sends the accounts with every peek.
       if (setAccounts(msg.accounts)) { relayout('tools'); return; }
     } else if (msg.type === 'accounts') {
@@ -175,6 +235,8 @@ export function createTools({ app, say, react, repaint, relayout }) {
       if (changed) { relayout('tools'); relayout('toolPickAccounts'); return; }
     } else if (msg.type === 'status') {
       if (msg.text) say(msg.text);
+      if (['stopping', 'account', 'starting'].includes(msg.step)) switching ||= Date.now();
+      else if (['done', 'error'].includes(msg.step)) switching = 0;
       if (msg.step === 'error') asking = false;
       if (msg.step === 'error' && mode && /Shizuku/.test(msg.text ?? '')) st.shizuku = app.toolsState();
       react(msg.step);
@@ -264,6 +326,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
             // In game mode a pick changes the game (no unpicking: Leave ends game mode).
             st.picked = st.picked?.pkg === g.pkg && !mode ? null : g;
             keepPicked();
+            if (mode) known(g.pkg);
             // Unpicked: the app under the floater again (not asked while one was picked).
             if (!st.picked && ready()) { st.top = null; app.toolsPeek(); }
           },
@@ -279,7 +342,12 @@ export function createTools({ app, say, react, repaint, relayout }) {
   };
 
   return {
-    can, refresh, receive, rings, setMode, loadGames,
+    can, refresh, receive, rings, setMode, loadGames, isSetUp,
+    // Game mode's quick list: the game's accounts, each a switch (no pages: the list has its own).
+    switchItems: () => mine().map((email) => ({
+      icon: badge(email, st.accounts), label: esc(email.split('@')[0]), on: () => st.lastAccount === email,
+      act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
+    })),
     get state() { return st; },
     get mode() { return mode && !!st.picked; },
     get game() { return target(); },
