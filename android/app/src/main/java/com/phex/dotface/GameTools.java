@@ -221,8 +221,9 @@ final class GameTools {
                 String pkg = topApp();
                 JSONObject o = new JSONObject().put("type", "top");
                 if (pkg != null && isUsable(pkg)) o.put("app", describe(pkg, 72));
-                try { readAccounts(); } catch (Exception e) { Log.w(TAG, "accounts", e); }
-                o.put("accounts", new JSONArray(accounts)).put("lastAccount", prefs.lastAccount());
+                // The accounts are not read here any more (Phex: read once at setup):
+                // the page asks with toolsReadAccounts when it has none, or on Read again.
+                o.put("lastAccount", prefs.lastAccount());
                 page.send(o.toString());
             } catch (Exception e) {
                 Log.w(TAG, "peek", e);
@@ -294,8 +295,21 @@ final class GameTools {
     private static final Pattern ACCOUNT = Pattern.compile("Account \\{name=([^,}]+), type=com\\.google\\}");
     private volatile List<String> accounts = new ArrayList<>();
 
-    /** The phone's Google accounts (from the last peek), as a JSON array of e-mails. */
+    /** The phone's Google accounts (from the last read), as a JSON array of e-mails. */
     String accounts() { return new JSONArray(accounts).toString(); }
+
+    /** Reads the phone's Google accounts once; the answer comes as {type: 'accounts', accounts}. */
+    void readAccountsNow() {
+        if (!"ready".equals(state())) { sendState(); return; }
+        work.execute(() -> {
+            try {
+                readAccounts();
+                page.send(new JSONObject().put("type", "accounts").put("accounts", new JSONArray(accounts)).toString());
+            } catch (Exception e) {
+                fail(e);
+            }
+        });
+    }
 
     private void readAccounts() throws Exception {
         String out = run("dumpsys account | grep -oE 'Account \\{name=[^,}]+, type=com\\.google\\}'")[1];
@@ -305,64 +319,46 @@ final class GameTools {
         accounts = list;
     }
 
-    /** The sign-in button of Play Games' profile screen (English and German). */
-    private static final Pattern GO = Pattern.compile("(?i)continue|weiter|fortfahren|sign in|anmelden");
-    private static final Pattern NODE = Pattern.compile("<node [^>]*>");
-    private static final Pattern BOUNDS = Pattern.compile("bounds=\"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]\"");
 
     /**
      * Waits for Play Games' account list (read with uiautomator, as ADB can),
      * scrolls it until the account shows, and taps it. Gives up after 60 s (the game may first need its own sign-in button).
      */
     private void pick(int id, String game, String account) {
-        String want = account.toLowerCase(Locale.ROOT);
-        // The whole address: a@x.com must not match aa@x.com.
-        Pattern mine = Pattern.compile("(^|[^a-z0-9._%+-])" + Pattern.quote(want) + "($|[^a-z0-9.-])");
+        Pattern mine = UiScreen.accountPattern(account);
         long start = System.currentTimeMillis();
         int swipes = 0, reads = 0, opens = 0, picks = 0;
         boolean sawList = false;
         String last = "", seen = "";
         try {
             while (id == watchId && System.currentTimeMillis() - start < 60_000) {
-                String xml = run("uiautomator dump /data/local/tmp/pointella-ui.xml >/dev/null 2>&1; "
-                        + "cat /data/local/tmp/pointella-ui.xml; rm -f /data/local/tmp/pointella-ui.xml")[1];
-                if (!xml.contains("<hierarchy")) { seen = xml; Thread.sleep(250); continue; }
+                String xml = readScreen();
+                if (xml.isEmpty()) { Thread.sleep(150); continue; }
                 reads++;
                 seen = xml;
-                int[] hit = null, list = null, shown = null, go = null;
-                boolean picker = false;
-                int emails = 0;
-                Matcher m = NODE.matcher(xml);
-                while (m.find()) {
-                    String node = m.group();
-                    String text = (attr(node, "text") + " " + attr(node, "content-desc")).toLowerCase(Locale.ROOT);
-                    picker |= text.contains("@"); // an account list shows e-mails
-                    if (list == null && node.contains("scrollable=\"true\"")
-                            && !node.contains("package=\"" + ctx.getPackageName() + "\"")) list = bounds(node);
-                    boolean ours = node.contains("package=\"" + ctx.getPackageName() + "\"") || node.contains("package=\"" + game + "\"");
-                    if (hit == null && !ours && mine.matcher(text).find()) hit = bounds(node);
-                    if (!ours && attr(node, "text").contains("@")) { emails++; shown = bounds(node); }
-                    if (!ours && GO.matcher(attr(node, "text").trim()).matches()) go = bounds(node);
-                }
+                UiScreen s = UiScreen.read(xml, ctx.getPackageName(), game, mine);
+                int[] hit = s.hit, list = s.list, shown = s.shown, go = s.go;
+                boolean picker = s.picker;
+                int emails = s.emails;
                 sawList |= picker;
                 // A dropdown (Phex's sign-in screen): one e-mail shown, the others
                 // behind it. Tap it to open the list; with several shown it is the
                 // list itself, and tapping one would pick the wrong account.
                 if (hit == null && emails == 1 && shown != null && opens < 3) {
-                    run("input tap " + (shown[0] + shown[2]) / 2 + " " + (shown[1] + shown[3]) / 2);
+                    run("input tap " + UiScreen.middle(shown));
                     opens++;
                     Thread.sleep(500);
                     continue;
                 }
                 // The account shows as the chosen one (alone): sign in with Continue.
                 if (hit != null && emails <= 1 && go != null) {
-                    run("input tap " + (go[0] + go[2]) / 2 + " " + (go[1] + go[3]) / 2);
+                    run("input tap " + UiScreen.middle(go));
                     status("done", "");
                     return;
                 }
                 if (hit != null) {
                     // In the open list: pick it, then look again for Continue.
-                    run("input tap " + (hit[0] + hit[2]) / 2 + " " + (hit[1] + hit[3]) / 2);
+                    run("input tap " + UiScreen.middle(hit));
                     if (++picks >= 3 || emails <= 1) { status("done", ""); return; } // no Continue on this screen
                     Thread.sleep(600);
                     continue;
@@ -381,10 +377,11 @@ final class GameTools {
                     Thread.sleep(250);
                     continue;
                 }
-                Thread.sleep(250);
+                Thread.sleep(100); // reading the screen takes its own time
             }
             if (id != watchId) return;
             // Why, so it can be fixed: the screen as read last goes to Downloads.
+            if (seen.isEmpty()) seen = lastRaw;
             run("cat > /sdcard/Download/pointella-ui.txt <<'POINTELLA_EOF'\n" + seen.replace("POINTELLA_EOF", "") + "\nPOINTELLA_EOF");
             Log.w(TAG, "auto-pick failed: reads=" + reads + " list=" + sawList);
             status("error", reads == 0
@@ -399,16 +396,28 @@ final class GameTools {
         }
     }
 
-    private static String attr(String node, String name) {
-        Matcher m = Pattern.compile(" " + name + "=\"([^\"]*)\"").matcher(node);
-        return m.find() ? m.group(1) : "";
-    }
+    private volatile boolean ttyDump = true; // false once this phone refused `uiautomator dump /dev/tty`
+    private volatile String lastRaw = "";
 
-    private static int[] bounds(String node) {
-        Matcher m = BOUNDS.matcher(node);
-        if (!m.find()) return null;
-        return new int[] { Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
-                Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)) };
+    /**
+     * The screen as uiautomator reads it, "" if it could not. Straight to the
+     * app (/dev/tty) saves writing, reading and deleting a file on every read;
+     * the file way stays for phones that refuse it.
+     */
+    private String readScreen() throws Exception {
+        if (ttyDump) {
+            String out = run("uiautomator dump /dev/tty 2>&1")[1];
+            String xml = UiScreen.xmlOf(out);
+            if (!xml.isEmpty()) return xml;
+            lastRaw = out;
+            if (out.contains("tty") || out.contains("No such") || out.contains("ermission")) ttyDump = false;
+            else return "";
+        }
+        String out = run("uiautomator dump /data/local/tmp/pointella-ui.xml >/dev/null 2>&1; "
+                + "cat /data/local/tmp/pointella-ui.xml; rm -f /data/local/tmp/pointella-ui.xml")[1];
+        String xml = UiScreen.xmlOf(out);
+        if (xml.isEmpty()) lastRaw = out;
+        return xml;
     }
 
     /** Stop the game, open Play Games' account choice, start the game once that screen is left. */
@@ -541,8 +550,13 @@ final class GameTools {
         catch (PackageManager.NameNotFoundException e) { return pkg; }
     }
 
+    // A game's icon as a data: URL, drawn once (Pick game showed up to 40, drawn on every open).
+    private final java.util.Map<String, String> icons = new java.util.concurrent.ConcurrentHashMap<>();
+
     private JSONObject describe(String pkg, int px) throws JSONException {
         JSONObject o = new JSONObject().put("pkg", pkg).put("label", label(pkg));
+        String kept = icons.get(pkg + "@" + px);
+        if (kept != null) return o.put("icon", kept);
         try {
             Drawable d = ctx.getPackageManager().getApplicationIcon(pkg);
             Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
@@ -551,7 +565,9 @@ final class GameTools {
             d.draw(c);
             ByteArrayOutputStream png = new ByteArrayOutputStream();
             b.compress(Bitmap.CompressFormat.PNG, 100, png);
-            o.put("icon", "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP));
+            String url = "data:image/png;base64," + Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP);
+            icons.put(pkg + "@" + px, url);
+            o.put("icon", url);
         } catch (Exception ignored) { }
         return o;
     }

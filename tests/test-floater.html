@@ -214,7 +214,7 @@ try {
 
   // ======================= as in the Android app =======================
   section('as in the app (fake window.Android)');
-  for (const k of ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts', 'dotface:tools:gameAccounts', 'dotface:tools:mode']) localStorage.removeItem(k);
+  for (const k of ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts', 'dotface:tools:games', 'dotface:tools:gameAccounts', 'dotface:tools:mode']) localStorage.removeItem(k);
   let appFrame = null;
   const app = fakeApp(() => appFrame);
   appFrame = await openOverlay({ app, parent: holder });
