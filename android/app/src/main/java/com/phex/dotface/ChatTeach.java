@@ -44,13 +44,13 @@ final class ChatTeach {
 
         FrameLayout root = new FrameLayout(ctx) {
             final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG), num = new Paint(Paint.ANTI_ALIAS_FLAG);
-            { setWillNotDraw(false); num.setColor(Color.WHITE); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(14 * density); }
+            { setWillNotDraw(false); num.setColor(Brand.ON_DOT); num.setTypeface(Brand.display(ctx)); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(14 * density); }
             @Override protected void onDraw(Canvas c) {
                 int[] at = new int[2];
                 getLocationOnScreen(at);
                 int i = 1;
-                for (float[] p : before) mark(c, p[0] - at[0], p[1] - at[1], Color.rgb(60, 140, 255), String.valueOf(i++));
-                for (float[] p : after) mark(c, p[0] - at[0], p[1] - at[1], Color.rgb(40, 190, 110), "➤");
+                for (float[] p : before) mark(c, p[0] - at[0], p[1] - at[1], Brand.DOT, String.valueOf(i++));
+                for (float[] p : after) mark(c, p[0] - at[0], p[1] - at[1], Brand.MOOD_MINT, "➤");
             }
             void mark(Canvas c, float x, float y, int color, String text) {
                 dot.setColor(color);
@@ -101,10 +101,10 @@ final class ChatTeach {
                 JSONObject o = new JSONObject().put("before", points(before)).put("after", points(after));
                 prefs.chatTaps(game, o.toString());
                 if (after.isEmpty()) prefs.gameEnter(game, true);
-                android.widget.Toast.makeText(ctx, "Saved: Say now taps " + before.size() + " time(s), types, then "
-                        + (after.isEmpty() ? "Enter" : "Send"), android.widget.Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Saved: Say now taps " + before.size() + " time(s), types, then "
+                        + (after.isEmpty() ? "Enter" : "Send"), Brand.MOOD_MINT);
             } catch (JSONException e) {
-                android.widget.Toast.makeText(ctx, "Not saved: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Not saved: " + e.getMessage(), Brand.BAD);
             }
             close.run();
         };

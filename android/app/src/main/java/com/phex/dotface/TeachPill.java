@@ -1,9 +1,8 @@
 package com.phex.dotface;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -20,8 +19,8 @@ import android.widget.TextView;
  * layer's buttons. Drag it by its grip (⋮) anywhere; it keeps its place as a
  * share of the screen (Prefs pillX/Y), so it is in the same spot after the
  * screen turns. The explanation shows under it for a few seconds at the
- * start and again on a tap on the count. Look to be restyled with the brand
- * design.
+ * start and again on a tap on the count. Looks: docs/brand.md (.pt-pill,
+ * .pt-grip, .pt-count, .pt-disc.sm, .pt-panel), values in Brand.
  */
 final class TeachPill {
     private static final long HINT_MS = 5000;
@@ -43,35 +42,43 @@ final class TeachPill {
         bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(235, 8, 14, 28));
-        bg.setCornerRadius(dp(28));
-        bg.setStroke(Math.max(1, dp(1)), Color.rgb(100, 170, 255));
-        bar.setBackground(bg);
-        bar.setElevation(dp(6));
+        // .pt-pill (docs/brand.md): night glass, 1px rim, fully round, a lift shadow.
+        bar.setPadding(dp(6), dp(6), dp(6), dp(6));
+        bar.setBackground(Brand.round(ctx, Brand.glass(240), Brand.RIM, 1, 999));
+        bar.setElevation(dp(8));
 
-        TextView grip = new TextView(ctx);
-        grip.setText("⋮");
-        grip.setTextColor(Color.rgb(120, 150, 190));
-        grip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        grip.setPadding(dp(6), 0, dp(4), 0);
-        bar.addView(grip);
+        // .pt-grip: a small grid of dots, not lines.
+        View grip = new View(ctx) {
+            final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
+            { dot.setColor(Brand.INK_MUTED); }
+            @Override protected void onDraw(Canvas c) {
+                float r = 1.4f * density, gx = 5 * density, gy = 6.5f * density;
+                for (int col = 0; col < 2; col++)
+                    for (int row = 0; row < 4; row++)
+                        c.drawCircle(dp(8) + col * gx, (getHeight() - 3 * gy) / 2 + row * gy, r, dot);
+            }
+        };
+        grip.setContentDescription("Drag to move");
+        bar.addView(grip, new LinearLayout.LayoutParams(dp(20), dp(40)));
 
-        count = round("0", Color.rgb(60, 140, 255));
-        count.setTypeface(Typeface.DEFAULT_BOLD);
-        count.setTextColor(Color.WHITE);
+        // .pt-count: the taps so far, in Bungee, dot-soft.
+        count = new TextView(ctx);
+        count.setText("0");
+        count.setGravity(Gravity.CENTER);
+        count.setTypeface(Brand.display(ctx));
+        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        count.setTextColor(Brand.DOT_SOFT);
+        count.setMinWidth(dp(36));
         count.setContentDescription("Taps so far; tap for help");
-        bar.addView(count);
+        bar.addView(count, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)));
 
+        // The explanation folds into a .pt-panel.
         hint = new TextView(ctx);
-        hint.setTextColor(Color.rgb(205, 221, 238));
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        hint.setPadding(dp(12), dp(8), dp(12), dp(8));
-        GradientDrawable hb = new GradientDrawable();
-        hb.setColor(Color.argb(230, 8, 14, 28));
-        hb.setCornerRadius(dp(14));
-        hint.setBackground(hb);
+        Brand.body(hint, Brand.INK, 15);
+        hint.setLineSpacing(0, 1.3f);
+        hint.setPadding(dp(16), dp(12), dp(16), dp(12));
+        hint.setBackground(Brand.panel(ctx));
+        hint.setElevation(dp(8));
         hint.setVisibility(View.GONE);
         hint.setMaxWidth(dp(320));
 
@@ -96,7 +103,7 @@ final class TeachPill {
 
     /** One of the layer's buttons: an emoji in a circle. */
     TextView button(String icon, String what, View.OnClickListener click) {
-        TextView b = round(icon, Color.argb(0, 0, 0, 0));
+        TextView b = disc(icon);
         b.setContentDescription(what);
         b.setOnClickListener(click);
         bar.addView(b);
@@ -104,10 +111,7 @@ final class TeachPill {
     }
 
     /** Lit (a mode that is on) or not. */
-    void lit(TextView b, boolean on) {
-        GradientDrawable d = (GradientDrawable) b.getBackground();
-        d.setColor(on ? Color.rgb(230, 150, 40) : Color.argb(0, 0, 0, 0));
-    }
+    void lit(TextView b, boolean on) { Brand.disc(b, on); }
 
     void enable(TextView b, boolean on) {
         b.setEnabled(on);
@@ -182,18 +186,15 @@ final class TeachPill {
         });
     }
 
-    private TextView round(String text, int fill) {
+    /** .pt-disc.sm: a 40dp disc with an emoji. */
+    private TextView disc(String icon) {
         TextView t = new TextView(ctx);
-        t.setText(text);
+        t.setText(icon);
         t.setGravity(Gravity.CENTER);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        t.setTextColor(Color.WHITE);
-        GradientDrawable d = new GradientDrawable();
-        d.setShape(GradientDrawable.OVAL);
-        d.setColor(fill);
-        t.setBackground(d);
+        Brand.disc(t, false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        lp.setMargins(dp(2), 0, dp(2), 0);
+        lp.setMargins(dp(4), 0, dp(4), 0);
         t.setLayoutParams(lp);
         return t;
     }

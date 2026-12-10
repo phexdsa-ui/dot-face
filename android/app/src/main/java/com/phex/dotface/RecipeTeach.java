@@ -5,7 +5,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -16,7 +15,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
@@ -50,18 +48,18 @@ final class RecipeTeach {
 
         FrameLayout root = new FrameLayout(ctx) {
             final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG), num = new Paint(Paint.ANTI_ALIAS_FLAG);
-            { setWillNotDraw(false); num.setColor(Color.WHITE); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(13 * density); }
+            { setWillNotDraw(false); num.setColor(Brand.ON_DOT); num.setTypeface(Brand.display(ctx)); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(13 * density); }
             @Override protected void onDraw(Canvas c) {
                 int[] at = new int[2];
                 getLocationOnScreen(at);
                 int i = 1;
                 for (Step s : steps) {
-                    dot.setColor(s.find ? Color.rgb(230, 150, 40) : Color.rgb(60, 140, 255));
+                    dot.setColor(s.find ? Brand.MOOD_AMBER : Brand.DOT);
                     c.drawCircle(s.x - at[0], s.y - at[1], 15 * density, dot);
                     c.drawText(String.valueOf(i++), s.x - at[0], s.y - at[1] + 5 * density, num);
                 }
                 if (avatarAt[0] >= 0) {
-                    dot.setColor(Color.rgb(40, 190, 110));
+                    dot.setColor(Brand.MOOD_MINT);
                     dot.setStyle(Paint.Style.STROKE);
                     dot.setStrokeWidth(3 * density);
                     float h = 32 * density;
@@ -84,28 +82,37 @@ final class RecipeTeach {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(14 * density);
         box.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(240, 8, 14, 28));
-        bg.setCornerRadius(18 * density);
-        bg.setStroke(Math.max(1, Math.round(density)), Color.rgb(100, 170, 255));
-        box.setBackground(bg);
+        // Dialog pattern (docs/brand.md): a panel, an emoji and a title, the field, two pills.
+        box.setBackground(Brand.panel(ctx));
+        box.setElevation(8 * density);
         TextView ask = new TextView(ctx);
-        ask.setText("Name on the button");
-        ask.setTextColor(Color.rgb(205, 221, 238));
+        ask.setText("🙂  Name on the button");
+        Brand.body(ask, Brand.INK, 20);
+        ask.setTypeface(Brand.text(ctx), android.graphics.Typeface.BOLD);
         box.addView(ask);
         EditText name = new EditText(ctx);
         name.setText(suggested);
         name.setSingleLine(true);
-        name.setTextColor(Color.WHITE);
-        name.setMinWidth(Math.round(220 * density));
-        box.addView(name);
+        Brand.body(name, Brand.INK, 16);
+        name.setHintTextColor(Brand.INK_MUTED);
+        name.setMinWidth(Math.round(240 * density));
+        int fp = Math.round(12 * density);
+        name.setPadding(fp, fp, fp, fp);
+        name.setBackground(Brand.round(ctx, Brand.NIGHT_700, Brand.RIM_STRONG, 1.5f, 10));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        np.topMargin = np.bottomMargin = Math.round(12 * density);
+        box.addView(name, np);
         LinearLayout row = new LinearLayout(ctx);
         row.setGravity(Gravity.END);
         Button back = new Button(ctx), ok = new Button(ctx);
-        back.setText("Back");
-        ok.setText("Save");
+        back.setText("Not now");
+        ok.setText("Save account");
+        Brand.button(back, false);
+        Brand.button(ok, true);
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gap.leftMargin = Math.round(8 * density);
         row.addView(back);
-        row.addView(ok);
+        row.addView(ok, gap);
         box.addView(row);
         box.setVisibility(View.GONE);
         box.setClickable(true); // a tap on it is no step
@@ -190,7 +197,7 @@ final class RecipeTeach {
                     if (avatarNext[0]) {
                         tools.grabAvatar(x, y, Math.round(64 * density), (url) -> {
                             avatarNext[0] = false;
-                            if (url.isEmpty()) Toast.makeText(ctx, "The screen could not be read (Shizuku?)", Toast.LENGTH_LONG).show();
+                            if (url.isEmpty()) BrandToast.show(ctx, "The screen could not be read (Shizuku?)", Brand.BAD);
                             else { avatar[0] = url; avatarAt[0] = x; avatarAt[1] = y; }
                             showAgain.run();
                         });
@@ -200,7 +207,7 @@ final class RecipeTeach {
                         Step s = new Step();
                         s.x = x; s.y = y; s.find = find[0]; s.patch = patch;
                         steps.add(s);
-                        if (patch.isEmpty()) Toast.makeText(ctx, "No picture of this step (screen not readable): it will tap after a pause", Toast.LENGTH_LONG).show();
+                        if (patch.isEmpty()) BrandToast.show(ctx, "No picture of this step (screen not readable): it will tap after a pause", Brand.MOOD_AMBER);
                         tools.tapThrough(x, y, () -> root.postDelayed(showAgain, 250));
                     });
                 }, 120); // the layer is off the screen before it is read
@@ -218,7 +225,7 @@ final class RecipeTeach {
         back.setOnClickListener(v -> { unfocus.run(); box.setVisibility(View.GONE); });
         save.setOnClickListener(v -> {
             if (steps.isEmpty() && google.isEmpty()) {
-                Toast.makeText(ctx, "A Facebook slot needs its taps: tap the steps first", Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "A Facebook slot needs its taps: tap the steps first", Brand.MOOD_AMBER);
                 return;
             }
             askName.run();
@@ -234,9 +241,9 @@ final class RecipeTeach {
                 JSONObject r = new JSONObject().put("id", "r" + System.currentTimeMillis()).put("name", n)
                         .put("google", google).put("avatar", avatar[0]).put("steps", a);
                 tools.saveRecipe(pkg, r);
-                Toast.makeText(ctx, "Saved: " + n + " (" + steps.size() + " steps)", Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Saved: " + n + " (" + steps.size() + " steps)", Brand.MOOD_MINT);
             } catch (JSONException e) {
-                Toast.makeText(ctx, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Not saved: " + e.getMessage(), Brand.BAD);
             }
             close.run();
         });

@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
         // Which build this is, and whether a newer one is out (tap = Update).
         TextView build = text("", 13);
         build.setPadding(0, dp(28), 0, 0);
-        build.setTextColor(Color.rgb(140, 160, 185));
+        build.setTextColor(Brand.INK_MUTED);
         long mine;
         try { mine = Updater.versionCode(this); } catch (Exception e) { mine = -1; }
         build.setText(Updater.buildLine(mine, -1));
