@@ -77,7 +77,7 @@
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
-                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
+                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsReadAccounts(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
                   discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
                   Android.gameTexts(game), gameSay(text, enter), gameSayIn(game, text, enter), gameTeach(game, label), gameTaught(game) (game mode › Say)
@@ -764,7 +764,7 @@ const gameRing = () => {
   const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   return [
     { icon: () => (g?.icon ? `<img class="ic" src="${g.icon}" alt="">` : '🎯'), label: esc(gameShort(g?.label)),
-      theme: 'coin', on: () => true, ring: 'toolGames', act: tools.loadGames },
+      theme: 'coin', on: () => true, ring: 'toolGames', act: () => tools.loadGames() },
     { icon: '👤', label: 'Accounts', ring: 'tools' },
     { icon: '🔄', label: 'Restart', act: tools.restart },
     { icon: '💬', label: 'Discord', ring: 'discord', feature: 'discord' },

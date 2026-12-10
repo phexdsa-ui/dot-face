@@ -14,8 +14,14 @@
 // (GameTools.switchAccount, via Play Games' settings screen, is left out of
 // the ring: too slow, Phex 2026-12-08.)
 //
+// Reads cost time (each is a shell command through Shizuku), so (Phex
+// 2026-12-10) the accounts and the game list are read once and kept; ✏️ Which
+// and the picker have a 🔁 Read again row for a new account or game. Opening
+// the menu with a game picked reads nothing.
+//
 // The app answers through dotface.tools(message) (overlay.html passes it to
-// receive): {type: 'state', shizuku}, {type: 'top', app}, {type: 'status', step, text}.
+// receive): {type: 'state', shizuku}, {type: 'top', app}, {type: 'accounts',
+// accounts}, {type: 'status', step, text}.
 
 const PAGE = 7; // games per ring in the picker
 const ACCOUNTS = 6; // accounts per page in the Tools ring
@@ -23,6 +29,7 @@ const KEY = 'dotface:tools:accounts'; // the accounts, so the ring has them befo
 const ORDER = 'dotface:tools:order'; // Phex's order of the accounts (long press moves one between pages)
 const GAME = 'dotface:tools:game'; // the game picked with 🎮, kept between starts (Phex)
 const GAME_ACCOUNTS = 'dotface:tools:gameAccounts'; // {pkg: [emails]}: the accounts a game uses (Phex: "matching to the game")
+const GAMES = 'dotface:tools:games'; // the game list, read once (Read again in the picker)
 const MODE = 'dotface:tools:mode'; // game mode on: the menu opens on the picked game's ring (overlay.html)
 
 const SHIZUKU = {
@@ -77,6 +84,8 @@ export function createTools({ app, say, react, repaint, relayout }) {
   try { keptGame = JSON.parse(localStorage.getItem(GAME)); } catch { /* none yet */ }
   let gameAccounts = {};
   try { gameAccounts = JSON.parse(localStorage.getItem(GAME_ACCOUNTS)) || {}; } catch { /* none yet */ }
+  let keptGames = null;
+  try { keptGames = JSON.parse(localStorage.getItem(GAMES)); } catch { /* none yet */ }
   let mode = false;
   try { mode = localStorage.getItem(MODE) === '1' && !!keptGame; } catch { /* private */ }
   const st = { shizuku: 'missing', top: null, picked: keptGame, games: [], page: 0, onlyGames: true,
@@ -119,47 +128,79 @@ export function createTools({ app, say, react, repaint, relayout }) {
   }
   const ready = () => st.shizuku === 'ready';
 
-  // The menu opened: what state Shizuku is in, and which app is under the floater.
+  // Accounts asked for and not yet answered: asked once.
+  let asking = false;
+  let loud = false; // Read again: say what came back
+  function readAccounts(again = false) {
+    if (!app?.toolsReadAccounts || asking) return;
+    asking = true;
+    loud = again;
+    app.toolsReadAccounts();
+  }
+
+  // The menu opened: what state Shizuku is in, and which app is under the
+  // floater (only when no game is picked: a picked game is the one in hand).
+  // The accounts only on first use, never again by themselves.
   function refresh() {
     if (!can) return;
-    st.top = null;
     st.shizuku = app.toolsState();
-    if (ready()) app.toolsPeek();
+    if (!ready()) return;
+    if (!st.picked) { st.top = null; app.toolsPeek(); }
+    if (!st.accounts.length) readAccounts();
+  }
+
+  function setAccounts(list) {
+    if (!Array.isArray(list) || !list.length || JSON.stringify(list) === JSON.stringify(st.accounts)) return false;
+    st.accounts = list;
+    st.accountPage = 0;
+    try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* private */ }
+    return true;
   }
 
   function receive(msg) {
     if (msg.type === 'state') {
       st.shizuku = msg.shizuku;
-      if (ready() && !st.top) app.toolsPeek();
+      asking = false; // not ready: a read asked for is not coming
+      if (ready() && !st.top && !st.picked) app.toolsPeek();
+      if (ready() && !st.accounts.length) readAccounts();
     } else if (msg.type === 'top') {
       st.top = msg.app ?? null;
       st.lastAccount = msg.lastAccount ?? st.lastAccount;
-      const list = Array.isArray(msg.accounts) ? msg.accounts : st.accounts;
-      if (list.length && JSON.stringify(list) !== JSON.stringify(st.accounts)) {
-        st.accounts = list;
-        st.accountPage = 0;
-        try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { /* private */ }
-        relayout('tools'); // more or fewer buttons
-        return;
-      }
+      // An older app still sends the accounts with every peek.
+      if (setAccounts(msg.accounts)) { relayout('tools'); return; }
+    } else if (msg.type === 'accounts') {
+      asking = false;
+      const changed = setAccounts(msg.accounts);
+      if (loud) say(changed ? `${st.accounts.length} accounts` : 'Accounts: no change');
+      if (changed) { relayout('tools'); relayout('toolPickAccounts'); return; }
     } else if (msg.type === 'status') {
       if (msg.text) say(msg.text);
+      if (msg.step === 'error') asking = false;
       if (msg.step === 'error' && mode && /Shizuku/.test(msg.text ?? '')) st.shizuku = app.toolsState();
       react(msg.step);
     }
     repaint();
   }
 
-  function loadGames() {
+  // The picker's games: read once and kept (they hardly change); again = Read again.
+  function loadGames(again = false) {
+    st.page = 0;
+    if (!again && keptGames?.list?.length) {
+      st.games = keptGames.list;
+      st.onlyGames = keptGames.onlyGames !== false;
+      return;
+    }
     try {
       const r = JSON.parse(app.toolsGames());
       st.games = r.list ?? [];
       st.onlyGames = r.onlyGames !== false;
+      keptGames = { onlyGames: st.onlyGames, list: st.games };
+      try { localStorage.setItem(GAMES, JSON.stringify(keptGames)); } catch { /* full or private */ }
+      if (again) say(`${st.games.length} games`);
     } catch (err) {
       st.games = [];
       say(`No games listed: ${err.message}`);
     }
-    st.page = 0;
   }
 
   // Restart and Switch account need Shizuku: if it is not ready, its next step instead.
@@ -177,7 +218,7 @@ export function createTools({ app, say, react, repaint, relayout }) {
         icon: () => iconOf(target()),
         label: () => (target() ? coinName(target().label) : 'Pick game'), theme: 'coin',
         on: () => !!st.picked,
-        ring: 'toolGames', act: loadGames,
+        ring: 'toolGames', act: () => loadGames(),
       },
       // One tap: restart the game as that account.
       // Hold one to move it between page 1 and the rest.
@@ -207,6 +248,8 @@ export function createTools({ app, say, react, repaint, relayout }) {
         on: () => (listFor(target()?.pkg) ?? st.accounts).includes(email),
         act: () => toggleAccount(email), stay: true,
       })),
+      // A new Google account on the phone: read them again (the only read after the first).
+      { icon: '🔁', label: 'Read again', act: whenReady(() => readAccounts(true)), stay: true },
       back('tools'),
     ],
     // The picker: a page of games, More for the next page, Back to Tools.
@@ -221,11 +264,15 @@ export function createTools({ app, say, react, repaint, relayout }) {
             // In game mode a pick changes the game (no unpicking: Leave ends game mode).
             st.picked = st.picked?.pkg === g.pkg && !mode ? null : g;
             keepPicked();
+            // Unpicked: the app under the floater again (not asked while one was picked).
+            if (!st.picked && ready()) { st.top = null; app.toolsPeek(); }
           },
           ring: mode ? 'main' : 'tools', again: mode,
         })),
         ...(pages > 1 ? [{ icon: '⏭️', label: `More ${st.page + 1}/${pages}`, act: () => { st.page = (st.page + 1) % pages; }, ring: 'toolGames', again: true }] : []),
         ...(!shown.length ? [{ icon: '🤷', label: 'No games', act: () => say('No apps found to pick'), stay: true }] : []),
+        // A newly installed game: read the list again.
+        { icon: '🔁', label: 'Read again', act: () => loadGames(true), ring: 'toolGames', again: true },
         back('tools'),
       ];
     },

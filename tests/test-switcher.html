@@ -8,7 +8,8 @@
   simulated touches, with a fake window.Android that answers like the app
   (GameTools.java) and writes down every call: Say's chat taps (📍 Taps,
   said in the picked game), the account buttons and their
-  pages, a tap restarts the game as that account, a long press moves an
+  pages, the accounts and the game list read once (Read again), no reads
+  when the menu opens with a game picked, a tap restarts the game as that account, a long press moves an
   account to page 1 or back (kept), sliding off a button does nothing, the
   picked game is kept between starts, Shizuku not ready asks for setup.
   Then Setup's feature switches (?off=) in a plain browser. The phone side
@@ -51,8 +52,14 @@ function fakeApp(getFrame, state = 'ready') {
     toolsPeek: (...a) => {
       calls.push(['toolsPeek', ...a]);
       setTimeout(() => dotface()?.tools({
-        type: 'top', app: { pkg: 'com.top.game', label: 'Top Game', icon: ICON }, accounts: ACCOUNTS, lastAccount: '',
+        type: 'top', app: { pkg: 'com.top.game', label: 'Top Game', icon: ICON }, lastAccount: '',
       }), 30);
+    },
+    // The accounts come only when asked (read once, Phex 2026-12-10).
+    accounts: ACCOUNTS,
+    toolsReadAccounts(...a) {
+      calls.push(['toolsReadAccounts', ...a]);
+      setTimeout(() => dotface()?.tools({ type: 'accounts', accounts: this.accounts }), 30);
     },
     toolsGames: note('toolsGames', JSON.stringify({ onlyGames: true, list: [
       { pkg: 'com.example.game', label: 'Example', icon: ICON }, { pkg: 'com.other.game', label: 'Other' }] })),
@@ -109,6 +116,7 @@ try {
   localStorage.removeItem('dotface:tools:order');
   localStorage.removeItem('dotface:tools:game');
   localStorage.removeItem('dotface:tools:accounts');
+  localStorage.removeItem('dotface:tools:games');
 
   // ======================= the account buttons =======================
   section('account buttons');
@@ -116,6 +124,7 @@ try {
   await f.open();
   check('main ring has Switcher in the app', f.labels().includes('Switcher'), f.labels().join(', '));
   check('opening the menu asks for the game under the floater', app.called('toolsPeek').length >= 1);
+  check('no accounts known yet: they are read once', await until(() => app.called('toolsReadAccounts').length === 1, 1500), String(app.called('toolsReadAccounts').length));
   await f.press('Switcher');
   await until(() => accountsShown(f).length === 6, 2000);
   check('Switcher: the game under the floater, 6 accounts, More, Restart, Shizuku, Back',
@@ -142,6 +151,7 @@ try {
   // One tap: restart the game as that account.
   await f.press('player3');
   const as = app.called('toolsRestartAs');
+  check('the accounts were read only that once', app.called('toolsReadAccounts').length === 1, String(app.called('toolsReadAccounts').length));
   check('a tap restarts the game as that account', as.length === 1 && as[0][1] === 'com.top.game' && as[0][2] === 'player3@gmail.com', JSON.stringify(as));
   check('... and the menu closes', await until(() => !f.has('menu'), 1500));
 
@@ -196,6 +206,49 @@ try {
   check('... and it is no longer kept', !localStorage.getItem('dotface:tools:game'));
   check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
   frame.remove();
+
+  // ======================= reads: once, then kept =======================
+  section('reads once (Phex: no more reads)');
+  localStorage.removeItem('dotface:tools:game');
+  ({ frame, app, f } = await appFloater());
+  await f.open();
+  check('accounts known from before: opening the menu reads none', app.called('toolsReadAccounts').length === 0, JSON.stringify(app.calls.map((c) => c[0])));
+  await f.press('Switcher');
+  await f.press('Top Game');
+  check('the picker shows the kept game list, the app is not asked again', app.called('toolsGames').length === 0 && f.labels().includes('Example'), f.labels().join(', '));
+  check('the picker has Read again', f.labels().includes('Read again'), f.labels().join(', '));
+  await f.press('Read again');
+  check('Read again asks the app for the games once', app.called('toolsGames').length === 1);
+  await f.press('Example'); // picks it, back to Switcher
+  let n = app.calls.length;
+  frame.contentWindow.dotface.menu(false);
+  await wait(300);
+  const peeks = app.called('toolsPeek').length;
+  await f.open();
+  check('a game picked: opening the menu asks nothing (no peek, no account read)',
+    app.called('toolsPeek').length === peeks && app.called('toolsReadAccounts').length === 0, JSON.stringify(app.calls.slice(n).map((c) => c[0])));
+  await f.press('Switcher');
+  check('... and the Switcher still has its accounts', accountsShown(f).length === 6, accountsShown(f).join());
+  await f.press('Which');
+  check('Which has Read again', f.labels().includes('Read again'), f.labels().join(', '));
+  app.accounts = [...ACCOUNTS, 'player8@gmail.com'];
+  await f.press('Read again');
+  check('Read again reads the accounts once', app.called('toolsReadAccounts').length === 1);
+  check('... and the new account shows in Which', await until(() => f.labels().includes('player8'), 1500), f.labels().join(', '));
+  check('... and is kept', (JSON.parse(localStorage.getItem('dotface:tools:accounts')) ?? []).includes('player8@gmail.com'));
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // A game mode menu reads nothing either.
+  localStorage.setItem('dotface:tools:mode', '1');
+  ({ frame, app, f } = await appFloater());
+  await f.open();
+  check('game mode: opening the menu makes no peek and no account read',
+    app.called('toolsPeek').length === 0 && app.called('toolsReadAccounts').length === 0, JSON.stringify(app.calls.map((c) => c[0])));
+  frame.remove();
+  localStorage.removeItem('dotface:tools:mode');
+  localStorage.removeItem('dotface:tools:game');
+  localStorage.setItem('dotface:tools:accounts', JSON.stringify(ACCOUNTS));
 
   // ======================= Shizuku not ready =======================
   section('Shizuku not running');
