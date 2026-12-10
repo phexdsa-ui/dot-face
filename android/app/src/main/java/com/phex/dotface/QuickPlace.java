@@ -47,4 +47,24 @@ final class QuickPlace {
         y = Math.max(0, Math.min(y, sh - h));
         return new int[] { x, y };
     }
+
+    // ---- the teach pill (TeachPill): a small bar you drag out of the way ----
+
+    /**
+     * Where the pill goes in a W x H layer: its middle at fx, fy (shares of
+     * the layer, so it keeps its place when the screen turns; fx -1 = not
+     * moved yet: top middle, top px down), kept inside. Returns {left, top}.
+     */
+    static int[] pill(float fx, float fy, int W, int H, int w, int h, int top) {
+        int cx = fx < 0 ? W / 2 : Math.round(fx * W);
+        int cy = fx < 0 ? top + h / 2 : Math.round(fy * H);
+        int left = Math.max(0, Math.min(cx - w / 2, W - w));
+        int t = Math.max(0, Math.min(cy - h / 2, H - h));
+        return new int[] { left, t };
+    }
+
+    /** The pill's middle as shares of the layer, for pill() later. */
+    static float[] pillShare(int left, int top, int W, int H, int w, int h) {
+        return new float[] { (left + w / 2f) / Math.max(1, W), (top + h / 2f) / Math.max(1, H) };
+    }
 }

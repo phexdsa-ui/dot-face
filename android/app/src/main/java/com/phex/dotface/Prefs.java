@@ -123,6 +123,11 @@ final class Prefs {
     int y() { return p.getInt("y", -1); }
     void place(int x, int y) { p.edit().putInt("x", x).putInt("y", y).apply(); }
 
+    /** The teach pill's place (TeachPill): its middle as shares of the screen; -1 = not moved yet. */
+    float pillX() { return p.getFloat("pillX", -1f); }
+    float pillY() { return p.getFloat("pillY", -1f); }
+    void pill(float x, float y) { p.edit().putFloat("pillX", x).putFloat("pillY", y).apply(); }
+
     /** Game mode's fixed place (pixels; -1 = none yet): where it was last put down in game mode. */
     int gameX() { return p.getInt("gameX", -1); }
     int gameY() { return p.getInt("gameY", -1); }

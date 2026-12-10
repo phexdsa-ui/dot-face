@@ -93,4 +93,28 @@ public class QuickPlaceTest {
         assertTrue("a flick flies under a second", QuickPlace.GAME_FLIGHT_MS > 0 && QuickPlace.GAME_FLIGHT_MS <= 1000);
         assertTrue("the way back is quick", QuickPlace.GAME_HOME_MS > 0 && QuickPlace.GAME_HOME_MS <= 400);
     }
+
+    // ---- the teach pill (Phex: the panel covered the game; portrait did not fit) ----
+
+    @Test public void thePillStartsSmallAtTheTopMiddle() {
+        int[] at = QuickPlace.pill(-1, -1, 2316, 1080, 300, 56, 70);
+        assertEquals((2316 - 300) / 2, at[0]);
+        assertEquals(70, at[1]);
+    }
+
+    @Test public void thePillKeepsItsPlaceWhenTheScreenTurns() {
+        float[] share = QuickPlace.pillShare(1900, 900, 2316, 1080, 300, 56); // bottom right in landscape
+        int[] portrait = QuickPlace.pill(share[0], share[1], 1080, 2316, 300, 56, 70);
+        assertTrue("still on the right", portrait[0] + 150 > 1080 * 0.8);
+        assertTrue("still low", portrait[1] > 2316 * 0.75);
+        assertTrue("inside the screen", portrait[0] >= 0 && portrait[0] + 300 <= 1080 && portrait[1] + 56 <= 2316);
+    }
+
+    @Test public void thePillNeverLeavesTheScreen() {
+        int[] at = QuickPlace.pill(1.2f, -0.1f + 0.0f, 1080, 2316, 300, 56, 70);
+        assertEquals(1080 - 300, at[0]);
+        assertEquals(0, at[1]);
+        int[] wide = QuickPlace.pill(0.5f, 0.5f, 200, 400, 300, 56, 70); // a pill wider than the screen
+        assertEquals(0, wide[0]);
+    }
 }

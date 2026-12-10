@@ -7,7 +7,6 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -33,7 +32,8 @@ import org.json.JSONObject;
  * 📍 Spot: the picture must be back at the same place. 🔍 Picture: it is
  * looked for anywhere (accounts that swap places) and tapped where it is.
  * 🙂 Avatar: the next tap marks your character; its square is the button's
- * picture. The name is typed at the top. Saved through GameTools.saveRecipe.
+ * picture. The controls are a small pill you drag aside (TeachPill); the
+ * name is asked on 💾. Saved through GameTools.saveRecipe.
  */
 final class RecipeTeach {
     private RecipeTeach() { }
@@ -72,54 +72,58 @@ final class RecipeTeach {
         };
         root.setBackgroundColor(Color.argb(40, 0, 0, 0));
 
+        // The controls: a small pill you drag out of the way (TeachPill); the name is asked on Save.
+        TeachPill pill = new TeachPill(ctx, root);
+        TextView kind = pill.button("📍", "Spot or picture: how the next tap finds its screen", null);
+        TextView face = pill.button("🙂", "Avatar: the next tap marks your character", null);
+        TextView undo = pill.button("↶", "Undo", null);
+        TextView save = pill.button("💾", "Save", null);
+        TextView cancel = pill.button("✕", "Cancel", null);
+        // The name box, shown on Save.
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = Math.round(10 * density);
+        int pad = Math.round(14 * density);
         box.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(235, 8, 14, 28));
-        bg.setCornerRadius(14 * density);
-        bg.setStroke(Math.round(density), Color.rgb(100, 170, 255));
+        bg.setColor(Color.argb(240, 8, 14, 28));
+        bg.setCornerRadius(18 * density);
+        bg.setStroke(Math.max(1, Math.round(density)), Color.rgb(100, 170, 255));
         box.setBackground(bg);
+        TextView ask = new TextView(ctx);
+        ask.setText("Name on the button");
+        ask.setTextColor(Color.rgb(205, 221, 238));
+        box.addView(ask);
         EditText name = new EditText(ctx);
         name.setText(suggested);
         name.setSingleLine(true);
         name.setTextColor(Color.WHITE);
-        name.setHint("Name on the button");
+        name.setMinWidth(Math.round(220 * density));
         box.addView(name);
-        TextView say = new TextView(ctx);
-        say.setTextColor(Color.rgb(205, 221, 238));
-        say.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        say.setGravity(Gravity.CENTER);
-        box.addView(say);
         LinearLayout row = new LinearLayout(ctx);
-        row.setGravity(Gravity.CENTER);
-        Button kind = new Button(ctx), face = new Button(ctx), undo = new Button(ctx), save = new Button(ctx), cancel = new Button(ctx);
-        face.setText("🙂 Avatar");
-        undo.setText("Undo");
-        save.setText("Save");
-        cancel.setText("✕");
-        row.addView(kind);
-        row.addView(face);
-        row.addView(undo);
-        row.addView(save);
-        row.addView(cancel);
+        row.setGravity(Gravity.END);
+        Button back = new Button(ctx), ok = new Button(ctx);
+        back.setText("Back");
+        ok.setText("Save");
+        row.addView(back);
+        row.addView(ok);
         box.addView(row);
-        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP);
-        bp.topMargin = Math.round(20 * density);
-        bp.leftMargin = bp.rightMargin = Math.round(8 * density);
-        root.addView(box, bp);
+        box.setVisibility(View.GONE);
+        box.setClickable(true); // a tap on it is no step
+        root.addView(box, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         Runnable paint = () -> {
-            kind.setText(find[0] ? "🔍 Picture" : "📍 Spot");
+            kind.setText(find[0] ? "🔍" : "📍");
+            pill.lit(face, avatarNext[0]);
+            pill.count(steps.size());
             String first = google.isEmpty() ? "" : "Be in " + gameLabel + " as " + google + " already. ";
-            say.setText(busy[0] ? "Reading the screen…"
+            pill.hint(busy[0] ? "Reading the screen…"
                     : avatarNext[0] ? "Tap your character: its square becomes the button's picture."
-                    : first + "Tap each step that switches to this account (" + steps.size() + " so far); each tap goes to the game. "
-                    + (find[0] ? "🔍 the next tap's picture is looked for anywhere." : "📍 the next tap waits for the same screen at that spot."));
-            undo.setEnabled(!steps.isEmpty() || !avatar[0].isEmpty());
+                    : first + "Tap each step that switches to this account; each tap goes to the game. "
+                    + (find[0] ? "🔍 the next tap's picture is looked for anywhere (accounts that swap places)."
+                            : "📍 the next tap waits for the same screen at that spot. Tap 📍 for 🔍.")
+                    + " Drag ⋮ to move this bar; tap the number for this help.");
+            pill.enable(undo, !steps.isEmpty() || !avatar[0].isEmpty());
             root.invalidate();
         };
 
@@ -146,6 +150,12 @@ final class RecipeTeach {
             lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
         };
+        Runnable askName = () -> {
+            box.setVisibility(View.VISIBLE);
+            lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
+            name.post(() -> { name.requestFocus(); name.selectAll(); if (ime != null) ime.showSoftInput(name, 0); });
+        };
         name.setOnTouchListener((v, ev) -> {
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && (lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
                 lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -154,7 +164,7 @@ final class RecipeTeach {
             }
             return false;
         });
-        name.setOnEditorActionListener((v, action, ev) -> { unfocus.run(); return true; });
+        name.setOnEditorActionListener((v, action, ev) -> { ok.performClick(); return true; });
         Runnable hide = () -> {
             unfocus.run();
             root.setVisibility(View.INVISIBLE);
@@ -170,7 +180,7 @@ final class RecipeTeach {
         };
 
         root.setOnTouchListener((v, ev) -> {
-            if (ev.getActionMasked() != MotionEvent.ACTION_UP || busy[0]) return true;
+            if (ev.getActionMasked() != MotionEvent.ACTION_UP || busy[0] || box.getVisibility() == View.VISIBLE) return true;
             int x = Math.round(ev.getRawX()), y = Math.round(ev.getRawY());
             busy[0] = true;
             paint.run();
@@ -197,22 +207,26 @@ final class RecipeTeach {
             }, 30);
             return true;
         });
-        kind.setOnClickListener(v -> { find[0] = !find[0]; paint.run(); });
-        face.setOnClickListener(v -> { avatarNext[0] = true; paint.run(); });
+        kind.setOnClickListener(v -> { find[0] = !find[0]; paint.run(); pill.showHint(); });
+        face.setOnClickListener(v -> { avatarNext[0] = !avatarNext[0]; paint.run(); pill.showHint(); });
         undo.setOnClickListener(v -> {
             if (!steps.isEmpty()) steps.remove(steps.size() - 1);
             else { avatar[0] = ""; avatarAt[0] = avatarAt[1] = -1; }
             paint.run();
         });
         cancel.setOnClickListener(v -> { unfocus.run(); close.run(); });
+        back.setOnClickListener(v -> { unfocus.run(); box.setVisibility(View.GONE); });
         save.setOnClickListener(v -> {
-            unfocus.run();
-            String n = name.getText().toString().trim();
-            if (n.isEmpty()) n = suggested.isEmpty() ? "Account" : suggested;
             if (steps.isEmpty() && google.isEmpty()) {
                 Toast.makeText(ctx, "A Facebook slot needs its taps: tap the steps first", Toast.LENGTH_LONG).show();
                 return;
             }
+            askName.run();
+        });
+        ok.setOnClickListener(v -> {
+            unfocus.run();
+            String n = name.getText().toString().trim();
+            if (n.isEmpty()) n = suggested.isEmpty() ? "Account" : suggested;
             try {
                 JSONArray a = new JSONArray();
                 for (Step s : steps) a.put(new JSONObject().put("x", s.x).put("y", s.y).put("find", s.find)
@@ -228,5 +242,6 @@ final class RecipeTeach {
         });
         paint.run();
         wm.addView(root, lp);
+        root.post(pill::showHint); // the explanation once, then it folds away
     }
 }
