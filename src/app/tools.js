@@ -141,6 +141,22 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
   }
   const ready = () => st.shizuku === 'ready';
 
+  // ---------- account recipes (game mode › Switch) ----------
+  // A game's account button can be a recipe the app keeps (GameTools,
+  // RecipeTeach): a Google account and/or taught taps, with the avatar and
+  // name captured for that game. Google accounts without one stay as before.
+  let recipes = { pkg: null, active: '', list: [] };
+  const recipesOf = (pkg) => {
+    if (!pkg || !app?.recipes) return { active: '', list: [] };
+    if (recipes.pkg !== pkg) {
+      try { recipes = { pkg, ...JSON.parse(app.recipes(pkg)) }; } catch { recipes = { pkg, active: '', list: [] }; }
+      recipes.list ??= [];
+    }
+    return recipes;
+  };
+  const recipeIcon = (r) => (r.avatar && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(r.avatar)
+    ? `<img class="ic av" src="${r.avatar}" alt="">` : badge(r.name || '?'));
+
   // ---------- auto game mode ----------
   // A game set up for game mode (in game mode once, accounts marked in Which,
   // or chat taps taught) under the floater turns game mode on for it; another
@@ -228,6 +244,10 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
       if (checking) { checking = false; autoMode(st.top); }
       // An older app still sends the accounts with every peek.
       if (setAccounts(msg.accounts)) { relayout('tools'); return; }
+    } else if (msg.type === 'recipes') {
+      recipes.pkg = null; // taught or forgotten: read again
+      relayout('tools');
+      return;
     } else if (msg.type === 'accounts') {
       asking = false;
       const changed = setAccounts(msg.accounts);
@@ -235,8 +255,9 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
       if (changed) { relayout('tools'); relayout('toolPickAccounts'); return; }
     } else if (msg.type === 'status') {
       if (msg.text) say(msg.text);
-      if (['stopping', 'account', 'starting'].includes(msg.step)) switching ||= Date.now();
+      if (['stopping', 'account', 'starting', 'step'].includes(msg.step)) switching ||= Date.now();
       else if (['done', 'error'].includes(msg.step)) switching = 0;
+      if (msg.step === 'done') recipes.pkg = null; // the active account may have changed: read again
       if (msg.step === 'error') asking = false;
       if (msg.step === 'error' && mode && /Shizuku/.test(msg.text ?? '')) st.shizuku = app.toolsState();
       react(msg.step);
@@ -303,6 +324,27 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
       ...(!mode && target() ? [{ icon: '🎯', label: 'Game mode', act: () => setMode(true), ring: 'main', again: true }] : []),
       back('main'),
     ],
+    // ➕ Teach account (game mode › More): which account to teach, a Google
+    // one (Play Games picks it, then the taught taps) or a Facebook slot (taps only).
+    recipeNew: () => {
+      const g = target();
+      const n = recipesOf(g?.pkg).list.filter((x) => !x.google).length;
+      return [
+        ...mine().map((email) => ({
+          icon: badge(email, st.accounts), label: esc(email.split('@')[0]),
+          act: () => app.recipeTeach(g?.pkg ?? '', g?.label ?? '', email, email.split('@')[0]),
+        })),
+        { icon: '📘', label: 'Facebook slot', act: () => app.recipeTeach(g?.pkg ?? '', g?.label ?? '', '', `FB ${n + 1}`) },
+        back('tools'),
+      ];
+    },
+    // 🗑️ Forget account: a tap forgets that taught account.
+    recipeForget: () => [
+      ...recipesOf(target()?.pkg).list.map((x) => ({
+        icon: recipeIcon(x), label: esc(x.name), act: () => app.recipeDelete(target()?.pkg ?? '', x.id), stay: true,
+      })),
+      back('tools'),
+    ],
     // ✏️ Which: every account, lit = this game uses it; a tap switches it.
     toolPickAccounts: () => [
       ...sorted().map((email) => ({
@@ -343,11 +385,25 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
 
   return {
     can, refresh, receive, rings, setMode, loadGames, isSetUp,
-    // Game mode's quick list: the game's accounts, each a switch (no pages: the list has its own).
-    switchItems: () => mine().map((email) => ({
-      icon: badge(email, st.accounts), label: esc(email.split('@')[0]), on: () => st.lastAccount === email,
-      act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
-    })),
+    // Game mode's quick list: the game's accounts, each a switch (no pages:
+    // the list has its own). Taught ones (recipes) first, with their avatars;
+    // then the Google accounts no recipe uses.
+    switchItems: () => {
+      const r = recipesOf(target()?.pkg);
+      const used = new Set(r.list.map((x) => x.google).filter(Boolean));
+      return [
+        ...r.list.map((x) => ({
+          icon: recipeIcon(x), label: esc(x.name), on: () => recipesOf(target()?.pkg).active === x.id,
+          act: whenReady((pkg) => { recipes.active = x.id; app.recipeRun(pkg, x.id); }),
+        })),
+        ...mine().filter((email) => !used.has(email)).map((email) => ({
+          icon: badge(email, st.accounts), label: esc(email.split('@')[0]), on: () => !recipesOf(target()?.pkg).active && st.lastAccount === email,
+          act: whenReady((pkg) => { st.lastAccount = email; app.toolsRestartAs(pkg, email); }),
+        })),
+      ];
+    },
+    hasRecipes: () => recipesOf(target()?.pkg).list.length > 0,
+    canTeach: () => !!app?.recipeTeach && !!target(),
     get state() { return st; },
     get mode() { return mode && !!st.picked; },
     get game() { return target(); },

@@ -86,6 +86,21 @@ final class UiScreen {
                 Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)) };
     }
 
+    /** How long a list swipe takes: slow, so the list does not fling on past rows. */
+    static final int SWIPE_MS = 900;
+
+    /**
+     * One page of the account list, down (to later rows) or back up: a slow
+     * drag over 2/5 of the list, so the rows move by less than what shows and
+     * none is skipped, and the list stops when the finger lifts.
+     */
+    static String swipe(int[] list, boolean down) {
+        int x = (list[0] + list[2]) / 2, h = list[3] - list[1];
+        int top = list[1] + h * 3 / 10, bottom = top + h * 2 / 5;
+        return down ? "input swipe " + x + " " + bottom + " " + x + " " + top + " " + SWIPE_MS
+                : "input swipe " + x + " " + top + " " + x + " " + bottom + " " + SWIPE_MS;
+    }
+
     /** The middle of a node's bounds, for `input tap`. */
     static String middle(int[] b) { return (b[0] + b[2]) / 2 + " " + (b[1] + b[3]) / 2; }
 }

@@ -82,6 +82,14 @@ final class Prefs {
     // Game mode (overlay.html): a game's own Discord webhook and posts ("" = the main ones above),
     // and its "Say in game" texts.
     private static String k(String key, String game) { return key + "." + game; }
+    /** Game mode › account recipes (GameTools.runRecipe): JSON array per game, "" = none. */
+    String recipes(String game) { return p.getString(k("recipes", game), ""); }
+    void recipes(String game, String json) { p.edit().putString(k("recipes", game), json).apply(); }
+    /** The recipe (its id) or "" that a game was switched to last, and its Google account then. */
+    String activeRecipe(String game) { return p.getString(k("activeRecipe", game), ""); }
+    void activeRecipe(String game, String id) { p.edit().putString(k("activeRecipe", game), id).apply(); }
+    String activeGoogle(String game) { return p.getString(k("activeGoogle", game), ""); }
+    void activeGoogle(String game, String email) { p.edit().putString(k("activeGoogle", game), email).apply(); }
     String gameWebhook(String game) { return p.getString(k("discordWebhook", game), ""); }
     void gameWebhook(String game, String url) { p.edit().putString(k("discordWebhook", game), url.trim()).apply(); }
     String gamePosts(String game) { return p.getString(k("discordPosts", game), ""); }
