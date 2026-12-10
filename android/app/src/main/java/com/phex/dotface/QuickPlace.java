@@ -26,4 +26,45 @@ final class QuickPlace {
         ny = Math.max(y + h - nh, Math.min(ny, y));
         return new int[] { nx, ny, nw, nh, right ? 1 : 0 };
     }
+
+    /** Game mode: the face's fixed size, the smallest the floater has (Phex). */
+    static final int GAME_WIDTH_DP = 90; // Prefs.MIN_WIDTH_DP (Prefs needs Android, this class must not)
+
+    /** Game mode: how long a flick may fly before the face heads home. */
+    static final long GAME_FLIGHT_MS = 900;
+    /** Game mode: how long the way home takes. */
+    static final long GAME_HOME_MS = 350;
+
+    /**
+     * Game mode's fixed place for a w x h face: the saved spot (savedX -1 =
+     * none yet), else where the face is now (cx, cy = its middle), kept on
+     * the sw x sh screen. Returns {x, y}.
+     */
+    static int[] home(int savedX, int savedY, int cx, int cy, int w, int h, int sw, int sh) {
+        int x = savedX >= 0 ? savedX : cx - w / 2;
+        int y = savedX >= 0 ? savedY : cy - h / 2;
+        x = Math.max(0, Math.min(x, sw - w));
+        y = Math.max(0, Math.min(y, sh - h));
+        return new int[] { x, y };
+    }
+
+    // ---- the teach pill (TeachPill): a small bar you drag out of the way ----
+
+    /**
+     * Where the pill goes in a W x H layer: its middle at fx, fy (shares of
+     * the layer, so it keeps its place when the screen turns; fx -1 = not
+     * moved yet: top middle, top px down), kept inside. Returns {left, top}.
+     */
+    static int[] pill(float fx, float fy, int W, int H, int w, int h, int top) {
+        int cx = fx < 0 ? W / 2 : Math.round(fx * W);
+        int cy = fx < 0 ? top + h / 2 : Math.round(fy * H);
+        int left = Math.max(0, Math.min(cx - w / 2, W - w));
+        int t = Math.max(0, Math.min(cy - h / 2, H - h));
+        return new int[] { left, t };
+    }
+
+    /** The pill's middle as shares of the layer, for pill() later. */
+    static float[] pillShare(int left, int top, int W, int H, int w, int h) {
+        return new float[] { (left + w / 2f) / Math.max(1, W), (top + h / 2f) / Math.max(1, H) };
+    }
 }

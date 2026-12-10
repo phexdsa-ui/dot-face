@@ -15,6 +15,8 @@
 // setPerson(person) chooses the person scheme; clearing the person while it
 // is chosen goes back to blue. The person's shape stays in the rig whatever
 // the scheme.
+// setPalette(colours | null): a few [r, g, b] colours spread over the dots,
+// one per dot (game mode's ghost at its spot); null goes back to the scheme.
 // setFace(offset | null) sets the shape of the face without a person (a
 // built-in face, face/faces.js); a person's own shape goes over it while one
 // is set. Null is the neutral face.
@@ -67,7 +69,10 @@ export function createField({ config, rig, rng, sampler } = {}) {
   // Writes slot i's colour in the current scheme, from its stored place.
   function paint(i) {
     const fixed = SCHEMES[scheme].color;
-    if (fixed) {
+    if (palette) {
+      const c = palette[((Math.imul(i + 1, 2654435761) >>> 7) & 0xffff) % palette.length];
+      rgb[0] = c[0]; rgb[1] = c[1]; rgb[2] = c[2];
+    } else if (fixed) {
       rgb[0] = fixed[0]; rgb[1] = fixed[1]; rgb[2] = fixed[2];
     } else {
       neutralUV(uv, dots.feature[i], dots.a[i], dots.b[i]);
@@ -85,6 +90,13 @@ export function createField({ config, rig, rng, sampler } = {}) {
   function useScheme(name) {
     scheme = name;
     dots.flightWhite = SCHEMES[name].flight;
+  }
+
+  let palette = null;
+  function setPalette(colours) {
+    palette = Array.isArray(colours) && colours.length ? colours : null;
+    for (let i = 0; i < N; i++) if (dots.state[i] !== STATE.UNBORN) paint(i);
+    dots.colorDirty = true;
   }
 
   function setScheme(name) {
@@ -186,6 +198,7 @@ export function createField({ config, rig, rng, sampler } = {}) {
     setFace,
     rebind,
     setScheme,
+    setPalette,
     schemes,
     regionShift: actions.regionShift,
     regionTravel: actions.regionTravel,

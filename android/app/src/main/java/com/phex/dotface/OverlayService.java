@@ -117,7 +117,9 @@ public class OverlayService extends Service {
     // Thrown: the window flies after a flick, slows down and bounces off the edges.
     private boolean flying;
     private float flyX, flyY, flyVx, flyVy;
-    private long flyLast;
+    private long flyLast, flyStart;
+    // Game mode's spot (Phex): its marker, a second see-through Pointella (GhostFace, ghost.html).
+    private GhostFace ghost;
     private static final float FLY_FRICTION = 1.6f; // per second
     private static final float FLY_BOUNCE = 0.65f;  // share of speed kept by a bounce
 
@@ -467,9 +469,14 @@ public class OverlayService extends Service {
         }
     }
 
+    /** The face's width: Setup's size, or game mode's fixed small one. */
+    private int faceWidth() {
+        return dp(quickMode ? QuickPlace.GAME_WIDTH_DP : prefs.widthDp());
+    }
+
     private void applySettings() {
         if (menuOpen) return; // picked up when the menu closes
-        sizeWindow(dp(prefs.widthDp()));
+        sizeWindow(faceWidth());
         wm.updateViewLayout(frame, lp);
         load();
     }
@@ -770,6 +777,7 @@ public class OverlayService extends Service {
             moveTo((sw - lp.width) / 2, (sh - lp.height) / 2, lp.width, lp.height, null);
             return;
         }
+        if (quickMode && !away) { if (flying) stopFlying(); else goHome(); return; } // game mode: its spot, kept on the new screen
         int tx = clamp(Math.round((lp.x + lp.width / 2f) / ow * sw - lp.width / 2f), sw - lp.width);
         int ty = clamp(Math.round((lp.y + lp.height / 2f) / oh * sh - lp.height / 2f), sh - lp.height);
         if (away) { lp.x = tx; lp.y = ty; wm.updateViewLayout(frame, lp); return; } // hidden: just there when it comes back
@@ -854,6 +862,7 @@ public class OverlayService extends Service {
         flyVx = vx;
         flyVy = vy;
         flyLast = 0;
+        flyStart = System.currentTimeMillis();
         float s = shortSide();
         web.evaluateJavascript("dotface.kick(" + (vx / s) + "," + (vy / s) + ")", null);
         if (!flying) {
@@ -868,7 +877,41 @@ public class OverlayService extends Service {
         Choreographer.getInstance().removeFrameCallback(flyer);
         posX = lp.x;
         posY = lp.y; // wander goes on from here
+        if (quickMode) { goHome(); return; } // game mode: back to its place, quickly
         prefs.place(lp.x, lp.y);
+    }
+
+    /** Game mode's spot: {x, y, w, h} of the face's window there. */
+    private int[] spot() {
+        int w = dp(QuickPlace.GAME_WIDTH_DP), h = Math.round(w * Prefs.ASPECT);
+        int[] at = QuickPlace.home(prefs.gameX(), prefs.gameY(), lp.x + lp.width / 2, lp.y + lp.height / 2, w, h,
+                getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels);
+        return new int[] { at[0], at[1], w, h };
+    }
+
+    /** Game mode: the face glides to its spot at its fixed size; the marker fades meanwhile. */
+    private void goHome() {
+        if (frame == null) return;
+        int[] at = spot();
+        if (ghost != null) ghost.hide();
+        moveTo(at[0], at[1], at[2], at[3], QuickPlace.GAME_HOME_MS, new DecelerateInterpolator(), () -> {
+            if (web != null) web.evaluateJavascript("dotface.spotLook(0, 0)", null);
+        });
+    }
+
+    /** Game mode, dragged or thrown off its spot: the marker shows there, the face looks to it. */
+    private void awayFromSpot() {
+        int[] at = spot();
+        if (ghost == null) ghost = new GhostFace(this, wm, this::asset);
+        ghost.show(at[0], at[1], at[2], at[3]);
+        lookToSpot();
+    }
+
+    private void lookToSpot() {
+        if (web == null) return;
+        int[] at = spot();
+        int dx = at[0] + at[2] / 2 - (lp.x + lp.width / 2), dy = at[1] + at[3] / 2 - (lp.y + lp.height / 2);
+        web.evaluateJavascript("dotface.spotLook(" + dx + "," + dy + ")", null);
     }
 
     private final Choreographer.FrameCallback flyer = new Choreographer.FrameCallback() {
@@ -898,7 +941,9 @@ public class OverlayService extends Service {
             lp.x = Math.round(flyX);
             lp.y = Math.round(flyY);
             wm.updateViewLayout(frame, lp);
-            if (Math.hypot(flyVx, flyVy) < dp(30)) stopFlying();
+            if (quickMode) lookToSpot();
+            if (Math.hypot(flyVx, flyVy) < dp(30)
+                    || (quickMode && System.currentTimeMillis() - flyStart > QuickPlace.GAME_FLIGHT_MS)) stopFlying();
         }
     };
 
@@ -1082,8 +1127,21 @@ public class OverlayService extends Service {
         }
         // Game mode on or off (src/app/tools.js): a short tap opens the quick list then.
         @JavascriptInterface public void gameMode(boolean on) { main.post(() -> {
+            boolean was = quickMode;
             quickMode = on;
             if (on && wandering) { setWander(false); if (web != null) web.evaluateJavascript("dotface.wandering(false)", null); }
+            if (on != was && frame != null) {
+                if (on) { if (ghost == null) ghost = new GhostFace(OverlayService.this, wm, OverlayService.this::asset); ghost.prepare(dp(QuickPlace.GAME_WIDTH_DP), Math.round(dp(QuickPlace.GAME_WIDTH_DP) * Prefs.ASPECT)); }
+                else if (ghost != null) { ghost.close(); ghost = null; }
+            }
+            if (on != was && !menuOpen) { // Phex: game mode has a fixed place and size
+                if (on) goHome();
+                else {
+                    int w = dp(prefs.widthDp()), h = Math.round(w * Prefs.ASPECT);
+                    int x = prefs.x() >= 0 ? prefs.x() : lp.x, y = prefs.x() >= 0 ? prefs.y() : lp.y;
+                    moveTo(x, y, w, h, null);
+                }
+            }
         }); }
         @JavascriptInterface public String toolsGames() { return tools.games(); }
         @JavascriptInterface public void toolsRestart(String pkg) { tools.restart(pkg, ""); }
@@ -1187,6 +1245,7 @@ public class OverlayService extends Service {
         Choreographer.getInstance().removeFrameCallback(walker);
         Choreographer.getInstance().removeFrameCallback(flyer);
         main.removeCallbacksAndMessages(null);
+        if (ghost != null) { ghost.close(); ghost = null; }
         if (singerOverlay != null && singerOverlay.showing()) {
             away = false; // no coming back: the service ends
             singerOverlay.close();
@@ -1213,9 +1272,17 @@ public class OverlayService extends Service {
         private int startX, startY, startW;
         private float startDist;
         private boolean dragging, pinching, held;
+        /** Game mode: held, so this drag moves the spot itself. */
+        private boolean lifted;
         private VelocityTracker tracker;
         private final Runnable longPress = () -> {
             if (dragging || pinching || menuOpen) return;
+            if (quickMode && !gaming) { // game mode: a hold picks the face up to move its spot (Phex)
+                lifted = true;
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                if (web != null) web.evaluateJavascript("dotface.spotLift(true)", null);
+                return;
+            }
             held = true;
             openMenu();
         };
@@ -1284,11 +1351,12 @@ public class OverlayService extends Service {
 
         private void down(MotionEvent ev) {
             if (flying) stopFlying(); // caught in the air
+            if (quickMode && moving != null && moving.isRunning()) moving.cancel(); // caught on its way home
             downX = ev.getRawX();
             downY = ev.getRawY();
             startX = lp.x;
             startY = lp.y;
-            dragging = pinching = held = false;
+            dragging = pinching = held = lifted = false;
             if (tracker != null) tracker.recycle();
             tracker = VelocityTracker.obtain();
             track(ev);
@@ -1314,6 +1382,7 @@ public class OverlayService extends Service {
                     if (!dragging && !pinching && Math.hypot(ev.getRawX() - downX, ev.getRawY() - downY) > slop) {
                         dragging = true;
                         removeCallbacks(longPress);
+                        if (quickMode && !lifted) awayFromSpot(); // only for a moment: it comes back
                     }
                     if (pinching && ev.getPointerCount() >= 2) {
                         float k = spread(ev) / Math.max(1f, startDist);
@@ -1328,23 +1397,40 @@ public class OverlayService extends Service {
                         lp.x = startX + Math.round(ev.getRawX() - downX);
                         lp.y = startY + Math.round(ev.getRawY() - downY);
                         wm.updateViewLayout(this, lp);
+                        if (quickMode && !lifted) lookToSpot();
                     }
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     removeCallbacks(longPress);
+                    if (lifted) { // game mode: let go after a hold, this is the new spot
+                        lifted = false;
+                        dragging = pinching = false;
+                        if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                            prefs.gamePlace(lp.x, lp.y);
+                            performHapticFeedback(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY);
+                            if (web != null) web.evaluateJavascript("dotface.spotLock()", null);
+                        } else if (web != null) {
+                            web.evaluateJavascript("dotface.spotLift(false)", null);
+                            goHome();
+                        }
+                        return true;
+                    }
                     if (dragging && !pinching && ev.getActionMasked() == MotionEvent.ACTION_UP && tracker != null) {
                         track(ev);
                         tracker.computeCurrentVelocity(1000);
                         float vx = tracker.getXVelocity(), vy = tracker.getYVelocity();
-                        // A flick throws it; a slow let-go just puts it down. In game mode it stays put.
-                        if (!quickMode && Math.hypot(vx, vy) > dp(1000)) {
+                        // A flick throws it; a slow let-go just puts it down. In game mode
+                        // it flies briefly and comes back to its place (Phex).
+                        if (Math.hypot(vx, vy) > dp(1000)) {
                             dragging = false;
                             fling(vx, vy);
                             return true;
                         }
                     }
-                    if (dragging || pinching) {
+                    if (quickMode && dragging) {
+                        goHome(); // game mode: a plain drag is only for a moment
+                    } else if (dragging || pinching) {
                         prefs.place(lp.x, lp.y);
                         prefs.widthDp(Math.round(lp.width / getResources().getDisplayMetrics().density));
                     } else if (quickMode && !gaming && ev.getActionMasked() == MotionEvent.ACTION_UP) {
@@ -1369,7 +1455,7 @@ public class OverlayService extends Service {
         }
 
         private void startPinch(MotionEvent ev) {
-            if (ev.getPointerCount() < 2) return;
+            if (ev.getPointerCount() < 2 || quickMode) return; // game mode: fixed size
             pinching = true;
             startDist = spread(ev);
             startW = lp.width;

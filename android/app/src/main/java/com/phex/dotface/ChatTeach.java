@@ -5,16 +5,11 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +24,7 @@ import org.json.JSONObject;
  * taps itself around the typing (GameTools.say). Each tap is noted and then
  * passed on to the game (Phex: "hard to find the next spot" otherwise): the
  * layer lets touches through for a moment while Shizuku taps the same spot.
+ * The controls are a small pill you drag aside (TeachPill).
  * Kept in Prefs as chatTaps.<game>: {"before": [[x, y], ...], "after": [[x, y]]} in screen pixels.
  */
 final class ChatTeach {
@@ -48,13 +44,13 @@ final class ChatTeach {
 
         FrameLayout root = new FrameLayout(ctx) {
             final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG), num = new Paint(Paint.ANTI_ALIAS_FLAG);
-            { setWillNotDraw(false); num.setColor(Color.WHITE); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(14 * density); }
+            { setWillNotDraw(false); num.setColor(Brand.ON_DOT); num.setTypeface(Brand.display(ctx)); num.setTextAlign(Paint.Align.CENTER); num.setTextSize(14 * density); }
             @Override protected void onDraw(Canvas c) {
                 int[] at = new int[2];
                 getLocationOnScreen(at);
                 int i = 1;
-                for (float[] p : before) mark(c, p[0] - at[0], p[1] - at[1], Color.rgb(60, 140, 255), String.valueOf(i++));
-                for (float[] p : after) mark(c, p[0] - at[0], p[1] - at[1], Color.rgb(40, 190, 110), "➤");
+                for (float[] p : before) mark(c, p[0] - at[0], p[1] - at[1], Brand.DOT, String.valueOf(i++));
+                for (float[] p : after) mark(c, p[0] - at[0], p[1] - at[1], Brand.MOOD_MINT, "➤");
             }
             void mark(Canvas c, float x, float y, int color, String text) {
                 dot.setColor(color);
@@ -64,51 +60,27 @@ final class ChatTeach {
         };
         root.setBackgroundColor(Color.argb(70, 0, 0, 0));
 
-        LinearLayout box = new LinearLayout(ctx);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = Math.round(12 * density);
-        box.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(235, 8, 14, 28));
-        bg.setCornerRadius(14 * density);
-        bg.setStroke(Math.round(density), Color.rgb(100, 170, 255));
-        box.setBackground(bg);
-        TextView say = new TextView(ctx);
-        say.setTextColor(Color.rgb(205, 221, 238));
-        say.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        say.setGravity(Gravity.CENTER);
-        box.addView(say);
-        LinearLayout row = new LinearLayout(ctx);
-        row.setGravity(Gravity.CENTER);
-        Button next = new Button(ctx), enter = new Button(ctx), undo = new Button(ctx), cancel = new Button(ctx);
-        next.setText("Next: Send");
-        enter.setText("Enter key");
-        undo.setText("Undo");
-        cancel.setText("Cancel");
-        row.addView(undo);
-        row.addView(next);
-        row.addView(enter);
-        row.addView(cancel);
-        box.addView(row);
-        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        bp.topMargin = Math.round(24 * density);
-        root.addView(box, bp);
+        // The controls: a small pill you drag out of the way (TeachPill).
+        TeachPill pill = new TeachPill(ctx, root);
+        TextView undo = pill.button("↶", "Undo", null);
+        TextView next = pill.button("➡️", "Next: tap Send", null);
+        TextView enter = pill.button("⏎", "No Send button: Enter key", null);
+        TextView cancel = pill.button("✕", "Cancel", null);
 
         Runnable paint = () -> {
+            pill.count(sendPhase[0] ? after.size() : before.size());
             if (!sendPhase[0]) {
-                say.setText("Tap what opens the chat box in " + label + ", in order (as often as needed: "
-                        + before.size() + " so far). Then Next."
-                        + (pass == null ? "\nThe game gets no taps while this is open." : "\nEach tap also goes to the game."));
+                pill.hint("Tap what opens the chat box in " + label + ", in order, as often as needed. Then ➡️."
+                        + (pass == null ? " The game gets no taps while this is open." : " Each tap also goes to the game.")
+                        + " Drag ⋮ to move this bar; tap the number for this help.");
                 next.setVisibility(View.VISIBLE);
                 enter.setVisibility(View.GONE);
             } else {
-                say.setText("Now tap Send. No Send button? Enter key.");
+                pill.hint("Now tap Send. No Send button? ⏎ for the Enter key.");
                 next.setVisibility(View.GONE);
                 enter.setVisibility(View.VISIBLE);
             }
-            undo.setEnabled(!before.isEmpty() || sendPhase[0]);
+            pill.enable(undo, !before.isEmpty() || sendPhase[0]);
             root.invalidate();
         };
 
@@ -129,10 +101,10 @@ final class ChatTeach {
                 JSONObject o = new JSONObject().put("before", points(before)).put("after", points(after));
                 prefs.chatTaps(game, o.toString());
                 if (after.isEmpty()) prefs.gameEnter(game, true);
-                android.widget.Toast.makeText(ctx, "Saved: Say now taps " + before.size() + " time(s), types, then "
-                        + (after.isEmpty() ? "Enter" : "Send"), android.widget.Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Saved: Say now taps " + before.size() + " time(s), types, then "
+                        + (after.isEmpty() ? "Enter" : "Send"), Brand.MOOD_MINT);
             } catch (JSONException e) {
-                android.widget.Toast.makeText(ctx, "Not saved: " + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                BrandToast.show(ctx, "Not saved: " + e.getMessage(), Brand.BAD);
             }
             close.run();
         };
@@ -158,7 +130,7 @@ final class ChatTeach {
             else { after.add(p); paint.run(); through.accept(p); root.postDelayed(save, 350); }
             return true;
         });
-        next.setOnClickListener(v -> { sendPhase[0] = true; paint.run(); });
+        next.setOnClickListener(v -> { sendPhase[0] = true; paint.run(); pill.showHint(); });
         enter.setOnClickListener(v -> save.run());
         cancel.setOnClickListener(v -> close.run());
         undo.setOnClickListener(v -> {
@@ -168,6 +140,7 @@ final class ChatTeach {
         });
         paint.run();
         wm.addView(root, lp);
+        root.post(pill::showHint); // the explanation once, then it folds away
     }
 
     private static JSONArray points(List<float[]> list) throws JSONException {

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pointella spot</title>
+<script src="test-errors.js"></script>
+<!--
+  Game mode's spot (the app's GhostFace.java, Phex's idea): a second, small
+  Pointella that marks where the face goes back to after a drag or a flick.
+  No dark patch, dots in a few random colours (new ones each time it shows),
+  the same built-in face as the floater, and nothing to touch: the app's
+  window lets every touch through.
+
+  ?dots=N   how many dots (default 6000: it is small and only shows briefly)
+
+  window.dotface (the app):
+    show()     new random colours, a calm look
+    palette()  the colours now (tests)
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; pointer-events: none; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+import { createCore } from './src/core/core.js';
+import { createConfig } from './src/config.js';
+import { createCamera } from './src/render/camera.js';
+import { createRenderer } from './src/render/renderer.js';
+import { PARAMS } from './src/face/params.js';
+import { createRig } from './src/face/rig.js';
+import { createField } from './src/dots/field.js';
+import expression from './src/plugins/expression.js';
+import faces from './src/plugins/faces.js';
+import { randomPalette } from './src/app/spot.js';
+
+const q = new URLSearchParams(location.search);
+const want = Number(q.get('dots'));
+const count = Number.isFinite(want) && want >= 500 ? Math.min(50000, Math.round(want)) : 6000;
+
+const config = createConfig({ dots: { count } });
+config.render.backgroundAlpha = 0;
+const canvas = document.getElementById('c');
+const rig = createRig();
+const core = createCore({ config, schema: PARAMS });
+const camera = createCamera({ fov: config.render.fov });
+const renderer = createRenderer(canvas, { config, camera, fitRadius: 1, contextAttributes: { alpha: true } });
+const dots = createField({ config, rig, rng: core.rng.fork('dots') });
+core.provide('camera', camera).provide('rig', rig).provide('dots', dots);
+core.use(expression);
+core.use(dots.system);
+core.use(renderer.system);
+core.use(faces, { keep: true }); // the floater's built-in face, as picked there
+
+// A slow look around, so it reads as Pointella waiting, not a picture.
+const look = core.layers.add('idle', { priority: 20, mode: 'add' });
+let t = 0;
+core.use({
+  name: 'idle',
+  update(dt) {
+    t += dt;
+    look.set('headYaw', 0.15 * Math.sin(t * 0.6));
+    look.set('headPitch', 0.05 * Math.sin(t * 0.45 + 1));
+  },
+});
+
+let colours = randomPalette(Math.random);
+dots.setPalette(colours);
+
+globalThis.dotface = {
+  show() {
+    colours = randomPalette(Math.random);
+    dots.setPalette(colours);
+    core.events.emit('expression:set', { name: 'neutral', intensity: 1, duration: 0.2 });
+  },
+  palette: () => colours,
+};
+
+core.start();
+</script>
+</body>
+</html>

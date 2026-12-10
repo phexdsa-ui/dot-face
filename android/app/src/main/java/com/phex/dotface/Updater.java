@@ -52,7 +52,7 @@ final class Updater {
                 long mine = versionCode(ctx);
                 long latest = latest();
                 if (latest <= mine) {
-                    toast(ctx, "Pointella is up to date (build " + (mine - 10000) + ")");
+                    toast(ctx, "Pointella is up to date (build " + build(mine) + ")");
                     return;
                 }
                 if (Build.VERSION.SDK_INT >= 26 && !ctx.getPackageManager().canRequestPackageInstalls()) {
@@ -61,7 +61,7 @@ final class Updater {
                             Uri.parse("package:" + ctx.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return;
                 }
-                toast(ctx, "Downloading build " + (latest - 10000) + "…");
+                toast(ctx, "Downloading build " + build(latest) + "…");
                 install(ctx);
             } catch (Exception e) {
                 Log.w(TAG, "update", e);
@@ -87,13 +87,28 @@ final class Updater {
         }, "update-check").start();
     }
 
+    /** The build number people see: the versionCode without its 10000 offset. */
+    static long build(long versionCode) { return versionCode - 10000; }
+
+    /**
+     * Setup's build line (Phex: show the build somewhere): this build, and
+     * the newest one when it is newer; latest -1 = not known (yet).
+     */
+    static String buildLine(long mine, long latest) {
+        if (mine <= 0) return "Build unknown";
+        String line = "Build " + build(mine);
+        if (latest > mine) return line + " · build " + build(latest) + " is out, tap to update";
+        if (latest > 0) return line + " · the newest";
+        return line;
+    }
+
     /** The page's message for dotface.update. */
     static String message(long latest, long mine) {
         return "{\"latest\":" + latest + ",\"mine\":" + mine + "}";
     }
 
     @SuppressWarnings("deprecation")
-    private static long versionCode(Context ctx) throws PackageManager.NameNotFoundException {
+    static long versionCode(Context ctx) throws PackageManager.NameNotFoundException {
         PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
         return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
     }
