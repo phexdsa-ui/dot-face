@@ -3,7 +3,7 @@
 //   const monitor = createMonitor({ core, app: window.Android, gl, info: () => ({ Dots: 20000 }) });
 //   monitor.set(true)       // show the readout and start profiling (src/core/profiler.js)
 //   monitor.mark('game')    // a note on the timeline
-//   monitor.save()          // pointella-perf-<time>.txt: into Downloads in the app, a download in a browser
+//   monitor.save(extra?)    // pointella-perf-<time>.txt: into Downloads in the app, a download in a browser
 //
 // The readout (small, top left, lets touches through):
 //   58 fps  17 ms (95% 24)        frames per second, frame interval median and 95th percentile
@@ -227,11 +227,12 @@ export function createMonitor({ core, app = null, gl = null, info = () => ({}), 
   }
 
   // Saves the report: through the app into Downloads, else as a download.
-  // Says where, or '' when the browser took it.
-  function save() {
-    const text = report();
+  // Says where, or '' when the browser took it. extra: more text at the end
+  // (the floater adds the crash watchdog's log); prefix: the file's name.
+  function save(extra = '', prefix = 'pointella-perf') {
+    const text = profiler ? report() + (extra ? `\n\n${extra}` : '') : extra || report();
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const name = `pointella-perf-${stamp}.txt`;
+    const name = `${prefix}-${stamp}.txt`;
     if (app?.saveText) return app.saveText(name, text) || '';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));

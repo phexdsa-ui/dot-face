@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -49,6 +50,9 @@ import java.io.InputStream;
 import java.util.Random;
 
 import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import androidx.webkit.WebViewRenderProcess;
 
 /**
  * Floats the dot face (overlay.html, bundled in the app) in a small
@@ -126,10 +130,68 @@ public class OverlayService extends Service {
         @Override public void onReceive(Context c, Intent i) {
             if (web == null) return;
             // Nothing to see with the screen off: stop drawing to save battery.
-            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) { web.onPause(); web.pauseTimers(); }
+            screenOff = Intent.ACTION_SCREEN_OFF.equals(i.getAction());
+            if (screenOff) { web.onPause(); web.pauseTimers(); }
             else { web.onResume(); web.resumeTimers(); }
+            watchPause();
         }
     };
+
+    // ---------- the crash watchdog (Phex, 2026-12-10) ----------
+    // Freezes: the page beats (src/app/heartbeat.js, Android.alive); quiet too
+    // long and it is made again (Watchdog). Its process gone: made again
+    // (onRenderProcessGone). App crashes: CrashLog (installed by App), told in
+    // the red bubble on the next start; START_STICKY brings the service back.
+    private static final long WATCH_EVERY_MS = 4000;
+    private final Watchdog watchdog = new Watchdog();
+    private boolean screenOff;
+    private boolean watchdogKill;   // the watchdog ended the page's process itself
+    private String sayAfterLoad;    // the bubble's words once the page made again is up
+    private final Runnable watch = new Runnable() {
+        @Override public void run() {
+            main.postDelayed(this, WATCH_EVERY_MS);
+            if (web == null || frame == null || !watchdog.stalled(SystemClock.uptimeMillis())) return;
+            pageFroze();
+        }
+    };
+
+    private void watchPause() {
+        watchdog.pause(screenOff || away, SystemClock.uptimeMillis());
+    }
+
+    /** The page stopped beating: end its process (onRenderProcessGone makes it again), or make it again here. */
+    private void pageFroze() {
+        if (!watchdog.restart(SystemClock.uptimeMillis())) {
+            CrashLog.note(this, "The page froze again: left as it is (3 restarts in 3 min)");
+            Toasts.show(this, "Pointella's page keeps freezing. Settings › Report saves the details");
+            return; // paused until something loads it again
+        }
+        CrashLog.note(this, "The page froze (no heartbeat for " + (Watchdog.QUIET_MS / 1000) + " s): made again");
+        sayAfterLoad = "I froze for a moment and started again.";
+        // A page stuck in a loop holds the one process all the app's pages share:
+        // only ending that process frees it (the singer's and the marker's pages come back too).
+        if (Build.VERSION.SDK_INT >= 29 && WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER)
+                && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE)) {
+            WebViewRenderProcess p = WebViewCompat.getWebViewRenderProcess(web);
+            watchdogKill = true;
+            if (p != null && p.terminate()) return;
+            watchdogKill = false;
+        }
+        remakeWeb();
+    }
+
+    /** The floater's page anew, in a fresh WebView. */
+    private void remakeWeb() {
+        if (frame == null) return;
+        if (web != null) {
+            frame.removeView(web);
+            web.destroy();
+        }
+        loadedUrl = null;
+        makeWeb();
+        if (away) web.onPause();
+        load();
+    }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -146,6 +208,17 @@ public class OverlayService extends Service {
             main.postDelayed(this, UPDATE_EVERY_MS);
         }
     };
+
+    /** A crash since the last start, or the page made again just now: Pointella says so in her red bubble. */
+    private void tellTrouble() {
+        if (web == null) return;
+        String say = sayAfterLoad;
+        sayAfterLoad = null;
+        String crash = CrashLog.takeUnseen(this);
+        if (crash != null) say = crash;
+        if (say == null) return;
+        js("dotface.error(" + org.json.JSONObject.quote(say) + ")");
+    }
 
     private void tellUpdate() {
         if (web != null && updateFound != null) {
@@ -167,6 +240,7 @@ public class OverlayService extends Service {
             js("window.dotface && dotface.discord && dotface.discord(" + msg + ")");
         }));
         main.postDelayed(updateCheck, UPDATE_FIRST_MS);
+        main.postDelayed(watch, WATCH_EVERY_MS);
     }
 
     /** The game in game mode (its own webhook and posts), "" for none: the page says with discordState. */
@@ -207,13 +281,29 @@ public class OverlayService extends Service {
             if (frame != null) openSingerOverlay();
             return START_STICKY;
         }
+        if (intent == null && CrashLog.looping(this)) {
+            // Android starting the service again after a crash, but it crashed
+            // again and again lately: stop here instead of crashing on.
+            CrashLog.note(this, "Crashed " + CrashLog.LOOP_CRASHES + " times in " + (CrashLog.LOOP_MS / 60_000)
+                    + " min: not started again (open Pointella to start it)");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (ACTION_SINGER_DONE.equals(action)) {
             // Not startInForeground again: the app may be in the background now,
             // and the camera type may only be started from the front.
             if (frame != null) comeBack();
             return START_STICKY;
         }
-        startInForeground();
+        try {
+            startInForeground(intent == null);
+        } catch (RuntimeException e) {
+            if (intent != null) throw e;
+            // Started again by Android after a crash, from the background: Android may refuse it now.
+            CrashLog.note(this, "Not started again after the crash: " + CrashLog.summary(e));
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -223,7 +313,10 @@ public class OverlayService extends Service {
         return START_STICKY;
     }
 
-    private void startInForeground() {
+    private void startInForeground() { startInForeground(false); }
+
+    /** again: Android starting the service after a crash, from the background, where the camera and mic types are refused. */
+    private void startInForeground(boolean again) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Floating face", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0,
@@ -243,7 +336,7 @@ public class OverlayService extends Service {
         // only when this runs while the app's screen is in front (MainActivity
         // starts the service again after one was allowed).
         int media = 0;
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30 && !again) {
             if (cameraAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             if (micAllowed()) media |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
         }
@@ -383,7 +476,14 @@ public class OverlayService extends Service {
                 return WebAssets.openOutside(OverlayService.this, request); // links leave for the browser
             }
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                if (view != web) return;
+                watchdog.loaded(SystemClock.uptimeMillis());
+                watchPause();
+            }
+            @Override
             public void onPageFinished(WebView view, String url) {
+                if (view == web) main.postDelayed(OverlayService.this::tellTrouble, introTo != null ? 4500 : 1500);
                 if (introTo != null) main.postDelayed(OverlayService.this::intro, 350); // its first frames first
                 if (updateFound != null) main.postDelayed(OverlayService.this::tellUpdate, 3000); // a page made again
             }
@@ -395,11 +495,24 @@ public class OverlayService extends Service {
             @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 if (view != web || frame == null) return true;
-                frame.removeView(view);
-                view.destroy();
-                loadedUrl = null;
-                makeWeb();
-                load();
+                if (watchdogKill) {
+                    watchdogKill = false; // pageFroze() counted and noted it
+                } else {
+                    boolean crashed = detail != null && detail.didCrash();
+                    CrashLog.note(OverlayService.this, crashed ? "The page's process crashed: made again"
+                            : "Android ended the page's process (low memory?): made again");
+                    sayAfterLoad = crashed ? "My page crashed and I started again." : null;
+                    if (!watchdog.restart(SystemClock.uptimeMillis())) {
+                        CrashLog.note(OverlayService.this, "The page's process died 3 times in 3 min: Pointella closed");
+                        Toasts.show(OverlayService.this, "Pointella closed: her page kept crashing. Settings › Report has the details");
+                        frame.removeView(view);
+                        view.destroy();
+                        web = null;
+                        stopSelf();
+                        return true;
+                    }
+                }
+                remakeWeb();
                 return true;
             }
         });
@@ -650,6 +763,7 @@ public class OverlayService extends Service {
         setWander(false);
         stopFlying();
         away = true;
+        watchPause();
         frame.setVisibility(android.view.View.INVISIBLE);
         web.onPause();
         // A hidden window still takes the touches on its patch of screen: let them through.
@@ -694,6 +808,7 @@ public class OverlayService extends Service {
     private void comeBack() {
         if (!away || frame == null) return;
         away = false;
+        watchPause();
         if (moving != null) moving.cancel();
         if (menuOpen && beforeMenu != null) { // the menu's close was cut short: back to the floater's place
             menuOpen = false;
@@ -1004,6 +1119,10 @@ public class OverlayService extends Service {
     /** What the page may ask of the app (window.Android in overlay.html). */
     private class Bridge {
         @JavascriptInterface public void closeMenu() { main.post(OverlayService.this::closeMenu); }
+        /** The page's heartbeat (src/app/heartbeat.js): frames drawn since the last one. */
+        @JavascriptInterface public void alive(int frames) { main.post(() -> watchdog.beat(SystemClock.uptimeMillis())); }
+        /** Crashes and page troubles, newest first, for Settings › Report. */
+        @JavascriptInterface public String crashLog() { return CrashLog.log(OverlayService.this); }
         @JavascriptInterface public void quit() { main.post(OverlayService.this::stopSelf); }
         @JavascriptInterface public void toast(String text) {
             main.post(() -> Toasts.show(OverlayService.this, text));
@@ -1259,7 +1378,7 @@ public class OverlayService extends Service {
         if (frame != null) {
             try { unregisterReceiver(screen); } catch (IllegalArgumentException ignored) { }
             wm.removeView(frame);
-            web.destroy();
+            if (web != null) web.destroy();
             frame = null;
             web = null;
         }
