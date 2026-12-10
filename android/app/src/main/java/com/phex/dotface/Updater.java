@@ -30,6 +30,8 @@ import java.util.regex.Pattern;
  * whose notes say "versionCode N") and installs it over this one. Android
  * asks once to allow installing from Pointella, then shows its Update question.
  * After the update the floater starts again by itself (Restarter).
+ * check() only looks, quietly: the floater then shows a speech bubble
+ * (src/app/update-notice.js) whose tap runs run().
  */
 final class Updater {
     private static final String RELEASE = "https://api.github.com/repos/phexdsa-ui/pointella/releases/tags/app";
@@ -70,6 +72,26 @@ final class Updater {
         }, "update").start();
     }
 
+    /** The newest build and this one (versionCodes), for the floater's bubble. */
+    interface Found { void found(long latest, long mine); }
+
+    /** Looks for a newer build without a word: no network, no answer. */
+    static void check(Context app, Found then) {
+        Context ctx = app.getApplicationContext();
+        new Thread(() -> {
+            try {
+                then.found(latest(), versionCode(ctx));
+            } catch (Exception e) {
+                Log.i(TAG, "check: " + e);
+            }
+        }, "update-check").start();
+    }
+
+    /** The page's message for dotface.update. */
+    static String message(long latest, long mine) {
+        return "{\"latest\":" + latest + ",\"mine\":" + mine + "}";
+    }
+
     @SuppressWarnings("deprecation")
     private static long versionCode(Context ctx) throws PackageManager.NameNotFoundException {
         PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
@@ -88,9 +110,21 @@ final class Updater {
         } finally {
             c.disconnect();
         }
+        long v = parseLatest(json);
+        if (v < 0) throw new IOException("the release names no version");
+        return v;
+    }
+
+    /** "versionCode N" in the release's JSON (its notes), or -1. */
+    static long parseLatest(String json) {
+        if (json == null) return -1;
         Matcher m = VERSION.matcher(json);
-        if (!m.find()) throw new IOException("the release names no version");
-        return Long.parseLong(m.group(1));
+        if (!m.find()) return -1;
+        try {
+            return Long.parseLong(m.group(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** Connected, headers set first (they can't be set once it is connected). */
