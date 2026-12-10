@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pointella spot</title>
 <script src="test-errors.js"></script>
+<!-- A marker shows no error box: errors go to the app's log only (PointellaErrors). -->
+<script>window.pageErrorBubble = () => {};</script>
 <!--
   Game mode's spot (the app's GhostFace.java, Phex's idea): a second, small
   Pointella that marks where the face goes back to after a drag or a flick.

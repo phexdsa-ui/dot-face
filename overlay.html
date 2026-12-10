@@ -71,6 +71,7 @@
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
                   dotface.tools(message)         Tools: Shizuku's state, the app under the floater, steps (src/app/tools.js)
                   dotface.quick(open, geo)       game mode, a short tap: the window widened beside the face; geo = the face's place in it (src/app/quick.js)
+                  dotface.error(text)            an error to show in the face's red speech bubble (src/app/oops.js)
                   dotface.spotLook(dx, dy)       game mode, dragged off its spot: look back to it (0, 0 = back); spotLift(on) held, spotLock() let go: new spot (src/app/spot.js)
                   dotface.discord(message)       Discord: its notifications changed ({state, peek}), a quick post went out ({posted})
                   dotface.update({latest, mine}) a check of the "app" release (versionCodes): newer = a speech bubble, tap it to update (src/app/update-notice.js)
@@ -89,6 +90,7 @@
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
 -->
+<link rel="stylesheet" href="ui/brand.css">
 <style>
   html.standalone, html.standalone body { background: radial-gradient(circle at 50% 35%, #1d2140, #0a0c16 70%); }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
@@ -98,6 +100,17 @@
   html.menu #face { left: 50%; top: 50%; width: var(--fw); height: calc(var(--fw) * 1.25);
                     transform: translate(-50%, -50%); }
   canvas#c { width: 100%; height: 100%; display: block; }
+  /* Errors: the face's red speech bubble (src/app/oops.js; docs/brand.md: bad, always with words). */
+  #oops { position: fixed; left: 6px; right: 6px; top: 6px; z-index: 100000; box-sizing: border-box; display: none;
+          max-height: 70vh; overflow: auto; padding: 8px 26px 8px 10px; border-radius: 16px;
+          background: var(--bad); color: var(--paper-ink); border: 2px solid var(--paper-ink); box-shadow: var(--lift);
+          font: 500 13px/1.3 var(--font-text); pointer-events: auto; }
+  #oops.show { display: block; }
+  #oops .oo-head { display: flex; gap: 6px; align-items: center; }
+  #oops .oo-face { font-size: 18px; }
+  #oops .oo-more { margin: 6px 0 0; font: 11px/1.3 monospace; white-space: pre-wrap; word-break: break-word; }
+  #oops .oo-x { position: absolute; right: 4px; top: 4px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+                background: var(--paper-ink); color: var(--bad); font: 600 15px/22px var(--font-text); }
   /* Game mode, held to move its spot: the dots shimmer. */
   canvas#c.lifted { animation: lifted 0.5s ease-in-out infinite alternate; }
   @keyframes lifted { from { filter: brightness(1.1) saturate(1.2); } to { filter: brightness(1.6) saturate(1.6); } }
@@ -193,6 +206,7 @@
 <div id="face"><canvas id="c"></canvas><div id="peek"></div><div id="vbadge"></div><div id="qbadge"></div><div id="upd"></div></div>
 <div id="menu"></div>
 <div id="qlist"></div>
+<div id="oops"></div>
 <script type="module">
 import { createCore } from './src/core/core.js';
 import { createConfig } from './src/config.js';
@@ -232,6 +246,7 @@ import { createDiscord } from './src/app/discord.js';
 import { createQuick } from './src/app/quick.js';
 import { createUpdateNotice } from './src/app/update-notice.js';
 import { createSpot } from './src/app/spot.js';
+import { createOops } from './src/app/oops.js';
 import { createMonitor } from './ui/perf-hud.js';
 
 const q = new URLSearchParams(location.search);
@@ -323,6 +338,9 @@ function keepMine(params) {
   return !!mine;
 }
 if (mine) keepMine(mine);
+
+// Errors as the face's own red speech bubble (src/app/oops.js), not test-errors.js's box.
+const oops = createOops({ el: document.getElementById('oops'), app });
 
 // Game mode's spot (src/app/spot.js): a drag looks back to it, a hold lifts, letting go locks in.
 const spot = createSpot({ core, dots, canvas, setFace });
@@ -1334,6 +1352,8 @@ const dotface = {
   spotLift(on) { if (state.sleeping) sleep(false); spot.lift(on); },
   spotLock() { spot.lock(); },
   spot: () => spot.state(), // tests
+  oops: () => oops, // tests
+  error: (text) => oops.say(text), // the app's own news of an error (a crash last time): the red bubble
 };
 globalThis.dotface = dotface;
 

@@ -150,7 +150,7 @@ public class OverlayService extends Service {
 
     private void tellUpdate() {
         if (web != null && updateFound != null) {
-            web.evaluateJavascript("window.dotface && dotface.update && dotface.update(" + updateFound + ")", null);
+            js("window.dotface && dotface.update && dotface.update(" + updateFound + ")");
         }
     }
 
@@ -159,13 +159,13 @@ public class OverlayService extends Service {
         super.onCreate();
         appAudio = new AppAudio(this, new Prefs(this).aiVoice());
         tools = new GameTools(this, json -> main.post(() -> {
-            if (web != null) web.evaluateJavascript("window.dotface && dotface.tools && dotface.tools(" + json + ")", null);
+            if (web != null) js("window.dotface && dotface.tools && dotface.tools(" + json + ")");
         }));
         // Discord's notifications changed (a message came, the voice buttons changed): tell the page.
         DiscordListener.watch(peek -> main.post(() -> {
             if (web == null) return;
             String msg = "{\"state\":" + discordState(discordGame) + ",\"peek\":" + (peek == null ? "null" : peek.toString()) + "}";
-            web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord(" + msg + ")", null);
+            js("window.dotface && dotface.discord && dotface.discord(" + msg + ")");
         }));
         main.postDelayed(updateCheck, UPDATE_FIRST_MS);
     }
@@ -503,10 +503,10 @@ public class OverlayService extends Service {
         int sw = getResources().getDisplayMetrics().widthPixels;
         int sh = getResources().getDisplayMetrics().heightPixels;
         int side = Math.min(Math.min(sw, sh), dp(ringSide(faceDp)));
-        web.evaluateJavascript("dotface.menu(true, " + faceDp + ")", null);
+        js("dotface.menu(true, " + faceDp + ")");
         // The ring pops out only once the window has grown, so no item is cut by its edge.
         moveTo((sw - side) / 2, (sh - side) / 2, side, side, () -> {
-            if (web != null && menuOpen && !closing) web.evaluateJavascript("dotface.opened && dotface.opened()", null);
+            if (web != null && menuOpen && !closing) js("dotface.opened && dotface.opened()");
         });
     }
 
@@ -528,7 +528,7 @@ public class OverlayService extends Service {
         String geo = String.format(java.util.Locale.ROOT, "{x:%.1f,y:%.1f,w:%.1f,h:%.1f,W:%.1f,H:%.1f,side:'%s'}",
                 (lp.x - r[0]) / d, (lp.y - r[1]) / d, lp.width / d, lp.height / d, r[2] / d, r[3] / d, r[4] == 1 ? "right" : "left");
         // The page places the face first, then the window grows around it: no jump.
-        web.evaluateJavascript("dotface.quick(true, " + geo + ")", v -> {
+        web.evaluateJavascript(safe("dotface.quick(true, " + geo + ")"), v -> {
             if (frame == null || !quickOpen) return;
             lp.x = r[0]; lp.y = r[1]; lp.width = r[2]; lp.height = r[3];
             wm.updateViewLayout(frame, lp);
@@ -553,7 +553,7 @@ public class OverlayService extends Service {
         int sh = getResources().getDisplayMetrics().heightPixels;
         String safe = name.replaceAll("[^a-z]", "");
         moveTo(0, 0, sw, sh, () -> {
-            if (web != null) web.evaluateJavascript("dotface.gameStart('" + safe + "')", null);
+            if (web != null) js("dotface.gameStart('" + safe + "')");
         });
     }
 
@@ -562,7 +562,7 @@ public class OverlayService extends Service {
         if (!menuOpen || frame == null || closing) return;
         closing = true;
         if (quickOpen) { // no folding ring: the face fills its own window again at once
-            web.evaluateJavascript("dotface.menu(false)", v -> {
+            web.evaluateJavascript(safe("dotface.menu(false)"), v -> {
                 int[] b = beforeMenu;
                 if (frame != null) {
                     lp.x = b[0]; lp.y = b[1]; lp.width = b[2]; lp.height = b[3];
@@ -577,14 +577,14 @@ public class OverlayService extends Service {
         }
         // First the ring folds in (0.15 s in overlay.html), then the window
         // shrinks: shrinking at once would cut the items still on their way.
-        web.evaluateJavascript("dotface.closing()", null);
+        js("dotface.closing()");
         main.postDelayed(() -> {
             if (frame == null || !menuOpen) { closing = false; return; }
             int[] b = beforeMenu;
             moveTo(b[0], b[1], b[2], b[3], () -> {
                 menuOpen = false;
                 closing = false;
-                if (web != null) web.evaluateJavascript("dotface.menu(false)", null);
+                if (web != null) js("dotface.menu(false)");
                 applySettings(); // in case they changed meanwhile
             });
         }, FOLD_MS);
@@ -699,13 +699,13 @@ public class OverlayService extends Service {
         if (menuOpen && beforeMenu != null) { // the menu's close was cut short: back to the floater's place
             menuOpen = false;
             lp.x = beforeMenu[0]; lp.y = beforeMenu[1]; lp.width = beforeMenu[2]; lp.height = beforeMenu[3];
-            web.evaluateJavascript("dotface.menu(false)", null);
+            js("dotface.menu(false)");
         }
         lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         wm.updateViewLayout(frame, lp);
         frame.setVisibility(android.view.View.VISIBLE);
         web.onResume();
-        web.evaluateJavascript("dotface.singerDone && dotface.singerDone()", null);
+        js("dotface.singerDone && dotface.singerDone()");
     }
 
     // ---------- the start ----------
@@ -726,7 +726,7 @@ public class OverlayService extends Service {
         int bigW = Math.round(Math.min(sw, sh / Prefs.ASPECT) * 0.8f), bigH = Math.round(bigW * Prefs.ASPECT);
         moveTo((sw - bigW) / 2, (sh - bigH) / 2, bigW, bigH, 380, new android.view.animation.OvershootInterpolator(1.6f), () -> {
             if (web == null) return;
-            web.evaluateJavascript("dotface.intro && dotface.intro('big')", null);
+            js("dotface.intro && dotface.intro('big')");
             main.postDelayed(() -> {
                 if (frame == null || menuOpen || away) return;
                 moveTo((sw - to[0]) / 2, (sh - to[1]) / 2, to[0], to[1], 420, new AccelerateDecelerateInterpolator(), () -> {
@@ -734,10 +734,10 @@ public class OverlayService extends Service {
                     int tx = dp(12), ty = dp(36); // the top left, below the status bar
                     float dist = (float) Math.hypot(tx - lp.x, ty - lp.y);
                     long ms = Math.max(700, Math.min(1800, Math.round(dist / dp(260) * 1000)));
-                    web.evaluateJavascript("dotface.walk(-1)", null);
+                    js("dotface.walk(-1)");
                     moveTo(tx, ty, to[0], to[1], ms, new AccelerateDecelerateInterpolator(), () -> {
                         if (web == null) return;
-                        web.evaluateJavascript("dotface.walk(0); dotface.intro && dotface.intro('done')", null);
+                        js("dotface.walk(0); dotface.intro && dotface.intro('done')");
                         prefs.place(lp.x, lp.y);
                     });
                 });
@@ -786,9 +786,9 @@ public class OverlayService extends Service {
         // A walk, not a jump: at a stroll's pace, the head turned where it goes.
         float dist = (float) Math.hypot(tx - lp.x, ty - lp.y);
         long ms = Math.max(500, Math.min(1600, Math.round(dist / dp(260) * 1000)));
-        if (web != null && dist > dp(4)) web.evaluateJavascript("dotface.walk(" + (tx > lp.x ? 1 : -1) + ")", null);
+        if (web != null && dist > dp(4)) js("dotface.walk(" + (tx > lp.x ? 1 : -1) + ")");
         moveTo(tx, ty, lp.width, lp.height, ms, new AccelerateDecelerateInterpolator(), () -> {
-            if (web != null) web.evaluateJavascript("dotface.walk(0)", null);
+            if (web != null) js("dotface.walk(0)");
             prefs.place(lp.x, lp.y);
         });
     }
@@ -811,7 +811,7 @@ public class OverlayService extends Service {
         } else {
             Choreographer.getInstance().removeFrameCallback(walker);
             prefs.place(lp.x, lp.y);
-            if (web != null) web.evaluateJavascript("dotface.walk(0)", null);
+            if (web != null) js("dotface.walk(0)");
         }
     }
 
@@ -843,7 +843,7 @@ public class OverlayService extends Service {
             wm.updateViewLayout(frame, lp);
             if (now - lastTold > 200_000_000L && web != null) { // the head turns where it goes
                 lastTold = now;
-                web.evaluateJavascript("dotface.walk(" + (vx / speed) + ")", null);
+                js("dotface.walk(" + (vx / speed) + ")");
             }
         }
     };
@@ -864,7 +864,7 @@ public class OverlayService extends Service {
         flyLast = 0;
         flyStart = System.currentTimeMillis();
         float s = shortSide();
-        web.evaluateJavascript("dotface.kick(" + (vx / s) + "," + (vy / s) + ")", null);
+        js("dotface.kick(" + (vx / s) + "," + (vy / s) + ")");
         if (!flying) {
             flying = true;
             Choreographer.getInstance().postFrameCallback(flyer);
@@ -881,6 +881,13 @@ public class OverlayService extends Service {
         prefs.place(lp.x, lp.y);
     }
 
+    /** Runs a call into the page: only once it is there, and what it throws goes to its error bubble (PageCall). */
+    private void js(String code) {
+        if (web != null) web.evaluateJavascript(safe(code), null);
+    }
+
+    private static String safe(String code) { return PageCall.wrap(code); }
+
     /** Game mode's spot: {x, y, w, h} of the face's window there. */
     private int[] spot() {
         int w = dp(QuickPlace.GAME_WIDTH_DP), h = Math.round(w * Prefs.ASPECT);
@@ -895,7 +902,7 @@ public class OverlayService extends Service {
         int[] at = spot();
         if (ghost != null) ghost.hide();
         moveTo(at[0], at[1], at[2], at[3], QuickPlace.GAME_HOME_MS, new DecelerateInterpolator(), () -> {
-            if (web != null) web.evaluateJavascript("dotface.spotLook(0, 0)", null);
+            if (web != null) js("dotface.spotLook(0, 0)");
         });
     }
 
@@ -911,7 +918,7 @@ public class OverlayService extends Service {
         if (web == null) return;
         int[] at = spot();
         int dx = at[0] + at[2] / 2 - (lp.x + lp.width / 2), dy = at[1] + at[3] / 2 - (lp.y + lp.height / 2);
-        web.evaluateJavascript("dotface.spotLook(" + dx + "," + dy + ")", null);
+        js("dotface.spotLook(" + dx + "," + dy + ")");
     }
 
     private final Choreographer.FrameCallback flyer = new Choreographer.FrameCallback() {
@@ -936,7 +943,7 @@ public class OverlayService extends Service {
             if (flyY > sh - lp.height) { flyY = sh - lp.height; hit = Math.abs(flyVy); flyVy = -flyVy * FLY_BOUNCE; edge = "bottom"; }
             if (edge != null && hit > dp(150) && web != null) {
                 frame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                web.evaluateJavascript("dotface.wall('" + edge + "'," + (hit / shortSide()) + ")", null);
+                js("dotface.wall('" + edge + "'," + (hit / shortSide()) + ")");
             }
             lp.x = Math.round(flyX);
             lp.y = Math.round(flyY);
@@ -1020,6 +1027,8 @@ public class OverlayService extends Service {
         }
         /** Settings › Monitor: the app's CPU, memory, battery and thermal numbers, as JSON (PerfStats). */
         @JavascriptInterface public String perfStats() { return PerfStats.json(OverlayService.this); }
+        /** An error on the page (test-errors.js, src/app/oops.js): the page shows it; here it goes to the log. */
+        @JavascriptInterface public void pageError(String text) { android.util.Log.w("Pointella", "page error: " + text); }
         /** A text file (the monitor's report) into Downloads. Says where, or "". */
         @JavascriptInterface public String saveText(String name, String text) {
             try {
@@ -1129,7 +1138,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public void gameMode(boolean on) { main.post(() -> {
             boolean was = quickMode;
             quickMode = on;
-            if (on && wandering) { setWander(false); if (web != null) web.evaluateJavascript("dotface.wandering(false)", null); }
+            if (on && wandering) { setWander(false); if (web != null) js("dotface.wandering(false)"); }
             if (on != was && frame != null) {
                 if (on) { if (ghost == null) ghost = new GhostFace(OverlayService.this, wm, OverlayService.this::asset); ghost.prepare(dp(QuickPlace.GAME_WIDTH_DP), Math.round(dp(QuickPlace.GAME_WIDTH_DP) * Prefs.ASPECT)); }
                 else if (ghost != null) { ghost.close(); ghost = null; }
@@ -1184,8 +1193,8 @@ public class OverlayService extends Service {
         @JavascriptInterface public void discordPost(String text, String game) {
             main.post(() -> DiscordPost.send(new Prefs(OverlayService.this).webhookFor(game), text == null ? "" : text, err -> {
                 Toast.makeText(OverlayService.this, err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show();
-                if (web != null) web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord({posted:"
-                        + err.isEmpty() + "})", null);
+                if (web != null) js("window.dotface && dotface.discord && dotface.discord({posted:"
+                        + err.isEmpty() + "})");
             }));
         }
         /** Discord's Setup; with a game (game mode) that game's Say texts, webhook and posts first. */
@@ -1280,7 +1289,7 @@ public class OverlayService extends Service {
             if (quickMode && !gaming) { // game mode: a hold picks the face up to move its spot (Phex)
                 lifted = true;
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                if (web != null) web.evaluateJavascript("dotface.spotLift(true)", null);
+                if (web != null) js("dotface.spotLift(true)");
                 return;
             }
             held = true;
@@ -1330,7 +1339,7 @@ public class OverlayService extends Service {
                         removeCallbacks(longPress);
                         if (wandering) { // picked up: it stops strolling
                             setWander(false);
-                            web.evaluateJavascript("dotface.wandering(false)", null);
+                            js("dotface.wandering(false)");
                         }
                     }
                     break;
@@ -1409,9 +1418,9 @@ public class OverlayService extends Service {
                         if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                             prefs.gamePlace(lp.x, lp.y);
                             performHapticFeedback(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY);
-                            if (web != null) web.evaluateJavascript("dotface.spotLock()", null);
+                            if (web != null) js("dotface.spotLock()");
                         } else if (web != null) {
-                            web.evaluateJavascript("dotface.spotLift(false)", null);
+                            js("dotface.spotLift(false)");
                             goHome();
                         }
                         return true;
