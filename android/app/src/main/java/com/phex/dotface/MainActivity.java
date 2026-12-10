@@ -301,7 +301,7 @@ public class MainActivity extends Activity {
 
     interface OnValue { void set(int v); }
 
-    private LinearLayout slider(String label, int min, int max, int value, String unit, OnValue on) {
+    private android.view.View slider(String label, int min, int max, int value, String unit, OnValue on) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView name = text("", 16);
