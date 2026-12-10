@@ -9,6 +9,10 @@
 // own (Discord's Messages, More's Which) shows that ring's rows in the list,
 // with Back; one that changes its neighbours stays; the rest act and close.
 // A tap off the face and off the rows closes it (overlay.html).
+// The last list stays chosen (Phex 2026-12-10): once the list closes (a row
+// used, a tap outside) the face keeps that list's colour and small circle,
+// and the next short tap opens that list again. Tapping on past More closes
+// it and forgets it; so does a hold on the face (forget()).
 
 export const LISTS = [
   { id: 'switch', icon: '🔀', label: 'Switch', scheme: 'blue' },
@@ -30,8 +34,22 @@ const value = (v) => (typeof v === 'function' ? v() : v);
  * tint(scheme | null): the face's colour for a list, null = back to its own;
  * close(): the menu closes (the app shrinks the window again).
  */
-export function createQuick({ root, face, el, badge, items, ring, usable = () => true, prepare = () => {}, tint = () => {}, close }) {
+export function createQuick({ root, face, el, badge, items, ring, usable = () => true, prepare = () => {}, tint = () => {}, close, store = null }) {
   const st = { open: false, index: 0, nested: null, page: 0, geo: null };
+  // The list chosen last (its index), or -1: kept in store (localStorage) so it outlasts a restart.
+  const KEY = 'dotface:quick:list';
+  let chosen = -1;
+  try { const i = LISTS.findIndex((l) => l.id === store?.getItem(KEY)); chosen = i; } catch { /* private */ }
+  const keep = () => { try { chosen >= 0 ? store?.setItem(KEY, LISTS[chosen].id) : store?.removeItem(KEY); } catch { /* private */ } };
+  // The face's colour and circle for the chosen list while the list is closed.
+  function mark() {
+    if (chosen < 0) { badge.classList.remove('show'); tint(null); return; }
+    const list = LISTS[chosen];
+    tint(list.scheme);
+    badge.textContent = list.icon;
+    badge.dataset.list = list.id;
+    badge.classList.add('show');
+  }
 
   // The window's size: the app says it in geo (it grows the window only
   // after the page has placed the face), else the page's own.
@@ -81,6 +99,7 @@ export function createQuick({ root, face, el, badge, items, ring, usable = () =>
 
   function show() {
     const list = LISTS[st.index];
+    if (chosen !== st.index) { chosen = st.index; keep(); }
     tint(list.scheme);
     badge.textContent = st.nested ? '↪' : list.icon;
     badge.dataset.list = list.id;
@@ -132,15 +151,17 @@ export function createQuick({ root, face, el, badge, items, ring, usable = () =>
     get open() { return st.open; },
     get list() { return st.open ? LISTS[st.index].id : null; },
     get nested() { return st.nested; },
+    /** The list a short tap opens (the one chosen last), or null. */
+    get chosen() { return chosen >= 0 ? LISTS[chosen].id : null; },
     /** The app widened the window: geo = where the face sits in it ({x, y, w, h, side}, CSS px). */
     start(geo) {
       st.open = true;
-      st.index = 0;
+      st.index = Math.max(0, chosen);
       st.nested = null;
       st.page = 0;
       root.classList.add('quick');
       place(geo);
-      prepare(LISTS[0].id);
+      prepare(LISTS[st.index].id);
       show();
     },
     /** A tap on the face: the next list; after the last, closed. */
@@ -149,7 +170,7 @@ export function createQuick({ root, face, el, badge, items, ring, usable = () =>
       st.nested = null;
       st.page = 0;
       st.index++;
-      if (st.index >= LISTS.length) { close(); return; }
+      if (st.index >= LISTS.length) { chosen = -1; keep(); close(); return; }
       prepare(LISTS[st.index].id);
       show();
     },
@@ -161,8 +182,15 @@ export function createQuick({ root, face, el, badge, items, ring, usable = () =>
       st.open = false;
       root.classList.remove('quick', 'qshown');
       el.textContent = '';
-      badge.classList.remove('show');
-      tint(null);
+      mark(); // the chosen list's colour and circle stay
     },
+    /** A hold on the face, or game mode off: no list chosen, the face its own again. */
+    forget() {
+      chosen = -1;
+      keep();
+      if (!st.open) mark();
+    },
+    /** The chosen list's colour and circle (game mode on, page start). */
+    mark() { if (!st.open) mark(); },
   };
 }

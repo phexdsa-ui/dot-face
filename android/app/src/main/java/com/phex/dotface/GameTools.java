@@ -1,5 +1,8 @@
 package com.phex.dotface;
 
+import android.app.AppOpsManager;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
 import android.content.ComponentName;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -203,6 +206,8 @@ final class GameTools {
 
     /** The app on screen under the floater (not this one), or null. */
     private String topApp() throws Exception {
+        String fast = topFromUsage();
+        if (fast != null) return fast;
         String out = run("dumpsys activity activities | grep -E 'ResumedActivity'")[1];
         Matcher m = RESUMED.matcher(out);
         while (m.find()) {
@@ -212,13 +217,63 @@ final class GameTools {
         return null;
     }
 
+    private boolean usageAsked; // usage access was granted through Shizuku once this run
+
+    /**
+     * The app in front from usage events: a few milliseconds, no shell call.
+     * Needs usage access, which Pointella grants itself once through Shizuku
+     * (appops); null without it (then dumpsys is asked, as before).
+     */
+    private String topFromUsage() {
+        try {
+            if (!usageAllowed()) {
+                if (usageAsked) return null;
+                usageAsked = true;
+                run("appops set " + ctx.getPackageName() + " GET_USAGE_STATS allow");
+                if (!usageAllowed()) return null;
+            }
+            UsageStatsManager um = (UsageStatsManager) ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (um == null) return null;
+            long now = System.currentTimeMillis();
+            UsageEvents events = um.queryEvents(now - 3 * 3_600_000L, now);
+            java.util.ArrayList<Integer> types = new java.util.ArrayList<>();
+            java.util.ArrayList<String> pkgs = new java.util.ArrayList<>();
+            UsageEvents.Event e = new UsageEvents.Event();
+            while (events.hasNextEvent()) {
+                events.getNextEvent(e);
+                if (e.getEventType() != TopApp.RESUMED) continue;
+                types.add(e.getEventType());
+                pkgs.add(e.getPackageName());
+            }
+            int[] t = new int[types.size()];
+            for (int i = 0; i < t.length; i++) t[i] = types.get(i);
+            return TopApp.last(t, pkgs.toArray(new String[0]), ctx.getPackageName());
+        } catch (Exception e) {
+            Log.w(TAG, "usage events", e);
+            return null;
+        }
+    }
+
+    private boolean usageAllowed() {
+        AppOpsManager ops = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+        if (ops == null) return false;
+        int uid = android.os.Process.myUid();
+        int mode = android.os.Build.VERSION.SDK_INT >= 29
+                ? ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, ctx.getPackageName())
+                : ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, ctx.getPackageName());
+        return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
     /** Asks for the app under the floater; the answer comes as {type: 'top', app}. */
-    void peek() {
-        if (!"ready".equals(state())) { sendState(); return; }
+    void peek() { peek(false); }
+
+    /** tap: asked at a finger down outside game mode (a short tap may turn game mode on). */
+    void peek(boolean tap) {
+        if (!"ready".equals(state())) { if (!tap) sendState(); return; }
         work.execute(() -> {
             try {
                 String pkg = topApp();
-                JSONObject o = new JSONObject().put("type", "top");
+                JSONObject o = new JSONObject().put("type", "top").put("tap", tap);
                 if (pkg != null && isUsable(pkg)) o.put("app", describe(pkg, 72));
                 // The accounts are not read here any more (Phex: read once at setup):
                 // the page asks with toolsReadAccounts when it has none, or on Read again.

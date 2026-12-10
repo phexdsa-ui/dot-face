@@ -1236,6 +1236,8 @@ public class OverlayService extends Service {
         @JavascriptInterface public String toolsState() { return tools.state(); }
         @JavascriptInterface public void toolsSetup() { tools.setup(); }
         @JavascriptInterface public void toolsPeek() { tools.peek(); }
+        /** A short tap turned game mode on (the page): its list opens as in game mode. */
+        @JavascriptInterface public void openQuick() { main.post(() -> { if (quickMode) OverlayService.this.openQuick(); }); }
         @JavascriptInterface public void toolsReadAccounts() { tools.readAccountsNow(); }
         // Game mode › Switch: account recipes (GameTools, RecipeTeach).
         @JavascriptInterface public String recipes(String pkg) { return tools.recipes(pkg == null ? "" : pkg); }
@@ -1455,6 +1457,9 @@ public class OverlayService extends Service {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     down(ev);
+                    // Outside game mode: which app is under the face, read now, so a short
+                    // tap on a set-up game can turn game mode on (the page decides on lift).
+                    if (!quickMode && !menuOpen && !gaming && tools != null) tools.peek(true);
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                     removeCallbacks(longPress);
