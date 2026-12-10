@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -31,10 +32,11 @@ import android.widget.FrameLayout;
  * Float (in the page's hot row) folds it into a floater: the buttons and
  * menus go, only the face stays, in a small window you can drag anywhere
  * while you use your apps. A long press (HOLD_MS) on that floater brings the
- * face to the middle with a ring: Singer (full screen with all its menus
- * again), Small (the singer closes, the plain floater comes back), Stay
- * (abort: back as it was; a tap beside the ring does the same) and Close
- * (held: the app ends). Back to the floater in the page's menu closes
+ * face to the middle with a ring (ui/float-ring.js, the floater's look):
+ * Full (full screen with all its menus again), Mood, Music (full screen on
+ * the Library), Close (held: the app ends), Mic, Small (the singer closes,
+ * the plain floater comes back), and the song card below. The face stays
+ * touchable in the ring; a tap outside the window goes back to small. Back to the floater in the page's menu closes
  * the singer and the plain floater comes back.
  *
  * What a service window cannot do: open the phone's file picker or save to
@@ -121,6 +123,9 @@ final class SingerOverlay {
         web.addJavascriptInterface(new Bridge(), "AndroidSing");
 
         frame = new HoldFrame(context, () -> setMode(MENU), this::moveBy);
+        frame.onOutside = () -> { if (mode == MENU) setMode(SMALL); }; // a tap off the ring: stay small
+        frame.onDown = this::stopFlying; // caught in the air
+        frame.thrower = this::fling;
         frame.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         lp = new WindowManager.LayoutParams(
@@ -137,16 +142,20 @@ final class SingerOverlay {
     }
 
     static final int FULL = 0, SMALL = 1, MENU = 2;
+    static final int MENU_CARD_DP = 150; // the ring's window: room under its square for the song card
 
     /**
      * FULL: the singer full screen with its menus. SMALL: only the face, in a
      * small floater (drag moves it). MENU: the face in the middle of the
-     * screen with its ring (Singer, Small, Stay, Close), after a long press on SMALL.
+     * screen with its ring and song card (ui/float-ring.js), after a long
+     * press on SMALL; a tap outside the window goes back to SMALL.
      */
     private void setMode(int to) {
         if (web == null || mode == to) return;
+        stopFlying();
         android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
         int shorter = Math.min(m.widthPixels, m.heightPixels);
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
         if (mode == SMALL) { foldX = lp.x; foldY = lp.y; }
         mode = to;
         frame.folded = to == SMALL;
@@ -157,11 +166,14 @@ final class SingerOverlay {
             lp.y = 0;
             lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         } else {
+            // The ring's window hears a tap outside it (and goes back to small).
+            if (to == MENU) lp.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
             int side = Math.round(shorter * (to == SMALL ? 0.42f : 0.9f));
             lp.width = side;
-            lp.height = side;
+            // The ring fills a square; the song card (ui/float-ring.js) goes below it.
+            lp.height = to == MENU ? side + dp(MENU_CARD_DP) : side;
             lp.x = to == SMALL && foldX >= 0 ? foldX : (m.widthPixels - side) / 2;
-            lp.y = to == SMALL && foldY >= 0 ? foldY : (m.heightPixels - side) / 2;
+            lp.y = to == SMALL && foldY >= 0 ? foldY : (m.heightPixels - lp.height) / 2;
             lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
         }
         String name = to == FULL ? "full" : to == SMALL ? "small" : "menu";
@@ -184,6 +196,7 @@ final class SingerOverlay {
     /** Takes the overlay away; with back, the floater comes back (else the host shows what is next). */
     private void close(boolean back) {
         if (web == null) return;
+        stopFlying();
         try { wm.removeView(frame); } catch (IllegalArgumentException ignored) { }
         web.destroy();
         web = null;
@@ -193,62 +206,164 @@ final class SingerOverlay {
     }
 
     interface Mover { void moveBy(float dx, float dy); }
+    interface Thrower { void fling(float vx, float vy); }
 
     /**
-     * Full screen: passes every touch to the page untouched. Folded: keeps
-     * every touch itself, a drag moves the window, a finger held still for
-     * HOLD_MS calls onHold.
+     * Full screen: passes every touch to the page untouched. Folded (the
+     * small singer face): a touch goes to the page too, so a tap hits the face
+     * and a press dents it, as on the floater; once the finger moves it is a
+     * drag of the window (the page gets a cancel), let go fast it is a throw;
+     * a finger held still for HOLD_MS calls onHold (the ring).
      */
     private static final class HoldFrame extends FrameLayout {
         boolean folded;
+        Runnable onOutside;  // a tap outside the window (only heard while the ring is up)
+        Runnable onDown;     // a finger came down on the small face (catches it in the air)
+        Thrower thrower;     // let go fast after a drag
         private final Runnable onHold;
         private final Mover mover;
         private final Runnable fire = this::fire;
         private final int slop;
+        private final float flickSpeed; // px a second
         private float downX, downY, lastX, lastY;
-        private boolean waiting, held, dragging;
+        private boolean waiting, held, dragging, pageHas;
+        private VelocityTracker tracker;
 
         HoldFrame(Context context, Runnable onHold, Mover mover) {
             super(context);
             this.onHold = onHold;
             this.mover = mover;
             this.slop = ViewConfiguration.get(context).getScaledTouchSlop() * 2;
+            this.flickSpeed = 1000 * context.getResources().getDisplayMetrics().density;
         }
 
         private void fire() {
             waiting = false;
             if (!folded) return;
             held = true; // the rest of this touch is used up
+            cancelPage();
             onHold.run();
         }
 
         private void cancel() { if (waiting) { removeCallbacks(fire); waiting = false; } }
 
+        /** The page had this touch (a tap or press so far): it is a drag or a hold now, so the page lets it go. */
+        private void cancelPage() {
+            if (!pageHas) return;
+            pageHas = false;
+            long now = android.os.SystemClock.uptimeMillis();
+            MotionEvent c = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX - getX(), lastY - getY(), 0);
+            super.dispatchTouchEvent(c);
+            c.recycle();
+        }
+
+        // Velocity in screen pixels: the window moves under the finger.
+        private void track(MotionEvent e) {
+            if (tracker == null) return;
+            MotionEvent m = MotionEvent.obtain(e);
+            m.setLocation(e.getRawX(), e.getRawY());
+            tracker.addMovement(m);
+            m.recycle();
+        }
+
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) held = false;
-            if (!folded && !held) return super.dispatchTouchEvent(e); // full screen: all the page's
-            switch (e.getActionMasked()) {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_OUTSIDE) {
+                if (onOutside != null) onOutside.run();
+                return true;
+            }
+            if (a == MotionEvent.ACTION_DOWN) held = false;
+            if (!folded && !held) return super.dispatchTouchEvent(e); // full screen and the ring: all the page's
+            switch (a) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = e.getRawX(); downY = lastY = e.getRawY();
                     held = false; dragging = false;
+                    pageHas = folded;
+                    if (onDown != null) onDown.run();
+                    if (tracker != null) tracker.recycle();
+                    tracker = VelocityTracker.obtain();
+                    track(e);
                     cancel(); waiting = true; postDelayed(fire, HOLD_MS);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    if (Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) { cancel(); dragging = true; }
+                    track(e);
+                    if (!dragging && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > slop) {
+                        cancel();
+                        dragging = true;
+                        cancelPage();
+                    }
                     if (folded && dragging && !held) mover.moveBy(e.getRawX() - lastX, e.getRawY() - lastY);
                     lastX = e.getRawX(); lastY = e.getRawY();
                     break;
-                case MotionEvent.ACTION_POINTER_DOWN: // two fingers = zoom, not a hold
                 case MotionEvent.ACTION_UP:
+                    cancel();
+                    if (folded && dragging && !held && tracker != null && thrower != null) {
+                        track(e);
+                        tracker.computeCurrentVelocity(1000);
+                        float vx = tracker.getXVelocity(), vy = tracker.getYVelocity();
+                        if (Math.hypot(vx, vy) > flickSpeed) thrower.fling(vx, vy); // a flick throws it
+                    }
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN: // two fingers = zoom, not a hold
                 case MotionEvent.ACTION_CANCEL:
                     cancel();
                     break;
                 default: break;
             }
-            if (folded || held) return true; // the floater's own, or a hold already used up
-            return super.dispatchTouchEvent(e);
+            // A tap or a press on the small face is the page's (it hits the face there).
+            if (pageHas && folded && !dragging && !held) super.dispatchTouchEvent(e);
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                pageHas = false;
+                if (tracker != null) { tracker.recycle(); tracker = null; }
+            }
+            return true; // the floater's own, or a hold already used up
         }
     }
+
+    // ---------- thrown ----------
+
+    private Flight flight;
+    private long flyLast;
+
+    /** A flick on the small singer face: the window flies, slows down and bounces off the screen's edges. */
+    private void fling(float vx, float vy) {
+        if (frame == null || mode != SMALL) return;
+        flight = new Flight(lp.x, lp.y, vx, vy);
+        flyLast = 0;
+        float s = shortSide();
+        web.evaluateJavascript("window.singerKick && singerKick(" + (vx / s) + "," + (vy / s) + ")", null);
+        android.view.Choreographer.getInstance().postFrameCallback(flyer);
+    }
+
+    private void stopFlying() {
+        if (flight == null) return;
+        flight = null;
+        android.view.Choreographer.getInstance().removeFrameCallback(flyer);
+    }
+
+    private float shortSide() {
+        android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
+        return Math.min(m.widthPixels, m.heightPixels);
+    }
+
+    private final android.view.Choreographer.FrameCallback flyer = new android.view.Choreographer.FrameCallback() {
+        @Override public void doFrame(long now) {
+            if (flight == null || frame == null || web == null || mode != SMALL) { flight = null; return; }
+            float dt = flyLast == 0 ? 0 : Math.min(0.05f, (now - flyLast) / 1e9f);
+            flyLast = now;
+            android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
+            String edge = flight.step(dt, m.widthPixels, m.heightPixels, lp.width, lp.height);
+            if (edge != null && flight.hit > dp(150)) {
+                frame.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                web.evaluateJavascript("window.singerWall && singerWall('" + edge + "'," + (flight.hit / shortSide()) + ")", null);
+            }
+            lp.x = Math.round(flight.x);
+            lp.y = Math.round(flight.y);
+            wm.updateViewLayout(frame, lp);
+            if (flight.slow(dp(30))) { flight = null; return; }
+            android.view.Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
 
     private void toast(String text) { Toasts.show(context, text); }
 
@@ -261,9 +376,14 @@ final class SingerOverlay {
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
         /** Full screen in the page: the singer moves to its own screen (SingActivity). */
         @JavascriptInterface public void fullScreen() {
-            main.post(() -> { SingerOverlay.this.close(false); host.singerFullScreen(); });
+            // The full screen singer starts first, while this window still shows:
+            // Android 15 lets an app with an overlay start a screen from the
+            // background only while that overlay is visible (the floater is
+            // hidden now). Closed the other way round, nothing came up and
+            // Pointella was gone (Phex).
+            main.post(() -> { host.singerFullScreen(); SingerOverlay.this.close(false); });
         }
-        /** Float in the page, Stay in the floater's ring: only the face, small. */
+        /** Float in the page: only the face, small. */
         @JavascriptInterface public void fold() { main.post(() -> setMode(SMALL)); }
         /** Singer in the floater's ring: full screen with its menus again. */
         @JavascriptInterface public void unfold() { main.post(() -> setMode(FULL)); }
