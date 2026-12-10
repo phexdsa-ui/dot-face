@@ -15,7 +15,10 @@
 //   kit.record(score, detail) -> { rank, best, board, isBest }   the lasting leaderboard
 //   kit.screen({ ... })                      the full-screen card between games
 
+import { BRAND } from '../ui/brand.js';
+
 const FONT = new URL('../media/fonts/', import.meta.url);
+const C = BRAND.color; // the brand's night, ink and discs (docs/brand.md); the gradient stays the games' own
 export const DISPLAY = "'Bungee', 'Fredoka', system-ui, sans-serif";
 export const TEXT = "'Fredoka', system-ui, sans-serif";
 // The colours of the games' type: warm to cool, as on the stats.
@@ -32,47 +35,50 @@ function addStyle() {
     @font-face { font-family: 'Fredoka'; src: url('${new URL('Fredoka.ttf', FONT)}') format('truetype'); font-weight: 300 700; font-display: swap; }
     .dfg-bar { position: fixed; left: 0; right: 0; top: 0; z-index: 7; display: flex; align-items: center; gap: 10px;
       padding: 8px 10px 8px 14px; min-height: 52px; box-sizing: border-box; font-family: ${TEXT};
-      background: linear-gradient(180deg, rgba(14, 12, 36, 0.94), rgba(10, 14, 32, 0.86));
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
-    .dfg-bar::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: ${GRADIENT}; }
+      background: rgba(10, 14, 31, 0.94); color: ${C.ink}; border-radius: 0 0 24px 24px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
+    .dfg-bar::after { content: ''; position: absolute; left: 16px; right: 16px; bottom: -2px; height: 4px;
+      background: radial-gradient(circle, ${C['mood-coral']} 1.6px, transparent 2px) 0 50% / 8px 4px repeat-x; }
     .dfg-title { font: 18px ${DISPLAY}; letter-spacing: 0.5px; white-space: nowrap; }
     .dfg-grad { background: ${GRADIENT}; -webkit-background-clip: text; background-clip: text; color: transparent; }
     .dfg-stats { flex: 1; display: flex; gap: 10px; justify-content: center; min-width: 0; overflow: hidden; }
     .dfg-stat { display: flex; flex-direction: column; align-items: center; line-height: 1; }
-    .dfg-stat small { font: 600 9px ${TEXT}; letter-spacing: 1.2px; text-transform: uppercase; color: rgba(220, 225, 255, 0.6); margin-bottom: 3px; }
+    .dfg-stat small { font: 500 10px ${TEXT}; letter-spacing: 1px; text-transform: uppercase; color: ${C['ink-muted']}; margin-bottom: 3px; }
     .dfg-stat b { font: 20px ${DISPLAY}; font-weight: normal; white-space: nowrap; transition: transform 0.15s; }
     .dfg-stat b.pop { transform: scale(1.35); }
     .dfg-btns { display: flex; gap: 8px; }
-    .dfg-btn { width: 40px; height: 40px; border-radius: 50%; padding: 0; border: 0; font: 18px ${TEXT}; color: #fff;
-      background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25); }
-    .dfg-btn:active { background: rgba(255, 255, 255, 0.3); }
+    .dfg-btn { width: 40px; height: 40px; border-radius: 50%; padding: 0; border: 1.5px solid ${C['rim-strong']}; font: 18px ${TEXT};
+      color: ${C.ink}; background: ${C['night-600']}; }
+    .dfg-btn:active { background: ${C.dot}; border-color: ${C.dot}; color: ${C['on-dot']}; }
     .dfg-screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center;
-      justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; font-family: ${TEXT}; color: #eef;
-      background: radial-gradient(circle at 50% 30%, #2a1650 0, #120d2c 55%, #070914 100%); overflow-y: auto;
+      justify-content: center; gap: 14px; padding: 24px; box-sizing: border-box; font-family: ${TEXT}; color: ${C.ink};
+      background: radial-gradient(circle, rgba(64, 140, 255, 0.22) 1.2px, transparent 1.6px) 0 0 / 14px 14px,
+        radial-gradient(circle at 50% 28%, ${C['night-600']} 0, ${C['night-800']} 55%, ${C['night-900']} 100%); overflow-y: auto;
       animation: dfg-in 0.3s ease-out; }
     @keyframes dfg-in { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
     .dfg-screen h1 { margin: 0; font: clamp(30px, 10vw, 52px) ${DISPLAY}; font-weight: normal; text-align: center; line-height: 1.05; }
-    .dfg-screen .dfg-icon { font-size: 54px; line-height: 1; filter: drop-shadow(0 0 16px rgba(255, 120, 200, 0.5)); }
-    .dfg-screen .dfg-sub { font: 500 16px ${TEXT}; color: rgba(225, 228, 255, 0.8); text-align: center; max-width: 340px; }
+    .dfg-screen .dfg-icon { font-size: 54px; line-height: 1; filter: drop-shadow(0 0 16px rgba(64, 140, 255, 0.55)); }
+    .dfg-screen .dfg-sub { font: 500 16px ${TEXT}; color: ${C['ink-muted']}; text-align: center; max-width: 340px; }
     .dfg-stat b.dfg-big, .dfg-big { font: clamp(56px, 20vw, 96px) ${DISPLAY}; line-height: 1.05; padding: 0 4px; }
     .dfg-badge { font: 15px ${DISPLAY}; padding: 6px 14px; border-radius: 20px; color: #1a0f2e; background: ${GRADIENT};
       animation: dfg-glow 1s ease-in-out infinite alternate; }
     @keyframes dfg-glow { from { box-shadow: 0 0 6px #ff4fa3; } to { box-shadow: 0 0 22px #ffd166; } }
-    .dfg-board { width: min(340px, 100%); border-radius: 16px; background: rgba(255, 255, 255, 0.06);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); padding: 10px 12px; box-sizing: border-box; }
+    .dfg-board { width: min(340px, 100%); border-radius: 16px; background: ${C['night-700']};
+      padding: 10px 12px; box-sizing: border-box; }
     .dfg-board h2 { margin: 0 0 6px; font: 13px ${DISPLAY}; font-weight: normal; letter-spacing: 1px; text-align: center; }
     .dfg-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 8px; }
     .dfg-row b { font: 17px ${DISPLAY}; font-weight: normal; }
-    .dfg-row span { font: 13px ${TEXT}; color: rgba(225, 228, 255, 0.65); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .dfg-row i { font: 14px ${DISPLAY}; font-style: normal; color: rgba(225, 228, 255, 0.55); }
-    .dfg-row.me { background: rgba(255, 79, 163, 0.22); box-shadow: inset 0 0 0 1.5px #ff4fa3; }
-    .dfg-empty { text-align: center; font: 14px ${TEXT}; color: rgba(225, 228, 255, 0.5); padding: 6px; }
+    .dfg-row span { font: 13px ${TEXT}; color: ${C['ink-muted']}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dfg-row i { font: 14px ${DISPLAY}; font-style: normal; color: ${C['ink-muted']}; }
+    .dfg-row.me { background: rgba(255, 79, 163, 0.16); box-shadow: inset 0 0 0 1.5px ${C['mood-rose']}; border-radius: 999px; }
+    .dfg-empty { text-align: center; font: 14px ${TEXT}; color: ${C['ink-muted']}; padding: 6px; }
     .dfg-actions { display: flex; gap: 12px; margin-top: 4px; }
     .dfg-play { font: 20px ${DISPLAY}; padding: 14px 28px; border: 0; border-radius: 30px; color: #1a0f2e; background: ${GRADIENT};
       box-shadow: 0 6px 22px rgba(255, 79, 163, 0.45); }
     .dfg-play:active { transform: scale(0.96); }
-    .dfg-quit { font: 18px ${TEXT}; width: 52px; height: 52px; border-radius: 50%; border: 0; color: #fff;
-      background: rgba(255, 255, 255, 0.1); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.25); }
+    .dfg-quit { font: 20px ${TEXT}; width: 56px; height: 56px; border-radius: 50%; border: 1.5px solid ${C['rim-strong']};
+      color: ${C.ink}; background: ${C['night-600']}; }
+    .dfg-quit:active { background: ${C.dot}; border-color: ${C.dot}; color: ${C['on-dot']}; }
     .dfg-hint { position: fixed; left: 0; right: 0; text-align: center; z-index: 4; pointer-events: none;
       font: 600 16px ${TEXT}; color: #fff; text-shadow: 0 1px 4px #000, 0 0 10px rgba(0, 0, 0, 0.6); }
   `;

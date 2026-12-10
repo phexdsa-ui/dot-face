@@ -21,7 +21,8 @@
 <pre id="out">running…</pre>
 <div id="show"></div>
 <script type="module">
-import { createChecks, tap, wait, until } from './test-touch.js';
+import { createChecks, tap, wait, until, openOverlay, keepStorage } from './test-touch.js';
+import { createKit } from '../games/kit.js';
 import { createSpeechBubble } from '../ui/speech-bubble.js';
 import { BRAND, MOODS, addBrandStyle, contrast } from '../ui/brand.js';
 
@@ -181,6 +182,67 @@ if (home) {
 }
 
 section('the floater');
+const restoreStorage = keepStorage();
+const fl = await openOverlay({ parent: show });
+const fw = fl.contentWindow, fd = fl.contentDocument;
+const fs = (el, pseudo) => fw.getComputedStyle(el, pseudo);
+// What the person does: holds the face; the ring opens.
+await tap(fd.getElementById('c'), { win: fw, hold: 800 });
+await until(() => fd.documentElement.classList.contains('open'), 3000);
+await wait(700);
+const discs = [...fd.querySelectorAll('#menu button')];
+check('holding the face opens the ring', discs.length > 4 && fd.documentElement.classList.contains('open'));
+const d0 = discs.find((b) => !b.classList.contains('lit')) ?? discs[0];
+check('ring discs are night-600 glass with a soft thin rim', fs(d0).backgroundColor === 'rgba(27, 38, 71, 0.88)'
+  && fs(d0).borderTopWidth === '1px' && fs(d0).boxShadow.includes('rgba(64, 140, 255, 0.18)'), `${fs(d0).backgroundColor} ${fs(d0).borderTopWidth}`);
+check('ring labels are Fredoka in ink', fs(d0).fontFamily.includes('Fredoka') && fs(d0).color === rgb(c.ink));
+d0.classList.add('lit');
+check('a lit disc is the face\'s blue and glows', fs(d0).backgroundColor === rgb(c.dot) && fs(d0).color === rgb(c['on-dot']) && fs(d0).boxShadow.includes('rgba(64, 140, 255, 0.45)'));
+d0.classList.remove('lit');
+const peek = fd.getElementById('peek');
+if (peek) check('the message peek is a night panel, no chat-app purple', fs(peek).backgroundColor === 'rgba(10, 14, 31, 0.94)' && fs(peek).borderTopColor === rgb(c.rim) && fs(peek).fontFamily.includes('Fredoka'));
+const qrow = fd.createElement('button');
+qrow.className = 'qrow';
+qrow.innerHTML = '<b>🔁</b><span>Switch</span>';
+fd.getElementById('qlist')?.append(qrow);
+check('a quick list row is a pill in Fredoka', parseFloat(fs(qrow).borderTopLeftRadius) >= 22 && fs(qrow).fontFamily.includes('Fredoka'));
+check('... its icon sits in a small disc', fs(qrow.querySelector('b')).borderTopLeftRadius === '50%' && fs(qrow.querySelector('b')).backgroundColor === rgb(c['night-600']));
+qrow.remove();
+fl.remove();
+restoreStorage();
+
+section('the mini-games');
+{
+  const face = document.createElement('div');
+  document.body.append(face);
+  const kit = createKit({ host: document.body, face, name: 'zz-brand' });
+  const hud = kit.hud({ icon: '🌠', title: 'Catch', stats: [['score', 'Score']], buttons: [['✕', () => {}]] });
+  const bar = document.querySelector('.dfg-bar');
+  check('the game bar is night glass with round bottom corners', st(bar).backgroundColor === 'rgba(10, 14, 31, 0.94)' && parseFloat(st(bar).borderBottomLeftRadius) === 24);
+  check('its underline is a row of dots', st(bar, '::after').backgroundImage.includes('radial-gradient'));
+  check('the title keeps the games gradient', st(bar.querySelector('.dfg-grad')).backgroundImage.startsWith('linear-gradient'));
+  const hb = bar.querySelector('.dfg-btn');
+  check('its buttons are the brand\'s small discs', hb.getBoundingClientRect().width === 40 && st(hb).backgroundColor === rgb(c['night-600']) && st(hb).borderTopColor === rgb(c['rim-strong']));
+  kit.record(120, 'you');
+  let left = 0;
+  kit.screen({ title: 'Catch', onPlay: () => {}, onExit: () => left++ });
+  const scr = document.querySelector('.dfg-screen');
+  check('the start screen is Pointella night with a dot field', st(scr).backgroundImage.includes('radial-gradient') && !st(scr).backgroundImage.includes('42, 22, 80'));
+  check('the leaderboard is a night-700 card', st(scr.querySelector('.dfg-board')).backgroundColor === rgb(c['night-700']));
+  const me = scr.querySelector('.dfg-row.me');
+  if (me) check('your own row is a rose pill', parseFloat(st(me).borderTopLeftRadius) >= 12 && st(me).boxShadow.includes('255, 79, 163'));
+  const quit = scr.querySelector('.dfg-quit');
+  check('✕ is a 56 px disc', quit.offsetWidth === 56 && st(quit).backgroundColor === rgb(c['night-600']), `${quit.offsetWidth} ${st(quit).backgroundColor}`);
+  await tap(quit);
+  await wait(200);
+  check('tapping ✕ leaves the game', left === 1);
+  kit.stop();
+  face.remove();
+  localStorage.removeItem('dotface:board:zz-brand');
+  localStorage.removeItem('dotface:best:zz-brand');
+}
+
+section('the floater page');
 const overlay = await (await fetch('../overlay.html')).text();
 check('overlay.html links ui/brand.css (fonts and tokens for its bubbles)', overlay.includes('href="ui/brand.css"'));
 check('its update bubble speaks in the brand font', /#upd \{[^}]*var\(--font-text/.test(overlay));

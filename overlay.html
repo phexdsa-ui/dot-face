@@ -94,7 +94,7 @@
 -->
 <link rel="stylesheet" href="ui/brand.css">
 <style>
-  html.standalone, html.standalone body { background: radial-gradient(circle at 50% 35%, #1d2140, #0a0c16 70%); }
+  html.standalone, html.standalone body { background: radial-gradient(circle at 50% 35%, var(--night-600), var(--night-800) 70%); }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
                touch-action: none; user-select: none; -webkit-user-select: none;
                -webkit-tap-highlight-color: transparent; }
@@ -126,8 +126,10 @@
   #menu button {
     position: absolute; width: var(--s, 58px); height: var(--s, 58px);
     margin: calc(var(--s, 58px) / -2) 0 0 calc(var(--s, 58px) / -2); padding: 0;
-    border-radius: 50%; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.82);
-    color: #cde; font: 10px/1.15 system-ui, sans-serif; pointer-events: none;
+    /* The brand's disc (docs/brand.md), soft for the ring: a thin rim and a faint blue glow. */
+    border-radius: 50%; border: 1px solid rgba(88, 120, 184, 0.7); background: rgba(27, 38, 71, 0.88);
+    box-shadow: 0 0 10px rgba(64, 140, 255, 0.18);
+    color: var(--ink); font: 500 10.5px/1.15 var(--font-text); pointer-events: none;
     opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2);
     /* Out: a soft pop with a small overshoot (the app's window has room for it). */
     transition: transform 0.3s cubic-bezier(.2, 1.2, .5, 1), opacity 0.2s;
@@ -142,29 +144,29 @@
   #menu button img.ic { display: block; width: 28px; height: 28px; margin: 0 auto 1px; border-radius: 7px; }
   #menu button.small img.ic { width: 20px; height: 20px; }
   #menu button .acc { display: block; width: 26px; height: 26px; margin: 1px auto 2px; border-radius: 50%;
-                      font: bold 15px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
+                      font: 600 15px/26px var(--font-text); color: #fff; font-style: normal; }
   /* Button themes (item.theme). coin: big icon in the middle, the name curving
      along the lower rim inside the button (accounts, games). */
   #menu button.coin b { margin-top: -9px; }
   #menu button.coin svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-  #menu button.coin text { fill: currentColor; font-family: system-ui, sans-serif; paint-order: stroke; stroke: #000a; stroke-width: 2.2px; }
-  #menu button.lit { border-color: #fff; background: rgba(60, 110, 200, 0.85); }
+  #menu button.coin text { fill: currentColor; font-family: var(--font-text); font-weight: 500; paint-order: stroke; stroke: #000a; stroke-width: 2.2px; }
+  #menu button.lit { border-color: var(--dot); background: var(--dot); color: var(--on-dot); box-shadow: var(--glow-dot); }
   #menu button:not(.small) b:only-child { font-size: 30px; }
   html.game #menu { display: none; }
   html.game #face { pointer-events: none; }
   html.open #menu button { opacity: 1; pointer-events: auto; transform: translate(0, 0) scale(1); }
-  #menu button:active { background: #6af; color: #000; }
+  #menu button:active { background: var(--dot); border-color: var(--dot); color: var(--on-dot); }
   /* Discord (src/app/discord.js): a new message peeks at the bottom of the face;
      the badge in the top corner says you are in voice (🎧) or muted (🔇). */
   #peek { position: absolute; left: 4%; right: 4%; bottom: 3%; padding: 4px 7px; border-radius: 10px;
-          background: rgba(10, 14, 30, 0.86); border: 1px solid #5865f2aa; color: #dde3ff;
-          font: 11px/1.25 system-ui, sans-serif; pointer-events: none; opacity: 0;
+          background: rgba(10, 14, 31, 0.94); border: 1px solid var(--rim); color: var(--ink); box-shadow: var(--lift);
+          font: 400 11.5px/1.3 var(--font-text); pointer-events: none; opacity: 0;
           transform: translateY(6px); transition: opacity 0.25s, transform 0.25s; }
   #peek.show { opacity: 1; transform: none; }
-  #peek b { color: #9fa8ff; font-weight: 600; }
+  #peek b { color: var(--dot-soft); font-weight: 600; }
   #peek span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  #vbadge { position: absolute; right: 6%; top: 4%; font: 14px/1 system-ui, sans-serif; pointer-events: none;
-            padding: 3px; border-radius: 50%; background: rgba(10, 14, 30, 0.7); display: none; }
+  #vbadge { position: absolute; right: 6%; top: 4%; font: 14px/1 var(--font-text); pointer-events: none;
+            padding: 4px; border-radius: 50%; background: var(--night-800); border: 1px solid rgba(88, 120, 184, 0.7); display: none; }
   #vbadge.show { display: block; }
   html.game #peek, html.game #vbadge { display: none; }
   /* A newer build (src/app/update-notice.js): a comic speech bubble at the top
@@ -180,7 +182,7 @@
   #upd::before { bottom: -12px; margin-left: -8px; border-width: 12px 8px 0 8px; border-color: #0b1626 transparent transparent; }
   #upd::after { bottom: -8px; margin-left: -5px; border-width: 9px 5px 0 5px; border-color: #f4f8ff transparent transparent; }
   #upd .ub-x { position: absolute; right: 2px; top: 2px; width: 20px; height: 20px; padding: 0; border: 0;
-               border-radius: 50%; background: transparent; color: #0b1626aa; font: 12px/20px system-ui, sans-serif; }
+               border-radius: 50%; background: transparent; color: #0b1626aa; font: 12px/20px var(--font-text); }
   html.menu #upd, html.game #upd { display: none; }
   /* Game mode's quick list (src/app/quick.js): the face stays where it was in
      the widened window (--qx..--qh), the rows stand beside it. */
@@ -188,19 +190,24 @@
   #qlist { position: fixed; display: none; flex-direction: column; gap: 2px; pointer-events: none; }
   html.qshown #qlist { display: flex; pointer-events: auto; }
   #qlist .qrow { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 10px; margin: 0;
-                 border-radius: 12px; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.86); color: #cde;
-                 font: 14px/1.2 system-ui, sans-serif; text-align: left; overflow: hidden; white-space: nowrap; }
+                 border-radius: var(--radius-round); border: 1px solid rgba(88, 120, 184, 0.7); background: rgba(10, 14, 31, 0.92);
+                 color: var(--ink); box-shadow: 0 0 10px rgba(64, 140, 255, 0.18);
+                 font: 500 14px/1.2 var(--font-text); text-align: left; overflow: hidden; white-space: nowrap; }
   #qlist[data-side="left"] .qrow { flex-direction: row-reverse; text-align: right; }
-  #qlist .qrow b { flex: none; width: 30px; font-size: 20px; font-weight: normal; text-align: center; }
+  /* The icon sits in a small disc, like the ring's. */
+  #qlist .qrow b { flex: none; width: 32px; height: 32px; line-height: 32px; margin-left: -4px; border-radius: 50%;
+                   background: var(--night-600); font-size: 18px; font-weight: normal; text-align: center; }
+  #qlist .qrow.lit b { background: rgba(4, 18, 43, 0.18); }
+  #qlist[data-side="left"] .qrow b { margin: 0 -4px 0 0; }
   #qlist .qrow span { overflow: hidden; text-overflow: ellipsis; }
   #qlist .qrow img.ic { width: 26px; height: 26px; border-radius: 6px; vertical-align: middle; }
   #qlist .qrow img.av { width: 34px; height: 34px; border-radius: 50%; margin: -4px 0; }
   #qlist .qrow .acc { display: inline-block; width: 26px; height: 26px; border-radius: 50%;
-                      font: bold 14px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
-  #qlist .qrow.lit { border-color: #fff; background: rgba(60, 110, 200, 0.88); }
-  #qlist .qrow:active { background: #6af; color: #000; }
+                      font: 600 14px/26px var(--font-text); color: #fff; font-style: normal; }
+  #qlist .qrow.lit { border-color: var(--dot); background: var(--dot); color: var(--on-dot); box-shadow: var(--glow-dot); }
+  #qlist .qrow:active { background: var(--dot); border-color: var(--dot); color: var(--on-dot); }
   #qbadge { position: absolute; left: 6%; top: 4%; width: 26px; height: 26px; border-radius: 50%;
-            background: rgba(10, 14, 30, 0.8); border: 1px solid #fff8; font: 15px/26px system-ui, sans-serif;
+            background: var(--night-800); border: 1px solid rgba(88, 120, 184, 0.7); font: 15px/26px var(--font-text);
             text-align: center; pointer-events: none; display: none; }
   #qbadge.show { display: block; }
 </style>
