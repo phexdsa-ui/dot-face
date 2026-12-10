@@ -1,0 +1,307 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella game mode test</title>
+<!--
+  Game mode's quick list (src/app/quick.js in overlay.html), with a fake
+  window.Android that records calls. In the app a short tap on the face
+  (game mode on) widens the window beside the face and calls
+  dotface.quick(true, geo); here the test calls it as the app would.
+  Checks: the face stays at geo, the list stands beside it (right or left),
+  taps on the face cycle Switch -> Say -> Discord -> More -> closed with the
+  face's colour and the small circle changing, rows act (switch account, say,
+  Discord post, Leave), nested rings with Back, the app is told game mode
+  on/off, and auto game mode: a set-up game under the floater turns it on,
+  another app turns it off, never during a switch or for Play Games /
+  Facebook screens. Then a plain browser: a tap on the face opens the list.
+  The app's side (tap vs kick, window size, no throw) is the phone's.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+const ACCOUNTS = ['ann@gmail.com', 'bob@gmail.com', 'cat@gmail.com'];
+const GAME = { pkg: 'com.example.game', label: 'Example' };
+const DISCORD = {
+  access: true, connected: true, webhook: true, peekOn: true, voice: null, call: null,
+  messages: [{ key: 'm1', from: 'Kai', text: 'raid in 5?', where: 'Squad', time: 1, reply: true }],
+  posts: [{ label: '📣 Call to arms', text: '@everyone call to arms!' }], replies: ['👍'],
+};
+const KEYS = ['dotface:tools:game', 'dotface:tools:mode', 'dotface:tools:modeGames', 'dotface:tools:accounts',
+  'dotface:tools:order', 'dotface:tools:gameAccounts', 'dotface:tools:games'];
+
+function fakeApp(getFrame) {
+  const calls = [];
+  const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
+  const dotface = () => getFrame()?.contentWindow?.dotface;
+  const app = {
+    calls,
+    called: (name) => calls.filter((c) => c[0] === name),
+    top: GAME, // the app under the floater
+    closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    gameOver: note('gameOver'),
+    toast: note('toast'),
+    camera: note('camera', false),
+    mic: note('mic', false),
+    toolsState: note('toolsState', 'ready'),
+    toolsSetup: note('toolsSetup'),
+    toolsPeek: (...a) => {
+      calls.push(['toolsPeek', ...a]);
+      setTimeout(() => dotface()?.tools({ type: 'top', app: app.top, lastAccount: '' }), 30);
+    },
+    toolsReadAccounts: (...a) => {
+      calls.push(['toolsReadAccounts', ...a]);
+      setTimeout(() => dotface()?.tools({ type: 'accounts', accounts: ACCOUNTS }), 30);
+    },
+    toolsGames: note('toolsGames', JSON.stringify({ onlyGames: true, list: [GAME, { pkg: 'com.other.game', label: 'Other' }] })),
+    toolsRestart: note('toolsRestart'),
+    toolsRestartAs: note('toolsRestartAs'),
+    gameMode: note('gameMode'),
+    gameTexts: note('gameTexts', JSON.stringify({ texts: ['gg', 'omw'], enter: true })),
+    gameSay: note('gameSay'),
+    gameSayIn: note('gameSayIn'),
+    gameTeach: note('gameTeach'),
+    gameTaught: note('gameTaught', false),
+    discordState: note('discordState', JSON.stringify(DISCORD)),
+    discordPost: note('discordPost'),
+    discordOpen: note('discordOpen'),
+    discordSetup: note('discordSetup'),
+  };
+  return app;
+}
+
+function driver(frame) {
+  const win = () => frame.contentWindow;
+  const doc = () => frame.contentDocument;
+  const has = (cls) => doc().documentElement.classList.contains(cls);
+  const rows = () => [...doc().querySelectorAll('#qlist .qrow')];
+  const labels = () => rows().map((r) => r.querySelector('span').textContent.trim());
+  const row = (label) => rows().find((r) => r.querySelector('span').textContent.trim() === label);
+  const badge = () => doc().getElementById('qbadge');
+  const face = () => doc().getElementById('face');
+  const canvas = () => doc().getElementById('c');
+  return {
+    win, doc, has, rows, labels, row, badge, face, canvas,
+    async quick(geo) { win().dotface.quick(true, geo); await wait(300); },
+    async press(label) { const r = row(label); if (!r) return false; await tap(r, { win: win() }); await wait(400); return true; },
+    async tapFace() { await tap(canvas(), { win: win() }); await wait(300); },
+  };
+}
+
+async function appFloater() {
+  let frame = null;
+  const app = fakeApp(() => frame);
+  frame = await openOverlay({ app, parent: holder, width: 360, height: 640 });
+  return { frame, app, f: driver(frame) };
+}
+const RIGHT = { x: 0, y: 200, w: 150, h: 188, side: 'right' };
+const LEFT = { x: 210, y: 200, w: 150, h: 188, side: 'left' };
+
+try {
+  for (const k of KEYS) localStorage.removeItem(k);
+  localStorage.setItem('dotface:tools:game', JSON.stringify(GAME));
+  localStorage.setItem('dotface:tools:mode', '1');
+  localStorage.setItem('dotface:tools:accounts', JSON.stringify(ACCOUNTS));
+
+  // ======================= the list beside the face =======================
+  section('the quick list');
+  let { frame, app, f } = await appFloater();
+  check('the app is told game mode is on from the start', app.called('gameMode').some((c) => c[1] === true), JSON.stringify(app.called('gameMode')));
+  const own = f.win().dotface.scheme();
+  await f.quick(RIGHT);
+  const fr = f.face().getBoundingClientRect();
+  check('the face stays where the app says (x, y, size)', Math.abs(fr.left - 0) < 1 && Math.abs(fr.top - 200) < 1 && Math.abs(fr.width - 150) < 1 && Math.abs(fr.height - 188) < 1,
+    `${fr.left},${fr.top} ${fr.width}x${fr.height}`);
+  const list = f.doc().getElementById('qlist').getBoundingClientRect();
+  check('the list stands right of the face, inside the window', list.left >= 150 && list.right <= 360 && list.top >= 0 && list.bottom <= 640, JSON.stringify(list));
+  check('no ring buttons (the ring stays shut)', !f.doc().querySelector('#menu button'));
+  check('first list: Switch, the game\'s accounts', f.labels().join() === 'ann,bob,cat', f.labels().join());
+  check('the small circle shows Switch', f.badge().classList.contains('show') && f.badge().dataset.list === 'switch' && f.badge().textContent === '🔀');
+  check('the face turns blue for Switch', f.win().dotface.scheme() === 'blue', f.win().dotface.scheme());
+  check('opening it checks the app under the floater (auto game mode)', app.called('toolsPeek').length === 1);
+  const rowMid = f.rows()[0].getBoundingClientRect();
+  check('rows sit at the face\'s height', rowMid.top < 200 + 188 && rowMid.bottom > 150, JSON.stringify(rowMid));
+
+  await f.press('bob');
+  const as = app.called('toolsRestartAs');
+  check('a tap on an account switches the game to it', as.length === 1 && as[0][1] === GAME.pkg && as[0][2] === 'bob@gmail.com', JSON.stringify(as));
+  check('... and the list closes', await until(() => !f.has('quick'), 1500) && app.called('closeMenu').length === 1);
+  check('the circle is gone again', !f.badge().classList.contains('show'));
+  check('the face has its own colour back', await until(() => f.win().dotface.scheme() === own, 1000), `${f.win().dotface.scheme()} / ${own}`);
+
+  // Taps on the face cycle the lists.
+  await f.quick(RIGHT);
+  await f.tapFace();
+  check('a tap on the face: Say, the game\'s texts', f.badge().dataset.list === 'say' && ['gg', 'omw', 'Edit'].every((l) => f.labels().includes(l)), f.labels().join());
+  check('... the face turns green, the circle shows Say', f.win().dotface.scheme() === 'green' && f.badge().textContent === '⌨️');
+  check('... the list stays open', f.has('quick'));
+  await f.tapFace();
+  check('next tap: Discord', f.badge().dataset.list === 'discord' && f.labels().includes('Posts') && f.labels().includes('Messages 1'), f.labels().join());
+  check('... in rose', f.win().dotface.scheme() === 'rose');
+  await f.press('Posts');
+  check('Posts opens inside the list, with Back', f.labels().includes('Call to arms') && f.labels().at(-1) === 'Back', f.labels().join());
+  await f.press('Call to arms');
+  check('a post goes out through the game\'s webhook', JSON.stringify(app.called('discordPost').at(-1)) === `["discordPost","@everyone call to arms!","${GAME.pkg}"]`, JSON.stringify(app.called('discordPost')));
+  check('... and the list closes', await until(() => !f.has('quick'), 1500));
+  await f.quick(RIGHT);
+  await f.tapFace();
+  await f.tapFace();
+  await f.press('Posts');
+  await f.press('Back');
+  check('Back: Discord\'s list again', f.labels().includes('Posts'), f.labels().join());
+  await f.press('Messages 1');
+  await f.press('Kai');
+  check('a message inside a message list: its replies, and Back', f.labels().includes('Open') && f.labels().at(-1) === 'Back', f.labels().join());
+  await f.press('Back');
+  check('Back from a message: the messages', f.labels().includes('Kai'), f.labels().join());
+  await f.tapFace();
+  check('next tap: More (Restart, the game, Which, Setup, Leave)',
+    f.badge().dataset.list === 'more' && ['Restart', 'Game: Example', 'Which accounts', 'Setup', 'Leave game mode'].every((l) => f.labels().includes(l)), f.labels().join());
+  await f.tapFace();
+  check('the tap after More closes it', await until(() => !f.has('quick'), 1500));
+
+  check('... and the face has its own colour back', await until(() => f.win().dotface.scheme() === own, 1000));
+  check('no errors so far', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+
+  // Say a text.
+  await f.quick(RIGHT);
+  await f.tapFace();
+  await f.press('omw');
+  const said = app.called('gameSayIn');
+  check('Say: a text is said in the game', said.length === 1 && said[0][1] === GAME.pkg && said[0][2] === 'omw', JSON.stringify(said));
+  check('... and the list closes', await until(() => !f.has('quick'), 1500));
+
+  // The app grows the window only after the page placed the face: the list
+  // is sized for the window the app says (W, H), not the one still there.
+  await f.quick({ ...RIGHT, W: 520, H: 900 });
+  check('the list takes the width the app\'s new window gives it', f.doc().getElementById('qlist').style.width === `${520 - 150 - 16}px`, f.doc().getElementById('qlist').style.width);
+  f.win().dotface.menu(false);
+  await wait(200);
+
+  // The face on the right: the list to its left.
+  await f.quick(LEFT);
+  const l2 = f.doc().getElementById('qlist').getBoundingClientRect();
+  check('the face on the right: the list left of it', l2.right <= 210 + 1 && l2.left >= 0, JSON.stringify(l2));
+  check('... rows read from the face outwards', f.doc().getElementById('qlist').dataset.side === 'left');
+  f.win().dotface.menu(false);
+  await wait(200);
+
+  // More › Leave: game mode off, the app told.
+  await f.quick(RIGHT);
+  for (let i = 0; i < 3; i++) await f.tapFace();
+  await f.press('Leave game mode');
+  check('Leave: game mode off, the app is told', app.called('gameMode').at(-1)?.[1] === false && localStorage.getItem('dotface:tools:mode') === '0', JSON.stringify(app.called('gameMode')));
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // ======================= auto game mode =======================
+  section('auto game mode');
+  for (const k of KEYS) localStorage.removeItem(k);
+  localStorage.setItem('dotface:tools:accounts', JSON.stringify(ACCOUNTS));
+  ({ frame, app, f } = await appFloater());
+  app.top = GAME;
+  f.win().dotface.menu(true, 120);
+  await wait(400);
+  check('a game never set up: no game mode', !app.called('gameMode').some((c) => c[1] === true) && localStorage.getItem('dotface:tools:mode') !== '1');
+  f.win().dotface.menu(false);
+  await wait(200);
+  frame.remove();
+
+  // Set up: accounts marked for it in Which.
+  localStorage.setItem('dotface:tools:gameAccounts', JSON.stringify({ [GAME.pkg]: ['ann@gmail.com', 'cat@gmail.com'] }));
+  ({ frame, app, f } = await appFloater());
+  app.top = GAME;
+  f.win().dotface.menu(true, 120);
+  check('a set-up game under the floater: game mode on by itself', await until(() => app.called('gameMode').some((c) => c[1] === true), 1500), JSON.stringify(app.called('gameMode')));
+  check('... for that game', JSON.parse(localStorage.getItem('dotface:tools:game'))?.pkg === GAME.pkg && localStorage.getItem('dotface:tools:mode') === '1');
+  f.win().dotface.menu(false);
+  await wait(200);
+  await f.quick(RIGHT);
+  check('its Switch list shows only its marked accounts', f.labels().join() === 'ann,cat', f.labels().join());
+  f.win().dotface.menu(false);
+  await wait(200);
+
+  // During a switch other screens come and go: game mode stays.
+  f.win().dotface.tools({ type: 'status', step: 'stopping', text: '' });
+  app.top = { pkg: 'com.google.android.gms', label: 'Play services' };
+  await f.quick(RIGHT);
+  await wait(200);
+  check('Play services on top: game mode stays', localStorage.getItem('dotface:tools:mode') === '1' && f.has('quick'));
+  f.win().dotface.menu(false);
+  await wait(200);
+  app.top = { pkg: 'com.whatsapp', label: 'WhatsApp' };
+  await f.quick(RIGHT);
+  await wait(200);
+  check('another app while a switch runs: game mode stays', localStorage.getItem('dotface:tools:mode') === '1');
+  f.win().dotface.menu(false);
+  await wait(200);
+  f.win().dotface.tools({ type: 'status', step: 'done', text: '' });
+  app.top = { pkg: 'com.facebook.katana', label: 'Facebook' };
+  await f.quick(RIGHT);
+  await wait(200);
+  check('Facebook (a slot\'s login) on top: game mode stays', localStorage.getItem('dotface:tools:mode') === '1');
+  f.win().dotface.menu(false);
+  await wait(200);
+
+  // Another app, no switch running: off.
+  app.top = { pkg: 'com.whatsapp', label: 'WhatsApp' };
+  const offBefore = app.called('closeMenu').length;
+  await f.quick(RIGHT);
+  check('another app under the floater: game mode off by itself', await until(() => localStorage.getItem('dotface:tools:mode') === '0', 1500));
+  check('... the app is told', app.called('gameMode').at(-1)?.[1] === false);
+  check('... and the list closes', await until(() => !f.has('quick'), 1500) && app.called('closeMenu').length > offBefore);
+
+  // Back in the game: on again (with a hold, as taps kick while it is off).
+  app.top = GAME;
+  f.win().dotface.menu(true, 120);
+  check('back in the game: game mode on again', await until(() => localStorage.getItem('dotface:tools:mode') === '1', 1500));
+  f.win().dotface.menu(false);
+  await wait(200);
+
+  // Left by hand: not on again until another app was there.
+  await f.quick(RIGHT);
+  for (let i = 0; i < 3; i++) await f.tapFace();
+  await f.press('Leave game mode');
+  await until(() => !f.has('quick'), 1500);
+  f.win().dotface.menu(true, 120);
+  await wait(400);
+  check('left by hand: the same game does not turn it on again', localStorage.getItem('dotface:tools:mode') === '0');
+  f.win().dotface.menu(false);
+  await wait(200);
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+
+  // ======================= a plain browser =======================
+  section('in a browser a tap opens it');
+  for (const k of KEYS) localStorage.removeItem(k);
+  localStorage.setItem('dotface:tools:game', JSON.stringify(GAME));
+  localStorage.setItem('dotface:tools:mode', '1');
+  frame = await openOverlay({ query: '?idle=0&dots=4000', parent: holder });
+  f = driver(frame);
+  await f.tapFace();
+  check('game mode, a tap on the face: the quick list, not a kick', f.has('quick') && f.badge().dataset.list === 'switch');
+  await f.tapFace();
+  check('another tap: the next list', f.badge().dataset.list === 'say');
+  await tap(f.doc().body, { win: f.win(), at: { x: 355, y: 5 } });
+  await wait(300);
+  check('a tap off the face and the rows closes it', !f.has('quick'));
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>

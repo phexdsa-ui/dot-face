@@ -91,6 +91,13 @@ public class OverlayService extends Service {
     private boolean menuOpen;
     private boolean closing;         // the ring folds in, the window shrinks after
     private int[] beforeMenu;        // x, y, width, height of the window before the menu
+    // Game mode (the page says, Android.gameMode): a short tap opens the quick
+    // list beside the face (src/app/quick.js) instead of kicking it, and the
+    // face stays put: no throws. Hold and drag work as always.
+    private boolean quickMode;
+    private boolean quickOpen;
+    private static final int QUICK_LIST_DP = 220;  // the list's width beside the face
+    private static final int QUICK_ROWS_DP = 10 * 46 + 16; // about 10 rows (Phex: "I want to see 7+"), if the screen has them
     private ValueAnimator moving;
     private boolean cameraType;      // the service runs with the camera type (needed from Android 11)
     private boolean micType;         // ... and with the microphone type
@@ -474,6 +481,31 @@ public class OverlayService extends Service {
         });
     }
 
+    /**
+     * Game mode, a short tap: the window widens on the side with more room,
+     * the face stays where it is, and the page shows the quick list there.
+     */
+    private void openQuick() {
+        if (menuOpen || frame == null || web == null) return;
+        menuOpen = true;
+        quickOpen = true;
+        frame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        beforeMenu = new int[] { lp.x, lp.y, lp.width, lp.height };
+        int sw = getResources().getDisplayMetrics().widthPixels;
+        int sh = getResources().getDisplayMetrics().heightPixels;
+        int[] r = QuickPlace.place(lp.x, lp.y, lp.width, lp.height, sw, sh, dp(QUICK_LIST_DP), dp(QUICK_ROWS_DP));
+        float d = getResources().getDisplayMetrics().density;
+        // Where the face sits in the new window, in CSS px (dp).
+        String geo = String.format(java.util.Locale.ROOT, "{x:%.1f,y:%.1f,w:%.1f,h:%.1f,W:%.1f,H:%.1f,side:'%s'}",
+                (lp.x - r[0]) / d, (lp.y - r[1]) / d, lp.width / d, lp.height / d, r[2] / d, r[3] / d, r[4] == 1 ? "right" : "left");
+        // The page places the face first, then the window grows around it: no jump.
+        web.evaluateJavascript("dotface.quick(true, " + geo + ")", v -> {
+            if (frame == null || !quickOpen) return;
+            lp.x = r[0]; lp.y = r[1]; lp.width = r[2]; lp.height = r[3];
+            wm.updateViewLayout(frame, lp);
+        });
+    }
+
     /** Room for the rings, in dp: as overlay.html places them (radius = face * 0.62 + 34;
      *  the games ring at 1.08 times that, with circles of 68). */
     private static int ringSide(int faceDp) {
@@ -500,6 +532,20 @@ public class OverlayService extends Service {
     private void closeMenu() {
         if (!menuOpen || frame == null || closing) return;
         closing = true;
+        if (quickOpen) { // no folding ring: the face fills its own window again at once
+            web.evaluateJavascript("dotface.menu(false)", v -> {
+                int[] b = beforeMenu;
+                if (frame != null) {
+                    lp.x = b[0]; lp.y = b[1]; lp.width = b[2]; lp.height = b[3];
+                    wm.updateViewLayout(frame, lp);
+                }
+                menuOpen = false;
+                quickOpen = false;
+                closing = false;
+                applySettings();
+            });
+            return;
+        }
         // First the ring folds in (0.15 s in overlay.html), then the window
         // shrinks: shrinking at once would cut the items still on their way.
         web.evaluateJavascript("dotface.closing()", null);
@@ -999,6 +1045,11 @@ public class OverlayService extends Service {
         @JavascriptInterface public void toolsSetup() { tools.setup(); }
         @JavascriptInterface public void toolsPeek() { tools.peek(); }
         @JavascriptInterface public void toolsReadAccounts() { tools.readAccountsNow(); }
+        // Game mode on or off (src/app/tools.js): a short tap opens the quick list then.
+        @JavascriptInterface public void gameMode(boolean on) { main.post(() -> {
+            quickMode = on;
+            if (on && wandering) { setWander(false); if (web != null) web.evaluateJavascript("dotface.wandering(false)", null); }
+        }); }
         @JavascriptInterface public String toolsGames() { return tools.games(); }
         @JavascriptInterface public void toolsRestart(String pkg) { tools.restart(pkg, ""); }
         /** Restart the game and tap that Google account (an e-mail) in Play Games' list. */
@@ -1157,18 +1208,14 @@ public class OverlayService extends Service {
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
             if (menuOpen && !held) return false; // the menu is the page's
+            // Game mode: every touch is the frame's (a tap opens the quick list, no kick).
+            if (quickMode && !gaming && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                down(ev);
+                return true;
+            }
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    if (flying) stopFlying(); // caught in the air
-                    downX = ev.getRawX();
-                    downY = ev.getRawY();
-                    startX = lp.x;
-                    startY = lp.y;
-                    dragging = pinching = held = false;
-                    if (tracker != null) tracker.recycle();
-                    tracker = VelocityTracker.obtain();
-                    track(ev);
-                    postDelayed(longPress, LONG_PRESS_MS);
+                    down(ev);
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                     removeCallbacks(longPress);
@@ -1200,6 +1247,20 @@ public class OverlayService extends Service {
             return mine;
         }
 
+        private void down(MotionEvent ev) {
+            if (flying) stopFlying(); // caught in the air
+            downX = ev.getRawX();
+            downY = ev.getRawY();
+            startX = lp.x;
+            startY = lp.y;
+            dragging = pinching = held = false;
+            if (tracker != null) tracker.recycle();
+            tracker = VelocityTracker.obtain();
+            track(ev);
+            removeCallbacks(longPress);
+            postDelayed(longPress, LONG_PRESS_MS);
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
@@ -1214,6 +1275,11 @@ public class OverlayService extends Service {
                     startPinch(ev);
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    // Game mode takes the touch from its start, so the drag starts here.
+                    if (!dragging && !pinching && Math.hypot(ev.getRawX() - downX, ev.getRawY() - downY) > slop) {
+                        dragging = true;
+                        removeCallbacks(longPress);
+                    }
                     if (pinching && ev.getPointerCount() >= 2) {
                         float k = spread(ev) / Math.max(1f, startDist);
                         int w = Prefs.clamp(Math.round(startW * k), dp(Prefs.MIN_WIDTH_DP), dp(Prefs.MAX_WIDTH_DP));
@@ -1236,8 +1302,8 @@ public class OverlayService extends Service {
                         track(ev);
                         tracker.computeCurrentVelocity(1000);
                         float vx = tracker.getXVelocity(), vy = tracker.getYVelocity();
-                        // A flick throws it; a slow let-go just puts it down.
-                        if (Math.hypot(vx, vy) > dp(1000)) {
+                        // A flick throws it; a slow let-go just puts it down. In game mode it stays put.
+                        if (!quickMode && Math.hypot(vx, vy) > dp(1000)) {
                             dragging = false;
                             fling(vx, vy);
                             return true;
@@ -1246,6 +1312,8 @@ public class OverlayService extends Service {
                     if (dragging || pinching) {
                         prefs.place(lp.x, lp.y);
                         prefs.widthDp(Math.round(lp.width / getResources().getDisplayMetrics().density));
+                    } else if (quickMode && !gaming && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        openQuick(); // game mode: a short tap
                     }
                     dragging = pinching = false;
                     break;

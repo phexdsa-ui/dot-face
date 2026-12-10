@@ -70,6 +70,7 @@
                   dotface.gameStart(name)        the window fills the screen: start that game (games/)
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
                   dotface.tools(message)         Tools: Shizuku's state, the app under the floater, steps (src/app/tools.js)
+                  dotface.quick(open, geo)       game mode, a short tap: the window widened beside the face; geo = the face's place in it (src/app/quick.js)
                   dotface.discord(message)       Discord: its notifications changed ({state, peek}), a quick post went out ({posted})
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
                   Android.listen(), Android.listenState(), Android.listenRead(), Android.listenStop() (src/audio/app-audio.js),
@@ -77,7 +78,7 @@
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
-                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsReadAccounts(), toolsGames(), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
+                  Android.toolsState(), toolsSetup(), toolsPeek(), toolsReadAccounts(), toolsGames(), gameMode(on), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
                   discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
                   Android.gameTexts(game), gameSay(text, enter), gameSayIn(game, text, enter), gameTeach(game, label), gameTaught(game) (game mode › Say)
@@ -145,10 +146,31 @@
             padding: 3px; border-radius: 50%; background: rgba(10, 14, 30, 0.7); display: none; }
   #vbadge.show { display: block; }
   html.game #peek, html.game #vbadge { display: none; }
+  /* Game mode's quick list (src/app/quick.js): the face stays where it was in
+     the widened window (--qx..--qh), the rows stand beside it. */
+  html.quick #face { left: var(--qx); top: var(--qy); width: var(--qw); height: var(--qh); transform: none; }
+  #qlist { position: fixed; display: none; flex-direction: column; gap: 2px; pointer-events: none; }
+  html.qshown #qlist { display: flex; pointer-events: auto; }
+  #qlist .qrow { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 10px; margin: 0;
+                 border-radius: 12px; border: 1px solid #6af8; background: rgba(8, 14, 28, 0.86); color: #cde;
+                 font: 14px/1.2 system-ui, sans-serif; text-align: left; overflow: hidden; white-space: nowrap; }
+  #qlist[data-side="left"] .qrow { flex-direction: row-reverse; text-align: right; }
+  #qlist .qrow b { flex: none; width: 30px; font-size: 20px; font-weight: normal; text-align: center; }
+  #qlist .qrow span { overflow: hidden; text-overflow: ellipsis; }
+  #qlist .qrow img.ic { width: 26px; height: 26px; border-radius: 6px; vertical-align: middle; }
+  #qlist .qrow .acc { display: inline-block; width: 26px; height: 26px; border-radius: 50%;
+                      font: bold 14px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
+  #qlist .qrow.lit { border-color: #fff; background: rgba(60, 110, 200, 0.88); }
+  #qlist .qrow:active { background: #6af; color: #000; }
+  #qbadge { position: absolute; left: 6%; top: 4%; width: 26px; height: 26px; border-radius: 50%;
+            background: rgba(10, 14, 30, 0.8); border: 1px solid #fff8; font: 15px/26px system-ui, sans-serif;
+            text-align: center; pointer-events: none; display: none; }
+  #qbadge.show { display: block; }
 </style>
 <canvas id="halo"></canvas>
-<div id="face"><canvas id="c"></canvas><div id="peek"></div><div id="vbadge"></div></div>
+<div id="face"><canvas id="c"></canvas><div id="peek"></div><div id="vbadge"></div><div id="qbadge"></div></div>
 <div id="menu"></div>
+<div id="qlist"></div>
 <script type="module">
 import { createCore } from './src/core/core.js';
 import { createConfig } from './src/config.js';
@@ -185,6 +207,7 @@ import { useBundledMediaPipe } from './src/app/android.js';
 import { createAppAudio } from './src/audio/app-audio.js';
 import { createTools } from './src/app/tools.js';
 import { createDiscord } from './src/app/discord.js';
+import { createQuick } from './src/app/quick.js';
 import { createMonitor } from './ui/perf-hud.js';
 
 const q = new URLSearchParams(location.search);
@@ -360,6 +383,7 @@ core.events.on('appaudio:status', ({ state: s, error }) => {
   if (s === 'error') say(`Listen stopped: ${error?.message ?? error}`);
 });
 // ---------- tools: switch a game's Play Games account (app only) ----------
+let quick = null; // game mode's quick list (below, once the rings are there)
 const tools = createTools({
   app, say,
   react(step) {
@@ -369,9 +393,21 @@ const tools = createTools({
     else if (step === 'error') setFace('sadness', 0.8, 4);
     else if (step === 'said') setFace('joy', 0.6, 2);
   },
-  repaint: () => painters.forEach((p) => p()),
+  repaint: () => { painters.forEach((p) => p()); if (quick?.open) quick.refresh(); },
   // The ring got more or fewer buttons: lay it out again if it is the one open.
-  relayout: (name) => { if (menuOpen && ringName === name) layoutRing(ringFace, name); },
+  relayout: (name) => { if (quick?.open) quick.refresh(); else if (menuOpen && ringName === name) layoutRing(ringFace, name); },
+  // Auto game mode: a set-up game under the floater turned it on, another app off.
+  auto(what, g) {
+    const name = String(g?.label ?? 'the game');
+    if (what === 'off') {
+      say(`Game mode off: ${name} is not open`);
+      if (quick?.open) closeMenu();
+    } else {
+      say(`Game mode: ${name}`);
+      if (quick?.open) quick.refresh();
+    }
+    if (menuOpen && !quick?.open && ringName === 'main') layoutRing(ringFace, 'main');
+  },
 });
 
 // ---------- discord: voice buttons, message peeks, quick posts (app only) ----------
@@ -400,8 +436,8 @@ const discord = createDiscord({
     vbadge.classList.toggle('show', !!v);
     if (v) vbadge.textContent = v.deafened ? '🙉' : v.muted ? '🔇' : '🎧';
   },
-  repaint: () => painters.forEach((p) => p()),
-  relayout: () => { if (menuOpen && ringName.startsWith('discord')) layoutRing(ringFace, ringName); },
+  repaint: () => { painters.forEach((p) => p()); if (quick?.open) quick.refresh(); },
+  relayout: () => { if (quick?.open) quick.refresh(); else if (menuOpen && ringName.startsWith('discord')) layoutRing(ringFace, ringName); },
   game: () => (tools.mode ? tools.game : null), // game mode: that game's webhook and posts
 });
 discord.refresh(); // the voice badge from the start
@@ -872,6 +908,49 @@ const RINGS = {
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
 
+// ---------- game mode's quick list (src/app/quick.js) ----------
+// In game mode a short tap opens rows beside the face (the app keeps the face
+// where it is); further taps: Switch -> Say -> Discord -> More -> closed.
+// A hold still opens the ring (the game's ring, as before).
+let tinted = null; // the face's own colour while a list tints it
+quick = createQuick({
+  root,
+  face: document.getElementById('face'),
+  el: document.getElementById('qlist'),
+  badge: document.getElementById('qbadge'),
+  items: (id) => {
+    const g = tools.game;
+    if (id === 'switch') {
+      const rows = tools.switchItems();
+      return rows.length ? rows : [{ icon: '👤', label: 'Pick accounts', ring: 'toolPickAccounts' }];
+    }
+    if (id === 'say') return RINGS.gameSay();
+    if (id === 'discord') return RINGS.discord?.() ?? [];
+    return [
+      { icon: '🔄', label: 'Restart', act: tools.restart },
+      { icon: () => (g?.icon ? `<img class="ic" src="${g.icon}" alt="">` : '🎮'), label: () => `Game: ${gameShort(tools.game?.label).replace(/[&<>"]/g, '')}`,
+        ring: 'toolGames', act: () => tools.loadGames() },
+      { icon: '✏️', label: 'Which accounts', ring: 'toolPickAccounts' },
+      { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
+      { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); say('Game mode off'); } },
+    ];
+  },
+  ring: (name) => RINGS[name]?.() ?? [],
+  usable: (item) => (!item.app || !!app) && !OFF.has(item.feature),
+  prepare: (id) => { if (id === 'say') loadSays(); },
+  // The face takes the list's colour, and its own back when the list closes.
+  tint(scheme) {
+    if (scheme) {
+      tinted ??= dots.scheme;
+      if (dots.scheme !== scheme) core.events.emit('colors:scheme', { name: scheme });
+    } else if (tinted) {
+      core.events.emit('colors:scheme', { name: tinted });
+      tinted = null;
+    }
+  },
+  close: () => closeMenu(),
+});
+
 // Settings › Report: the monitor's numbers to Downloads (pointella-perf-....txt).
 function saveReport() {
   if (!monitor.profiler) {
@@ -1155,13 +1234,27 @@ const dotface = {
       else showRing();
     } else {
       root.classList.remove('menu', 'open');
+      quick.reset();
       state.full = false; // game mode: the next menu opens on the game's ring again
     }
   },
   closing() { clearTimeout(openTimer); root.classList.remove('open'); },
+  // Game mode, a short tap (the app): the window widened beside the face;
+  // geo = where the face sits in it ({x, y, w, h, side}, CSS px).
+  quick(open, geo) {
+    if (!open) { dotface.menu(false); return; }
+    menuOpen = true;
+    closingMenu = false;
+    monitor.mark('quick list');
+    if (state.sleeping) sleep(false);
+    tools.refresh({ check: true }); // is the game still the one under the floater (auto game mode)
+    discord.refresh();
+    quick.start(geo);
+  },
   opened() { if (menuOpen && !closingMenu) showRing(); },
   gameStart,
   game: () => game, // the game playing now (tests)
+  scheme: () => dots.scheme, // the dots' colour now (tests: game mode's lists tint it)
   // The app threw the window: vx, vy in screen short sides a second (y down).
   kick(vx, vy) {
     if (state.sleeping) sleep(false);
@@ -1235,7 +1328,9 @@ canvas.addEventListener('pointerup', (e) => {
   e.stopPropagation();
   if (!press) return;
   clearTimeout(press.timer);
-  if (press.long) { /* the menu */ } else if (state.sleeping) sleep(false); // a tap wakes it
+  if (quick.open) { quick.next(); press = null; return; } // game mode: the next list
+  if (press.long) { /* the menu */ } else if (!app && tools.mode && !menuOpen) dotface.quick(true); // in a browser the page opens it itself
+  else if (state.sleeping) sleep(false); // a tap wakes it
   else {
     // A tap hits the face where it touched (impact.js: dent, sparks, wobble,
     // and react.js answers). Off the face it does nothing.
