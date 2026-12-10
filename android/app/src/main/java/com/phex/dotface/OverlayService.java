@@ -43,7 +43,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -190,7 +189,7 @@ public class OverlayService extends Service {
     }
 
     private void discordToast(String err) {
-        if (err != null && !err.isEmpty()) main.post(() -> Toast.makeText(this, err, Toast.LENGTH_LONG).show());
+        if (err != null && !err.isEmpty()) main.post(() -> Toasts.show(this, err));
     }
 
     @Override
@@ -295,7 +294,7 @@ public class OverlayService extends Service {
             appAudio.start(p);
         } catch (RuntimeException e) {
             appAudio.stop();
-            Toast.makeText(this, "Listen did not start: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toasts.show(this, "Listen did not start: " + e.getMessage());
         }
     }
 
@@ -367,7 +366,7 @@ public class OverlayService extends Service {
                     if (!pageMay(r)) {
                         request.deny();
                         String why = whyNot(r);
-                        main.post(() -> Toast.makeText(OverlayService.this, why, Toast.LENGTH_LONG).show());
+                        main.post(() -> Toasts.show(OverlayService.this, why));
                         return;
                     }
                 }
@@ -666,7 +665,7 @@ public class OverlayService extends Service {
             singerOverlay.show();
         } catch (RuntimeException e) {
             comeBack();
-            Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toasts.show(this, "The singer did not open: " + e.getMessage());
         }
     }
 
@@ -679,7 +678,7 @@ public class OverlayService extends Service {
                     .putExtra(SingActivity.EXTRA_LIBRARY, takeLibrary()));
         } catch (RuntimeException e) {
             comeBack();
-            Toast.makeText(this, "The singer did not open: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toasts.show(this, "The singer did not open: " + e.getMessage());
         }
     }
 
@@ -1007,7 +1006,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public void closeMenu() { main.post(OverlayService.this::closeMenu); }
         @JavascriptInterface public void quit() { main.post(OverlayService.this::stopSelf); }
         @JavascriptInterface public void toast(String text) {
-            main.post(() -> Toast.makeText(OverlayService.this, text, Toast.LENGTH_LONG).show());
+            main.post(() -> Toasts.show(OverlayService.this, text));
         }
         @JavascriptInterface public void game(String name) { main.post(() -> startGame(name == null ? "" : name)); }
         /** The singer with its music Library open (Music in the menu). */
@@ -1018,10 +1017,10 @@ public class OverlayService extends Service {
         @JavascriptInterface public String savePicture(String name, String base64) {
             try {
                 String where = savePng(name, android.util.Base64.decode(base64, android.util.Base64.DEFAULT));
-                main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_SHORT).show());
+                main.post(() -> Toasts.show(OverlayService.this, "Saved: " + where));
                 return where;
             } catch (IOException | RuntimeException e) {
-                main.post(() -> Toast.makeText(OverlayService.this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                main.post(() -> Toasts.show(OverlayService.this, "Not saved: " + e.getMessage()));
                 return "";
             }
         }
@@ -1033,10 +1032,10 @@ public class OverlayService extends Service {
         @JavascriptInterface public String saveText(String name, String text) {
             try {
                 String where = saveTextFile(OverlayService.this, name, text == null ? "" : text);
-                main.post(() -> Toast.makeText(OverlayService.this, "Saved: " + where, Toast.LENGTH_LONG).show());
+                main.post(() -> Toasts.show(OverlayService.this, "Saved: " + where));
                 return where;
             } catch (IOException | RuntimeException e) {
-                main.post(() -> Toast.makeText(OverlayService.this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                main.post(() -> Toasts.show(OverlayService.this, "Not saved: " + e.getMessage()));
                 return "";
             }
         }
@@ -1053,8 +1052,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public boolean camera() {
             if (pageMay(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) return true;
             main.post(() -> {
-                Toast.makeText(OverlayService.this, "Allow the camera, then hold the face and tap Me again",
-                        Toast.LENGTH_LONG).show();
+                Toasts.show(OverlayService.this, "Allow the camera, then hold the face and tap Me again");
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         .putExtra(MainActivity.EXTRA_ASK_CAMERA, true));
@@ -1106,8 +1104,7 @@ public class OverlayService extends Service {
         @JavascriptInterface public boolean mic() {
             if (pageMay(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return true;
             main.post(() -> {
-                Toast.makeText(OverlayService.this, "Allow the microphone, then hold the face and tap Mic again",
-                        Toast.LENGTH_LONG).show();
+                Toasts.show(OverlayService.this, "Allow the microphone, then hold the face and tap Mic again");
                 startActivity(new Intent(OverlayService.this, MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         .putExtra(MainActivity.EXTRA_ASK_MIC, true));
@@ -1170,7 +1167,7 @@ public class OverlayService extends Service {
         /** Answers a message with a quick reply. */
         @JavascriptInterface public void discordReply(String key, String text) {
             String err = DiscordListener.reply(OverlayService.this, key, text);
-            main.post(() -> Toast.makeText(OverlayService.this, err.isEmpty() ? "Sent: " + text : err, Toast.LENGTH_SHORT).show());
+            main.post(() -> Toasts.show(OverlayService.this, err.isEmpty() ? "Sent: " + text : err));
         }
         @JavascriptInterface public void discordDismiss(String key) { DiscordListener.dismiss(key); }
         /** Opens the message (or Discord) in Discord itself. */
@@ -1192,7 +1189,7 @@ public class OverlayService extends Service {
         /** Sends a fixed post through the channel's webhook; the page hears back via dotface.discord({posted}). */
         @JavascriptInterface public void discordPost(String text, String game) {
             main.post(() -> DiscordPost.send(new Prefs(OverlayService.this).webhookFor(game), text == null ? "" : text, err -> {
-                Toast.makeText(OverlayService.this, err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show();
+                Toasts.show(OverlayService.this, err.isEmpty() ? "Posted" : err);
                 if (web != null) js("window.dotface && dotface.discord && dotface.discord({posted:"
                         + err.isEmpty() + "})");
             }));

@@ -3,34 +3,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <script src="test-errors.js"></script>
 <title>Pointella</title>
+<link rel="stylesheet" href="ui/brand.css">
 <style>
-  :root { color-scheme: dark; --fg: #cde; --dim: #7890a8; --line: #1c2a3a; --accent: #6af;
-          --ok: #4c9; --bad: #f66; --info: #9ab; --nav: 48px; }
+  /* The brand (docs/brand.md, ui/brand.css): night ground, Fredoka, pills, dots. */
+  :root { color-scheme: dark; --fg: var(--ink); --dim: var(--ink-muted); --line: var(--rim); --accent: var(--dot-soft);
+          --ok: var(--mood-mint); --bad: var(--bad); --info: var(--ink-muted); --nav: 52px; }
   html { scroll-padding-top: calc(var(--nav) + 8px); }
-  body { margin: 0; background: #000; color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+  body { margin: 0; background: var(--night-900); color: var(--fg); font: 400 16px/1.4 var(--font-text); }
   main { max-width: 760px; margin: 0 auto; padding: 8px 14px 60px; }
-  h2 { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; margin: 30px 0 4px; color: var(--accent); }
-  h3 { font-size: 15px; margin: 22px 0 2px; color: var(--fg); }
+  h2 { font: 400 13px/1.2 var(--font-display); letter-spacing: 1px; text-transform: uppercase; margin: 32px 0 6px; color: var(--dot-soft); }
+  h3 { font: 600 17px/1.25 var(--font-text); margin: 22px 0 2px; color: var(--fg); }
   .sub { color: var(--dim); font-size: 13px; margin: 0 0 8px; }
   a { color: var(--accent); }
-  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--accent);
-           background: #0d1a2a; color: var(--fg); }
+  /* Buttons are pills (.pt-btn): quiet with a strong rim; .primary is the face's blue. */
+  button { font: 500 15px/1 var(--font-text); min-height: 40px; padding: 0 18px; border-radius: var(--radius-round);
+           border: 1.5px solid var(--rim-strong); background: transparent; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--dot); border-color: var(--dot); color: var(--on-dot); font-weight: 600; box-shadow: var(--glow-dot); }
+  button:focus-visible, a:focus-visible { outline: 2px dotted var(--dot); outline-offset: 3px; }
   button:disabled { opacity: 0.5; }
 
   /* ---- the menu on top: sticky here, hidden while a page is open ---- */
   #nav { position: sticky; top: 0; z-index: 30; height: var(--nav); box-sizing: border-box;
          display: flex; align-items: center; gap: 4px; padding: 0 10px; padding-top: env(safe-area-inset-top);
-         background: #000d; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-         border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+         background: rgba(5, 7, 15, 0.88); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+         border-bottom: 0; box-shadow: 0 1px 0 var(--rim); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
   #nav::-webkit-scrollbar { display: none; }
-  #nav .brand { display: flex; flex-direction: column; line-height: 1.1; font-weight: 700; color: var(--fg);
-                text-decoration: none; margin-right: 6px; letter-spacing: 0.02em; }
-  #nav .brand small { font: 400 10px/1.2 ui-monospace, monospace; color: var(--dim); letter-spacing: 0; }
-  #nav a.tab { color: var(--dim); text-decoration: none; font-size: 14px; padding: 6px 9px; border-radius: 6px; }
-  #nav a.tab.here { color: var(--fg); background: #0d1a2a; }
+  #nav .brand { display: flex; flex-direction: column; line-height: 1.1; font: 400 17px/1.1 var(--font-display); color: var(--fg);
+                text-decoration: none; margin-right: 8px; }
+  #nav .brand small { font: 400 10px/1.2 var(--font-text); color: var(--dim); letter-spacing: 0; }
+  #nav a.tab { color: var(--dim); text-decoration: none; font: 500 14px/1 var(--font-text); padding: 9px 12px; border-radius: var(--radius-round); }
+  #nav a.tab.here { color: var(--fg); background: var(--night-600); }
   #nav .page { display: none; align-items: center; gap: 6px; margin-left: auto; }
   #nav .page b { font-size: 14px; max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }
-  #nav .page a, #nav .page button { font-size: 13px; padding: 4px 10px; }
+  #nav .page a, #nav .page button { font-size: 13px; padding: 0 12px; min-height: 34px; }
   #nav .page a { color: var(--dim); text-decoration: none; }
 
   /* ---- a page open inside the start page, fullscreen ---- */
@@ -47,84 +52,89 @@
   /* The handle that brings the menu back: a slim tab on the left edge, clear
      of the live menu's switches (top) and tabs (bottom). */
   #handle { display: none; position: fixed; left: 0; top: 42%; z-index: 25; width: 22px; height: 56px; padding: 0;
-            border: 1px solid #6af6; border-left: 0; border-radius: 0 10px 10px 0; background: #000a; color: #cdea;
-            font: 16px/1 sans-serif; }
+            border: 1.5px solid var(--rim-strong); border-left: 0; border-radius: 0 var(--radius-round) var(--radius-round) 0;
+            background: rgba(10, 14, 31, 0.8); color: var(--ink); font: 16px/1 var(--font-text); min-height: 0; }
   html.open #handle { display: block; }
   html.open.peek #handle { display: none; }
 
   /* ---- featured ---- */
   #featured { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
-  .feature { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
-             background: linear-gradient(160deg, #0b1a2e, #04080f 70%); color: var(--fg); text-decoration: none; min-height: 150px; }
-  .feature:hover, .feature:focus-visible { border-color: var(--accent); }
+  .feature { display: flex; flex-direction: column; border: 1px solid var(--rim); border-radius: var(--radius-lg); overflow: hidden;
+             background: var(--night-700); color: var(--fg); text-decoration: none; min-height: 150px; }
+  .feature:hover, .feature:focus-visible { border-color: var(--dot); box-shadow: var(--glow-dot); }
   .feature .pic { height: 150px; background: #000 center / cover no-repeat; }
   .feature .apk-pic { height: 150px; display: grid; place-items: center; background:
-      radial-gradient(circle at 50% 45%, #6af3 0 22%, transparent 23%),
-      radial-gradient(#6af6 1.2px, transparent 1.6px) 0 0 / 12px 12px, #02060c; }
-  .feature .apk-pic span { font-size: 54px; filter: drop-shadow(0 0 10px #6af8); }
+      radial-gradient(circle at 50% 45%, rgba(64, 140, 255, 0.2) 0 22%, transparent 23%),
+      radial-gradient(rgba(64, 140, 255, 0.4) 1.2px, transparent 1.6px) 0 0 / 12px 12px, var(--night-900); }
+  .feature .apk-pic span { font-size: 54px; filter: drop-shadow(0 0 10px rgba(64, 140, 255, 0.55)); }
   .feature .body { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
-  .feature b { font-size: 18px; }
+  .feature b { font: 600 19px/1.25 var(--font-text); }
   .feature .about { color: var(--dim); font-size: 13px; }
   .feature .go { margin-top: auto; padding-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .feature .go .btn { background: var(--accent); color: #001; font-weight: 600; border-radius: 8px; padding: 7px 14px;
-                      text-decoration: none; font-size: 14px; }
+  .feature .go .btn { background: var(--dot); color: var(--on-dot); font: 600 15px/1 var(--font-text); border-radius: var(--radius-round);
+                      padding: 12px 20px; text-decoration: none; box-shadow: var(--glow-dot); }
   .feature .go small { color: var(--dim); font-size: 12px; }
   .feature .go small a { color: var(--dim); }
   .feature.video { grid-row: span 2; }
-  .feature video { display: block; width: 100%; height: 340px; flex: 1 1 auto; object-fit: contain; background: #000; }
-  .kind { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+  .feature video { display: block; width: 100%; height: 340px; flex: 1 1 auto; object-fit: contain; background: var(--night-900); }
+  .kind { font: 400 11px/1.2 var(--font-display); letter-spacing: 1px; text-transform: uppercase; color: var(--dot-soft); }
 
   /* ---- news ---- */
-  #news { list-style: none; margin: 8px 0 0; padding: 0; border-left: 2px solid var(--line); }
+  /* The timeline is a column of dots, not a line. */
+  #news { list-style: none; margin: 8px 0 0; padding: 0;
+          background: radial-gradient(circle, var(--rim-strong) 1.3px, transparent 1.8px) 0 0 / 4px 8px repeat-y; }
   #news li { position: relative; padding: 6px 0 10px 16px; }
-  #news li::before { content: ''; position: absolute; left: -5px; top: 12px; width: 8px; height: 8px; border-radius: 50%;
-                     background: var(--accent); }
+  #news li::before { content: ''; position: absolute; left: -4px; top: 11px; width: 12px; height: 12px; border-radius: 50%;
+                     background: var(--dot); box-shadow: 0 0 8px rgba(64, 140, 255, 0.6); }
   #news time { color: var(--dim); font-size: 12px; margin-right: 6px; }
   #news .links { font-size: 12px; margin-left: 4px; }
   #news .links a { color: var(--dim); margin-left: 6px; }
   #news li.old { display: none; }
   #news.all li.old { display: block; }
-  #moreNews { margin: 4px 0 0 16px; font-size: 13px; padding: 4px 10px; }
+  #moreNews { margin: 4px 0 0 16px; font-size: 13px; min-height: 34px; }
 
   /* ---- visual cards ---- */
   #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 10px; }
-  .card { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
-          background: #050b14; color: var(--fg); text-decoration: none; }
-  .card:hover, .card:focus-visible { border-color: var(--accent); }
+  .card { display: block; border: 1px solid var(--rim); border-radius: var(--radius-md); overflow: hidden;
+          background: var(--night-700); color: var(--fg); text-decoration: none; }
+  .card:hover, .card:focus-visible { border-color: var(--dot); box-shadow: var(--glow-dot); }
   .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #000; }
   .card div { padding: 8px 10px 10px; }
-  .card b { display: block; font-size: 15px; }
+  .card b { display: block; font: 600 15px/1.25 var(--font-text); }
   .card span { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
 
   /* ---- tests ---- */
-  #bar { position: sticky; top: var(--nav); background: #000e; padding: 8px 0; display: flex; gap: 10px;
-         align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); z-index: 1; }
+  #bar { position: sticky; top: var(--nav); background: rgba(5, 7, 15, 0.94); padding: 8px 0; display: flex; gap: 10px;
+         align-items: center; flex-wrap: wrap; z-index: 1; }
+  #bar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 4px;
+         background: radial-gradient(circle, var(--rim-strong) 1.3px, transparent 1.8px) 0 50% / 8px 4px repeat-x; }
   #summary { color: var(--dim); font-size: 13px; }
   #lists ul { list-style: none; margin: 0; padding: 0; }
-  #lists li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0;
-       border-bottom: 1px solid var(--line); }
+  #lists li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 12px; margin: 6px 0;
+       background: var(--night-700); border-radius: var(--radius-md); }
   #lists li a { color: var(--fg); font-weight: 600; text-decoration: none; }
   #lists li a:hover { color: var(--accent); }
   #lists li .file { color: var(--dim); font: 12px monospace; margin-left: 6px; }
   #lists li .about { grid-column: 1; color: var(--dim); font-size: 13px; }
   /* The page Run all is on now. */
-  #lists li.running { background: #0b2238; box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+  #lists li.running { background: var(--night-600); box-shadow: 0 0 0 1.5px var(--dot), var(--glow-dot); }
   #lists li.running .result { color: var(--accent); }
   /* The full summary after Run all. */
-  #report { display: none; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
-            background: #050b14; font-size: 13px; }
+  #report { display: none; margin: 10px 0; padding: 14px 16px; border: 1px solid var(--rim); border-radius: var(--radius-lg);
+            background: var(--night-800); font-size: 13px; }
   #report.shown { display: block; }
   #report h4 { margin: 0 0 6px; font-size: 15px; }
   #report ul { list-style: none; margin: 6px 0 0; padding: 0; }
-  #report li { padding: 4px 0; border-top: 1px solid var(--line); }
+  #report li { padding: 6px 0 4px;
+               background: radial-gradient(circle, var(--rim) 1.2px, transparent 1.6px) 0 0 / 6px 3px repeat-x; }
   #report li a { color: var(--fg); font-weight: 600; text-decoration: none; }
   #report li pre { margin: 2px 0 0; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
   #report li.bad pre { color: var(--bad); }
   #report li.info pre { color: var(--info); }
   #lists li .result { grid-column: 1 / -1; font: 12px monospace; white-space: pre-wrap; word-break: break-word; }
   #lists li button { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 4px 10px; font-size: 13px; }
-  .new-tag { font-size: 11px; color: #000; background: var(--accent); border-radius: 4px;
-             padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
+  .new-tag { font: 400 10px/1.6 var(--font-display); color: var(--on-dot); background: var(--dot); border-radius: var(--radius-round);
+             padding: 0 7px; margin-left: 6px; vertical-align: 2px; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .info { color: var(--info); }
   /* On the screen but unseen: a frame off the screen may get no animation
      frames from the browser, and the pages that play need them. */
@@ -162,7 +172,7 @@
     <p class="sub">Tap a name to open its page. "Run" opens it out of sight and reports its result.
       New pages go at the top of <code>tests.js</code>.</p>
     <div id="bar">
-      <button id="runAll">Run all</button>
+      <button id="runAll" class="primary">Run all</button>
       <span id="summary"></span>
     </div>
     <div id="report"></div>

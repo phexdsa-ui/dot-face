@@ -9,7 +9,6 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
-import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -60,7 +59,7 @@ final class WebAssets {
         try {
             c.startActivity(new Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(c, "No browser to open " + url.getHost(), Toast.LENGTH_LONG).show();
+            Toasts.show(c, "No browser to open " + url.getHost());
         }
         return true;
     }

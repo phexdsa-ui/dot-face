@@ -13,7 +13,7 @@ val copyWeb by tasks.registering(Sync::class) {
         // Every page and script of the repo, wherever it lives, so moving files
         // into folders needs no change here: the floater (overlay.html) and the
         // singer (tests/test-sing.html, opened by Singer in the menu) and what they import.
-        include("**/*.html", "**/*.js", "src/**", "media/**/*.mp3", "media/fonts/*.ttf")
+        include("**/*.html", "**/*.js", "ui/*.css", "src/**", "media/**/*.mp3", "media/fonts/*.ttf")
         exclude("**/.gitkeep", "android/**", "docs/**", ".github/**", "node_modules/**")
     }
     from(rootProject.file("mediapipe/package")) {

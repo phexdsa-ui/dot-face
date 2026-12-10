@@ -8,7 +8,9 @@
   the same values; text colours pass contrast on every night surface; the
   fonts load; the shared .pt-* pieces come out round, big enough to tap and
   lit the way the guide says (on = dot blue + glow, primary pill, dotted
-  divider and grip, the face's paper bubble). Below the log the pieces are
+  divider and grip, the face's paper bubble). Then the restyled places:
+  the speech bubble, the start page in a frame (fonts, ground, pills,
+  dot timeline, a tapped menu tab), and overlay.html's link to brand.css. Below the log the pieces are
   shown, to look at; they are removed again when the run ends unless ?keep.
 -->
 <style>
@@ -19,7 +21,8 @@
 <pre id="out">running…</pre>
 <div id="show"></div>
 <script type="module">
-import { createChecks, tap, wait } from './test-touch.js';
+import { createChecks, tap, wait, until } from './test-touch.js';
+import { createSpeechBubble } from '../ui/speech-bubble.js';
 import { BRAND, MOODS, addBrandStyle, contrast } from '../ui/brand.js';
 
 const t = createChecks(document.getElementById('out'));
@@ -129,6 +132,59 @@ check('the divider is a row of dots, not a line', st(panel.querySelector('.pt-do
 const row = add('<div class="pt-row"><span>🫧</span><div class="txt"><b>Float over apps</b><span>On top of games</span></div><span class="pt-switch on"></span></div>');
 check('a Setup row sits on night-700 with the medium radius', st(row).backgroundColor === rgb(c['night-700']) && parseFloat(st(row).borderTopLeftRadius) === BRAND.radius.md);
 check('its second line is ink-muted', st(row.querySelector('.txt span')).color === rgb(c['ink-muted']));
+
+section('the face\'s speech bubble');
+const sb = createSpeechBubble({ anchor: () => ({ x: 120, y: 200 }) });
+sb.say(['Now singing ', { text: 'Rain', href: 'https://example.com' }], { ms: 0 });
+await wait(300);
+check('the bubble speaks in Fredoka', st(sb.el).fontFamily.includes('Fredoka'));
+check('... on paper with an ink outline', st(sb.el).backgroundColor === rgb(c.paper) && st(sb.el).borderTopColor === rgb(c['paper-ink']));
+sb.dispose?.();
+sb.el.remove();
+
+section('the start page');
+const frame = document.createElement('iframe');
+frame.style.cssText = 'width:420px;height:800px;border:0';
+frame.src = '../index.html';
+show.append(frame);
+const home = await until(() => {
+  const d = frame.contentDocument;
+  return d?.readyState === 'complete' && d.getElementById('runAll') && d.querySelector('#lists li') ? d : null;
+}, 15000);
+check('the start page opens', !!home);
+if (home) {
+  const w = frame.contentWindow;
+  const hs = (el, pseudo) => w.getComputedStyle(el, pseudo);
+  await w.document.fonts.ready;
+  check('it links ui/brand.css', !!home.querySelector('link[href="ui/brand.css"]'));
+  check('its ground is night-900', hs(home.body).backgroundColor === rgb(c['night-900']));
+  check('its text is Fredoka in ink', hs(home.body).fontFamily.includes('Fredoka') && hs(home.body).color === rgb(c.ink));
+  check('the name in the menu is Bungee', hs(home.querySelector('#nav .brand')).fontFamily.includes('Bungee'));
+  check('section heads are Bungee tags in dot-soft', [...home.querySelectorAll('main h2')].every((h) => hs(h).fontFamily.includes('Bungee') && hs(h).color === rgb(c['dot-soft'])));
+  const run = home.getElementById('runAll');
+  check('Run all is the one primary pill: dot blue', hs(run).backgroundColor === rgb(c.dot) && home.querySelectorAll('button.primary').length === 1);
+  const buttons = [...home.querySelectorAll('main button')].filter((b) => b.offsetParent);
+  check('every button is a pill at least 34 px high', buttons.length > 0 && buttons.every((b) => b.getBoundingClientRect().height >= 34
+    && parseFloat(hs(b).borderTopLeftRadius) >= b.getBoundingClientRect().height / 2 - 1), `${buttons.length} buttons`);
+  check('test rows are night-700 cards, not ruled lines', [...home.querySelectorAll('#lists li')].every((li) => hs(li).backgroundColor === rgb(c['night-700']) && hs(li).borderBottomStyle === 'none'));
+  check('the news timeline is a column of dots', hs(home.getElementById('news')).backgroundImage.includes('radial-gradient') && hs(home.getElementById('news')).borderLeftStyle === 'none');
+  const feature = home.querySelector('.feature');
+  if (feature) check('featured cards have the big radius', parseFloat(hs(feature).borderTopLeftRadius) === BRAND.radius.lg);
+  const card = home.querySelector('.card');
+  if (card) check('visual cards have the medium radius', parseFloat(hs(card).borderTopLeftRadius) === BRAND.radius.md);
+  // What the person does: taps News in the menu; the tab it lands on lights up as a pill.
+  const tab = home.querySelector('#nav a.tab[data-section="news-section"]');
+  await tap(tab, { win: w });
+  const lit = await until(() => home.querySelector('#nav a.tab.here'), 3000);
+  check('a tapped menu tab lights up as a night-600 pill', !!lit && hs(lit).backgroundColor === rgb(c['night-600'])
+    && parseFloat(hs(lit).borderTopLeftRadius) >= lit.getBoundingClientRect().height / 2 - 1);
+}
+
+section('the floater');
+const overlay = await (await fetch('../overlay.html')).text();
+check('overlay.html links ui/brand.css (fonts and tokens for its bubbles)', overlay.includes('href="ui/brand.css"'));
+check('its update bubble speaks in the brand font', /#upd \{[^}]*var\(--font-text/.test(overlay));
+
 
 const failed = t.done();
 if (!keep) {

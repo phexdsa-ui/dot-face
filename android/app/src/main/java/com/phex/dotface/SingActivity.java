@@ -31,7 +31,6 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -118,7 +117,7 @@ public class SingActivity extends Activity {
                     startActivityForResult(params.createIntent(), PICK_FILE);
                 } catch (ActivityNotFoundException e) {
                     picked = null;
-                    Toast.makeText(SingActivity.this, "No app to pick files with", Toast.LENGTH_LONG).show();
+                    Toasts.show(SingActivity.this, "No app to pick files with");
                     return false;
                 }
                 return true;
@@ -142,7 +141,7 @@ public class SingActivity extends Activity {
         if (dead.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) dead.getParent()).removeView(dead);
         dead.destroy();
         if (web == dead) web = null;
-        Toast.makeText(this, "The singer ran out of memory and restarted", Toast.LENGTH_LONG).show();
+        Toasts.show(this, "The singer ran out of memory and restarted");
         setIntent(getIntent().putExtra(EXTRA_LIBRARY, true));
         recreate();
     }
@@ -350,7 +349,7 @@ public class SingActivity extends Activity {
             });
         }
         @JavascriptInterface public void toast(String text) {
-            main.post(() -> Toast.makeText(SingActivity.this, text, Toast.LENGTH_LONG).show());
+            main.post(() -> Toasts.show(SingActivity.this, text));
         }
         /** Like saveStart, for a Library song: it goes to Music/Pointella, where music apps and the Phone tab find it. */
         @JavascriptInterface public synchronized void saveMusicStart(String name, String mime) {
