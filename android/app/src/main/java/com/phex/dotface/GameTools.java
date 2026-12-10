@@ -656,6 +656,27 @@ final class GameTools {
         });
     }
 
+    /**
+     * Say › Taps: a key or text for the game while teaching (✏️ types a sample
+     * word, ⌨️ the Enter key). done runs on the main thread.
+     */
+    void shellThrough(String cmd, Runnable done) {
+        if (!"ready".equals(state())) {
+            toast("Shizuku is not ready: noted, but not passed to the game");
+            main.post(done);
+            return;
+        }
+        work.execute(() -> {
+            try {
+                run(cmd);
+            } catch (Exception e) {
+                Log.w(TAG, "shell through", e);
+            } finally {
+                main.post(done);
+            }
+        });
+    }
+
     // ---------- account recipes (game mode › Switch) ----------
     //
     // A game's account button can be a recipe (Phex 2026-12-10): a Google
@@ -832,7 +853,10 @@ final class GameTools {
     private static int[][] points(JSONArray a) throws JSONException {
         if (a == null) return new int[0][];
         int[][] out = new int[a.length()][];
-        for (int i = 0; i < a.length(); i++) out[i] = new int[] { a.getJSONArray(i).getInt(0), a.getJSONArray(i).getInt(1) };
+        for (int i = 0; i < a.length(); i++) {
+            JSONArray p = a.optJSONArray(i);
+            out[i] = p == null ? ChatSay.ENTER : new int[] { p.getInt(0), p.getInt(1) }; // "enter": the Enter key
+        }
         return out;
     }
 
