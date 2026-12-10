@@ -30,7 +30,7 @@ final class GhostFace {
     private final WebViewAssetLoader.PathHandler assets;
     private WebView web;
     private WindowManager.LayoutParams lp;
-    private boolean shown;
+    private boolean shown, loaded;
 
     GhostFace(Context ctx, WindowManager wm, WebViewAssetLoader.PathHandler assets) {
         this.ctx = ctx;
@@ -60,6 +60,12 @@ final class GhostFace {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return WebAssets.openOutside(ctx, request);
             }
+            // Paused only once loaded: paused while loading, it took longer than
+            // test-errors.js's stall time and showed its red box (Phex, over a game).
+            @Override public void onPageFinished(WebView view, String url) {
+                loaded = true;
+                if (view == web && !shown) view.onPause();
+            }
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 if (view == web) close(); // made again on the next show
                 return true;
@@ -75,9 +81,13 @@ final class GhostFace {
                         | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
+        web.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface public void pageError(String text) {
+                android.util.Log.w("Pointella", "spot marker error: " + text);
+            }
+        }, "PointellaErrors");
         wm.addView(web, lp);
         web.loadUrl(WebAssets.ROOT + "ghost.html");
-        web.onPause();
     }
 
     /**
@@ -110,7 +120,7 @@ final class GhostFace {
         v.animate().alpha(0f).setDuration(FADE_MS).withEndAction(() -> {
             if (v != web || shown) return;
             v.setVisibility(View.INVISIBLE);
-            v.onPause();
+            if (loaded) v.onPause();
         }).start();
     }
 
@@ -122,6 +132,7 @@ final class GhostFace {
         if (web == null) return;
         WebView v = web;
         web = null;
+        loaded = false;
         v.animate().cancel();
         try { wm.removeView(v); } catch (IllegalArgumentException ignored) { }
         v.destroy();
