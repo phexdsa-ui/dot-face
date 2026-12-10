@@ -177,6 +177,9 @@
          opacity: 0; transform: scale(0.8); transform-origin: 30% 100%; pointer-events: none;
          transition: opacity 0.2s, transform 0.25s cubic-bezier(.3, 1.6, .5, 1); }
   #upd.show { opacity: 1; transform: none; pointer-events: auto; }
+  /* A small face: short words, smaller type, less padding (update-notice.js adds .narrow). */
+  #upd.narrow { left: 3%; right: 3%; padding: 4px 16px 4px 6px; border-radius: 12px; font-size: 10.5px; line-height: 1.2; }
+  #upd.narrow .ub-x { width: 16px; height: 16px; font-size: 11px; line-height: 16px; right: 1px; top: 1px; }
   #upd b { font-weight: 700; }
   #upd::before, #upd::after { content: ''; position: absolute; left: 30%; width: 0; height: 0; border-style: solid; }
   #upd::before { bottom: -12px; margin-left: -8px; border-width: 12px 8px 0 8px; border-color: #0b1626 transparent transparent; }

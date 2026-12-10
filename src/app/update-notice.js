@@ -17,6 +17,7 @@
 export const BUILD_OFFSET = 10000; // versionCode = build + 10000 (fresh repo, 2026-12-08)
 export const SKIP_KEY = 'pointella:update:skip'; // the build the person said × to
 const SHOW_MS = 15000;
+export const NARROW_PX = 200; // a face window narrower than this gets the short words
 
 export const buildOf = (code) => Math.max(0, Number(code) - BUILD_OFFSET);
 
@@ -45,7 +46,13 @@ export function createUpdateNotice({ el, app = globalThis.Android, busy = () => 
     if (!pending()) return false;
     if (busy()) { missed = true; return false; }
     missed = false;
-    text.innerHTML = `<b>A new Pointella is out</b> (build ${buildOf(latest)}). Tap here to update`;
+    // A small face (narrow window) gets the short words, so the bubble stays
+    // inside the window instead of a column of single words cut off below.
+    const narrow = (el.parentElement?.clientWidth || innerWidth) < NARROW_PX;
+    el.classList.toggle('narrow', narrow);
+    text.innerHTML = narrow
+      ? `<b>New build ${buildOf(latest)}</b> · tap`
+      : `<b>A new Pointella is out</b> (build ${buildOf(latest)}). Tap here to update`;
     el.classList.add('show');
     if (!shown) react();
     shown = true;
