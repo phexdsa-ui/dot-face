@@ -1,0 +1,133 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella page error box test</title>
+<!--
+  test-errors.js, the red box pages show on a phone without a console.
+  Phex 2026-12-10: over a game the box said "ERROR (this page did not run as
+  ..." on the floater with nothing wrong: a phone busy with a game took
+  longer than the stall time to load the page, and the box stayed after it
+  had loaded. Checks: a slow page gets the box while it hangs and loses it
+  once it loads; a real error keeps it; errors are also handed to the app
+  (Android.pageError, or PointellaErrors.pageError for the spot marker).
+  The floater shows errors as its own red speech bubble (src/app/oops.js):
+  a call from the app that throws says what and which call, a page error
+  too, an earlier box moves in, tap for details, × closes; a call before
+  the page is there does nothing.
+  Frames use data-stall="1" so a stall counts after 1 s.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  iframe { width: 200px; height: 120px; border: 1px solid #345; margin: 4px 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const holder = document.getElementById('frames');
+const root = new URL('../', import.meta.url).href;
+const added = [];
+
+// A page in a frame: test-errors.js (stall after 1 s), then body (HTML).
+function page(body, before = '') {
+  const f = document.createElement('iframe');
+  f.srcdoc = `<!doctype html><base href="${root}">${before}<script src="test-errors.js" data-stall="1"><\/script>${body}`;
+  holder.append(f);
+  added.push(f);
+  return f;
+}
+const boxText = (f) => [...(f.contentDocument?.querySelectorAll('pre') ?? [])].map((p) => p.textContent).join('|');
+
+try {
+  section('a page that is only slow');
+  // Its load waits for a module that takes 2.5 s.
+  const slow2 = page(`<script type="module">await new Promise((ok) => setTimeout(ok, 2500)); window.ran = true;<\/script>`);
+  await until(() => slow2.contentWindow?.document?.readyState, 3000);
+  await wait(1700);
+  const during = boxText(slow2);
+  const stillLoading = slow2.contentDocument.readyState !== 'complete';
+  check('while it hangs past the stall time: the box says it is still loading',
+    !stillLoading || during.includes('still loading'), `${slow2.contentDocument.readyState} | ${during}`);
+  await until(() => slow2.contentDocument.readyState === 'complete' && slow2.contentWindow.ran, 6000);
+  await wait(300);
+  check('once it has loaded: the box is gone (it was only slow)', boxText(slow2) === '', boxText(slow2));
+
+  section('a real error');
+  const calls = [];
+  window.fakePageError = { pageError: (text) => calls.push(text) };
+  const bad = page(`<script>setTimeout(() => { throw new Error('boom here'); }, 50);<\/script>`,
+    `<script>window.Android = parent.fakePageError;<\/script>`);
+  await until(() => boxText(bad).includes('boom here'), 3000).catch(() => {});
+  check('an error shows the box with the message', boxText(bad).includes('boom here'), boxText(bad));
+  await wait(1500);
+  check('it stays (a real error is not cleared)', boxText(bad).includes('boom here'));
+  check('the app gets the message too (Android.pageError)', calls.some((c) => c.includes('boom here')), calls.join(' | '));
+
+  section('the spot marker (no Android bridge)');
+  const got = [];
+  window.fakeMarker = { pageError: (text) => got.push(text) };
+  const marker = page(`<script>setTimeout(() => { throw new Error('marker broke'); }, 50);<\/script>`,
+    `<script>window.PointellaErrors = parent.fakeMarker;<\/script>`);
+  await until(() => got.length > 0, 3000).catch(() => {});
+  check('PointellaErrors.pageError gets it', got.some((c) => c.includes('marker broke')), got.join(' | '));
+  check('the slow notes never reached the app', !calls.concat(got).some((c) => c.includes('still loading')));
+
+  section('an error from before the bubble moves into it');
+  const early = page(`<script>throw new Error('early one');<\/script><div id="o"></div><script type="module">
+    import { createOops } from './src/app/oops.js';
+    window.o = createOops({ el: document.getElementById('o'), app: null });<\/script>`);
+  await until(() => early.contentWindow?.o, 4000);
+  check('the red box is gone', !early.contentDocument.querySelector('pre[data-test-errors]'));
+  check('the bubble has the error', early.contentWindow.o.shown && early.contentWindow.o.texts.some((x) => x.includes('early one')),
+    JSON.stringify(early.contentWindow.o.texts));
+
+  section('the floater: errors as its red speech bubble');
+  const frame = await openOverlay({ query: '?idle=0&dots=3000', parent: holder, width: 220, height: 260 });
+  added.push(frame);
+  const w = frame.contentWindow, doc = frame.contentDocument;
+  const bubble = doc.getElementById('oops');
+  check('no bubble while all is well', !w.dotface.oops().shown);
+  // Exactly what the app sends (PageCall.wrap in android/.../PageCall.java) for a call that throws:
+  w.eval('if(window.dotface){try{dotface.nope(1)}catch(e){window.appCallFailed?appCallFailed(e,"dotface.nope(1)"):console.error(e)}}');
+  await wait(100);
+  check('a call from the app that throws: the bubble shows', w.dotface.oops().shown && getComputedStyle(bubble).display !== 'none');
+  const said = w.dotface.oops().texts.join(' ');
+  check('it says what failed and which call (not just "Script error.")', said.includes('nope') && said.includes('dotface.nope(1)'), said);
+  check('in the face\'s words', /I tripped/.test(bubble.textContent), bubble.textContent);
+  check('the brand\'s error colour', getComputedStyle(bubble).backgroundColor === 'rgb(255, 107, 107)', getComputedStyle(bubble).backgroundColor);
+  w.eval("setTimeout(() => { throw new Error('page slip'); }, 0)");
+  await wait(150);
+  check('a page error goes to the bubble too', w.dotface.oops().texts.some((x) => x.includes('page slip')));
+  check('no raw red box on the floater', !doc.querySelector('pre[data-test-errors]'));
+  check('details folded at first', bubble.querySelector('.oo-more').hidden);
+  tap(bubble.querySelector('.oo-say'));
+  await wait(100);
+  check('a tap opens the details', !bubble.querySelector('.oo-more').hidden && bubble.querySelector('.oo-more').textContent.includes('dotface.nope(1)'));
+  tap(bubble.querySelector('.oo-x'));
+  await wait(100);
+  check('× closes it', !w.dotface.oops().shown && getComputedStyle(bubble).display === 'none');
+  w.dotface.error('the app crashed last time');
+  check('dotface.error(text): the app can say one too (a crash last time)', w.dotface.oops().shown && w.dotface.oops().texts.includes('the app crashed last time'));
+  w.dotface.oops().hide();
+
+  section('a call before the page is there');
+  const blank = page('<p>loading</p>');
+  await until(() => blank.contentDocument?.readyState === 'complete', 3000);
+  let threw = null;
+  try { blank.contentWindow.eval('if(window.dotface){try{dotface.walk(1)}catch(e){window.appCallFailed?appCallFailed(e,"dotface.walk(1)"):console.error(e)}}'); } catch (e) { threw = e; }
+  await wait(100);
+  check('nothing happens (no error, no box)', !threw && boxText(blank) === '', `${threw} ${boxText(blank)}`);
+} catch (e) {
+  check('the test ran to the end', false, e?.stack ?? String(e));
+} finally {
+  for (const f of added) f.remove();
+  delete window.fakePageError;
+  delete window.fakeMarker;
+  t.done();
+}
+</script>

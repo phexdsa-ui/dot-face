@@ -9,20 +9,35 @@
 // It also catches a page that hangs without an error: if the page has not
 // finished loading after STALL_AFTER seconds, it fetches the page's modules
 // and everything they import, one by one, and reports any file that fails
-// or never answers.
+// or never answers. A page that was only slow loses the box once it loads.
+// Errors also go to the app, if there is one: Android.pageError(text) (the
+// floater) or PointellaErrors.pageError(text) (the floater's spot marker).
 
 (function () {
   const HERE = document.currentScript?.src || location.href;
-  const STALL_AFTER = 8;  // seconds before a page that is still loading counts as stuck
+  // seconds before a page that is still loading counts as stuck (data-stall on the script tag: tests)
+  const STALL_AFTER = Number(document.currentScript?.dataset.stall) || 8;
   const FILE_TIMEOUT = 6; // seconds to wait for one file while checking
   let box = null;
+  let real = false; // an error, not only a slow load
   const seen = new Set();
 
-  function show(text) {
+  // stall: only the slow-load notes; they go again once the page has loaded
+  // (a phone busy with a game can take more than STALL_AFTER s: Phex saw the
+  // box stay over the floater with nothing wrong).
+  function show(text, stall = false) {
     if (seen.has(text)) return;
     seen.add(text);
+    if (!stall) {
+      real = true;
+      // The app (or the floater's marker) gets it too: a small window cuts the box off.
+      try { (window.Android?.pageError ? window.Android : window.PointellaErrors)?.pageError?.(text); } catch { /* no app */ }
+      // A page with its own way to say it (the floater's red speech bubble, src/app/oops.js).
+      if (typeof window.pageErrorBubble === 'function') { window.pageErrorBubble(text); return; }
+    }
     if (!box) {
       box = document.createElement('pre');
+      box.dataset.testErrors = '';
       box.style.cssText =
         'position:fixed;left:0;right:0;top:0;z-index:99999;margin:0;padding:8px;' +
         'max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word;' +
@@ -114,18 +129,27 @@
   function watchForStall() {
     setTimeout(async () => {
       if (document.readyState === 'complete' || box) return;
-      show(`The page is still loading after ${STALL_AFTER} s. Checking its files...`);
+      show(`The page is still loading after ${STALL_AFTER} s. Checking its files...`, true);
+      // Only slow after all: the notes go once it has loaded, unless a real error came.
+      window.addEventListener('load', clearStall, { once: true });
       const { problems, checked } = await findStuckFiles();
       if (document.readyState === 'complete') {
-        show('...it has finished loading since, so it was only slow.');
+        clearStall();
       } else if (problems.length) {
         show(`These files failed or never answered:\n${problems.join('\n')}`);
       } else {
         show(`All ${checked} files load fine one at a time. The server may be stalling when ` +
           'the browser asks for many files at once, or the browser is using an old cached copy: ' +
-          'close the tab and open the page again.');
+          'close the tab and open the page again.', true);
       }
     }, STALL_AFTER * 1000);
+  }
+
+  function clearStall() {
+    if (real || !box) return;
+    box.remove();
+    box = null;
+    seen.clear();
   }
   // Started at once: a stuck module also holds back DOMContentLoaded.
   watchForStall();
