@@ -132,6 +132,26 @@ public class OverlayService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    // A newer build on GitHub: the page shows a speech bubble (src/app/update-notice.js).
+    private static final long UPDATE_FIRST_MS = 20_000; // after the intro
+    private static final long UPDATE_EVERY_MS = 6 * 60 * 60 * 1000L;
+    private String updateFound; // the last check's message for the page, or null
+    private final Runnable updateCheck = new Runnable() {
+        @Override public void run() {
+            Updater.check(OverlayService.this, (latest, mine) -> main.post(() -> {
+                updateFound = Updater.message(latest, mine);
+                tellUpdate();
+            }));
+            main.postDelayed(this, UPDATE_EVERY_MS);
+        }
+    };
+
+    private void tellUpdate() {
+        if (web != null && updateFound != null) {
+            web.evaluateJavascript("window.dotface && dotface.update && dotface.update(" + updateFound + ")", null);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -145,6 +165,7 @@ public class OverlayService extends Service {
             String msg = "{\"state\":" + discordState(discordGame) + ",\"peek\":" + (peek == null ? "null" : peek.toString()) + "}";
             web.evaluateJavascript("window.dotface && dotface.discord && dotface.discord(" + msg + ")", null);
         }));
+        main.postDelayed(updateCheck, UPDATE_FIRST_MS);
     }
 
     /** The game in game mode (its own webhook and posts), "" for none: the page says with discordState. */
@@ -363,6 +384,7 @@ public class OverlayService extends Service {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (introTo != null) main.postDelayed(OverlayService.this::intro, 350); // its first frames first
+                if (updateFound != null) main.postDelayed(OverlayService.this::tellUpdate, 3000); // a page made again
             }
             /**
              * The app's pages share one process: when it dies (out of memory,

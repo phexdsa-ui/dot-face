@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella update bubble test</title>
+<!--
+  The floater's update notice (src/app/update-notice.js in overlay.html),
+  with a fake window.Android that records calls. In the app OverlayService
+  checks the "app" release now and then (Updater.check) and calls
+  dotface.update({latest, mine}); here the test calls it as the app would.
+  Checks: a newer build puts a speech bubble at the top of the face naming
+  the build; a tap on it asks the app to update (Android.update) and is not
+  a kick; × hides it and that build never asks again, a newer one does; up to
+  date shows nothing; the menu holds it back and it comes once the menu is
+  shut. The app's side (the release read, the 6 h repeat) is UpdaterTest
+  (JVM) and the phone's.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+import { SKIP_KEY, buildOf } from '../src/app/update-notice.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+
+function fakeApp(getFrame) {
+  const calls = [];
+  const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
+  const dotface = () => getFrame()?.contentWindow?.dotface;
+  return {
+    calls,
+    called: (name) => calls.filter((c) => c[0] === name),
+    closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    gameOver: note('gameOver'),
+    update: note('update'),
+    toast: note('toast'),
+    camera: note('camera', false),
+    mic: note('mic', false),
+    toolsState: note('toolsState', 'ready'),
+    toolsPeek: note('toolsPeek'),
+    toolsGames: note('toolsGames', JSON.stringify({ list: [], onlyGames: true })),
+    gameMode: note('gameMode'),
+    discordState: note('discordState', JSON.stringify({ access: false })),
+  };
+}
+
+try {
+  localStorage.removeItem(SKIP_KEY);
+  localStorage.removeItem('dotface:tools:mode');
+  check('builds are versionCode - 10000', buildOf(10072) === 72);
+
+  let frame = null;
+  const app = fakeApp(() => frame);
+  frame = await openOverlay({ app, parent: holder, width: 300, height: 375 });
+  const win = frame.contentWindow;
+  const doc = frame.contentDocument;
+  const bubble = doc.getElementById('upd');
+  const seen = () => bubble.classList.contains('show') && getComputedStyle(bubble).display !== 'none';
+  await wait(300);
+
+  section('a newer build');
+  check('no bubble before the app has looked', !seen());
+  win.dotface.update({ latest: 10072, mine: 10070 });
+  await wait(350);
+  check('a newer build: the bubble shows', seen());
+  check('... it names the build and says to tap', /build 72/.test(bubble.textContent) && /Tap here to update/.test(bubble.textContent), bubble.textContent);
+  const b = bubble.getBoundingClientRect();
+  const face = doc.getElementById('face').getBoundingClientRect();
+  check('... inside the face, at its top (over the eyes, the tail at the mouth below)',
+    b.left >= face.left && b.right <= face.right && b.top >= face.top && b.bottom < face.top + face.height / 2, JSON.stringify(b));
+  check('... it can be tapped', getComputedStyle(bubble).pointerEvents === 'auto');
+
+  await tap(bubble.querySelector('.ub-text'), { win });
+  await wait(300);
+  check('a tap on it asks the app to update', app.called('update').length === 1);
+  check('... and the bubble goes', !seen());
+  check('... it was not taken as a tap off the face (no menu close)', app.called('closeMenu').length === 0);
+
+  section('not now');
+  win.dotface.update({ latest: 10072, mine: 10070 });
+  await wait(350);
+  check('the next check: it asks again', seen());
+  await tap(bubble.querySelector('.ub-x'), { win });
+  await wait(300);
+  check('× hides it', !seen());
+  check('... without updating', app.called('update').length === 1);
+  check('... and remembers that build', localStorage.getItem(SKIP_KEY) === '10072', localStorage.getItem(SKIP_KEY));
+  win.dotface.update({ latest: 10072, mine: 10070 });
+  await wait(350);
+  check('that build never asks again', !seen());
+  win.dotface.update({ latest: 10073, mine: 10070 });
+  await wait(350);
+  check('a newer one does', seen() && /build 73/.test(bubble.textContent), bubble.textContent);
+
+  section('up to date');
+  win.dotface.update({ latest: 10073, mine: 10073 });
+  await wait(350);
+  check('the update came in: the bubble goes', !seen());
+  win.dotface.update({ latest: 10070, mine: 10073 });
+  await wait(350);
+  check('an older release shows nothing', !seen());
+
+  section('held back by the menu');
+  win.dotface.menu(true, 150);
+  await wait(200);
+  win.dotface.update({ latest: 10080, mine: 10073 });
+  await wait(350);
+  check('menu open: no bubble', !seen());
+  win.dotface.menu(false);
+  check('menu shut: it comes after all', await until(seen, 6000));
+
+  section('a tap on the face');
+  win.dotface.notice().hide();
+  await wait(300);
+  await tap(doc.getElementById('c'), { win });
+  await wait(200);
+  check('a tap on the face does not update', app.called('update').length === 1);
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>
