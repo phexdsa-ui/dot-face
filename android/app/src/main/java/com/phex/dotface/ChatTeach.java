@@ -26,14 +26,20 @@ import org.json.JSONObject;
  * Game mode › Say › 📍 Taps: shows the game through a see-through layer and
  * notes where you tap, once per game: first what opens the chat box (one or
  * more taps, in order), then Send (or the Enter key). Say then does those
- * taps itself around the typing (GameTools.say). The layer takes the taps,
- * so the game below gets none while teaching.
+ * taps itself around the typing (GameTools.say). Each tap is noted and then
+ * passed on to the game (Phex: "hard to find the next spot" otherwise): the
+ * layer lets touches through for a moment while Shizuku taps the same spot.
  * Kept in Prefs as chatTaps.<game>: {"before": [[x, y], ...], "after": [[x, y]]} in screen pixels.
  */
 final class ChatTeach {
     private ChatTeach() { }
 
-    static void show(Context ctx, String game, String label) {
+    /** Taps a spot on screen for the layer (GameTools.tapThrough), then runs done. */
+    interface Pass { void tap(int x, int y, Runnable done); }
+
+    static void show(Context ctx, String game, String label) { show(ctx, game, label, null); }
+
+    static void show(Context ctx, String game, String label, Pass pass) {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         Prefs prefs = new Prefs(ctx);
         List<float[]> before = new ArrayList<>(), after = new ArrayList<>();
@@ -93,7 +99,8 @@ final class ChatTeach {
         Runnable paint = () -> {
             if (!sendPhase[0]) {
                 say.setText("Tap what opens the chat box in " + label + ", in order (as often as needed: "
-                        + before.size() + " so far). Then Next.\nThe game gets no taps while this is open.");
+                        + before.size() + " so far). Then Next."
+                        + (pass == null ? "\nThe game gets no taps while this is open." : "\nEach tap also goes to the game."));
                 next.setVisibility(View.VISIBLE);
                 enter.setVisibility(View.GONE);
             } else {
@@ -126,11 +133,25 @@ final class ChatTeach {
             close.run();
         };
 
+        // A noted tap goes on to the game: the layer stops taking touches, the
+        // same spot is tapped through Shizuku, then the layer takes them again.
+        boolean[] passing = { false };
+        java.util.function.Consumer<float[]> through = (p) -> {
+            if (pass == null) return;
+            passing[0] = true;
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
+            pass.tap(Math.round(p[0]), Math.round(p[1]), () -> root.postDelayed(() -> {
+                passing[0] = false;
+                lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { } // gone already (saved)
+            }, 150));
+        };
         root.setOnTouchListener((v, ev) -> {
-            if (ev.getActionMasked() != MotionEvent.ACTION_UP) return true;
+            if (ev.getActionMasked() != MotionEvent.ACTION_UP || passing[0]) return true;
             float[] p = { ev.getRawX(), ev.getRawY() };
-            if (!sendPhase[0]) { before.add(p); paint.run(); }
-            else { after.add(p); paint.run(); root.postDelayed(save, 350); }
+            if (!sendPhase[0]) { before.add(p); paint.run(); through.accept(p); }
+            else { after.add(p); paint.run(); through.accept(p); root.postDelayed(save, 350); }
             return true;
         });
         next.setOnClickListener(v -> { sendPhase[0] = true; paint.run(); });
