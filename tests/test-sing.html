@@ -53,6 +53,7 @@ import { createLibrary } from '../src/audio/library.js';
 import { createLibraryPanel } from '../ui/library-panel.js';
 import { createSpeechBubble } from '../ui/speech-bubble.js';
 import { createMonitor } from '../ui/perf-hud.js';
+import { createFloatRing } from '../ui/float-ring.js';
 
 // Webcam and music on one face: the camera drives head, eyes, brows and
 // smile; while music plays, the mouth follows the singing instead
@@ -212,66 +213,100 @@ if (overApps) {
   document.documentElement.style.background = document.body.style.background = 'transparent';
   core.use({ name: 'see-through', update() { config.render.backgroundAlpha = 0; } });
   // Float (in the hot row) folds it into a floater: only the face (and what is
-  // behind it) stays. A long press on the floater brings it to the middle of
-  // the screen with a ring: Singer (full screen again), Small (the singer
-  // closes, the plain floater comes back), Stay (abort: stays the small singer
-  // face, also a tap beside the ring) and Close (held 1 s: the app ends). The app calls
-  // singerFloat('full' | 'small' | 'menu') as its window changes.
+  // behind it) stays; tap, press and flick it as the floater. A long press on the floater brings it to the middle of
+  // the screen with its ring (ui/float-ring.js, made on first use, below):
+  // Full, Mood, Music, Close (held 1 s: the app ends), Mic, Small (the singer
+  // closes, the plain floater comes back), and the song card under it. The
+  // face stays live in the ring: tap, poke and flick it. A tap outside the
+  // window stays the small singer (SingerOverlay.java). The app calls
+  // singerFloat('full' | 'small' | 'menu') as its window changes; for 'menu'
+  // the window is taller than wide and the face fills its top square.
   const style = document.createElement('style');
   style.textContent = `
-    html.dotface-floater body > *:not(canvas):not([data-dotface-layer]):not(.float-ring) { display: none !important; }
-    .float-ring { position: fixed; inset: 0; display: none; z-index: 50; }
-    html.float-menu .float-ring { display: block; }
-    .float-ring button { position: absolute; width: 64px; height: 64px; margin: -32px; border-radius: 50%;
-      border: 1px solid rgba(102, 170, 255, 0.55); background: rgba(8, 14, 28, 0.82); color: #dde;
-      font: 11px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center;
-      justify-content: center; gap: 2px; padding: 0; touch-action: none; animation: ring-pop 0.22s ease-out; }
-    .float-ring button b { font-size: 22px; font-weight: normal; line-height: 1; }
-    @keyframes ring-pop { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }`;
+    html.dotface-floater body > *:not(canvas):not([data-dotface-layer]):not(.pt-float-ring) { display: none !important; }
+    html.float-menu canvas#c { height: 100vw !important; }`;
   document.head.append(style);
-  const ring = document.createElement('div');
-  ring.className = 'float-ring';
-  // [icon, label, where (fractions of the window), run, held seconds]
-  const ITEMS = [
-    ['🎤', 'Singer', [0.15, 0.3], () => appBridge?.unfold?.()],
-    ['🙂', 'Small', [0.5, 0.12], () => appBridge?.close?.()],
-    ['✕', 'Close', [0.85, 0.3], () => appBridge?.quit?.(), 1],
-    ['↩', 'Stay', [0.5, 0.88], () => appBridge?.fold?.()],
-  ];
-  for (const [icon, label, [x, y], run, hold] of ITEMS) {
-    const b = document.createElement('button');
-    b.innerHTML = `<b>${icon}</b>${label}`;
-    b.style.left = `${x * 100}%`;
-    b.style.top = `${y * 100}%`;
-    if (!hold) b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-    else { // held, so it is not hit by accident: it fills red as you hold
-      let t0 = 0, raf = 0;
-      const show = (k) => { b.style.background = k > 0 ? `conic-gradient(rgba(230,60,60,.95) ${k * 360}deg, rgba(8,14,28,.82) 0)` : ''; };
-      const stop = () => { cancelAnimationFrame(raf); raf = 0; show(0); };
-      b.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
-        t0 = performance.now();
-        const step = () => {
-          const k = (performance.now() - t0) / 1000 / hold;
-          if (k >= 1) { stop(); run(); return; }
-          show(k);
-          raf = requestAnimationFrame(step);
-        };
-        raf = requestAnimationFrame(step);
-      });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
-      b.addEventListener('click', (e) => e.stopPropagation());
-    }
-    ring.append(b);
-  }
-  ring.addEventListener('click', () => appBridge?.fold?.()); // a tap beside the ring: back to small
-  document.body.append(ring);
   globalThis.singerFloat = (mode) => {
     if (mode === true) mode = 'small'; else if (mode === false) mode = 'full';
     if (mode !== 'full') menu.open(null);
     document.documentElement.classList.toggle('dotface-floater', mode !== 'full');
     document.documentElement.classList.toggle('float-menu', mode === 'menu');
+    if (mode === 'menu') openFloatRing();
+    else closeFloatRing();
   };
+  // The small face is live (SingerOverlay.java passes taps and presses on
+  // it to the page, as the floater does): a flick throws the window, the face
+  // feels it, and again when it bounces off a screen edge.
+  // vx, vy in screen short sides a second (y down).
+  globalThis.singerKick = (vx, vy) => {
+    const speed = Math.hypot(vx, vy);
+    core.events.emit('touch:kick', { u: 0.5, v: 0.5, vx, vy, strength: Math.min(1, speed / config.impact.touch.fullSpeed) });
+  };
+  globalThis.singerWall = (edge, speed) => {
+    const at = { left: [0.22, 0.5], right: [0.78, 0.5], top: [0.5, 0.15], bottom: [0.5, 0.85] }[edge] ?? [0.5, 0.5];
+    core.events.emit('touch:kick', { u: at[0], v: at[1], tap: true, strength: Math.min(1, 0.3 + speed / 4) });
+  };
+}
+let floatRing = null;
+let ringMood = null;   // the mood picked in the ring; until then the face smiles while it is open
+// The app's bridge, read when a disc is tapped (a test page may hand in a fake after loading).
+const singApp = () => appBridge ?? globalThis.AndroidSing;
+const MOODS = [['😐', 'Calm', 'neutral'], ['😊', 'Happy', 'joy'], ['😮', 'Wow', 'surprise'], ['😢', 'Sad', 'sadness'],
+  ['😠', 'Angry', 'anger'], ['😨', 'Scared', 'fear'], ['🤢', 'Yuck', 'disgust']];
+const mainRing = () => [
+  { id: 'full', icon: '🖥️', label: 'Full', run: () => singApp()?.unfold?.() },
+  { id: 'mood', icon: '🎭', label: 'Mood', run: () => floatRing.setItems(moodRing()) },
+  { id: 'music', icon: '🎵', label: 'Music', run: () => { singApp()?.unfold?.(); openLibrary(); } },
+  { id: 'close', icon: '✕', label: 'Close', run: () => singApp()?.quit?.(), hold: 1 },
+  { id: 'mic', icon: '🎙️', label: 'Mic', run: toggleMic, on: state.mic },
+  { id: 'small', icon: '🙂', label: 'Small', run: () => singApp()?.close?.() },
+];
+// Mood: the discs become the moods (Back at the bottom, as in the floater's rings); the face takes one at once.
+const moodRing = () => {
+  const moods = MOODS.map(([icon, label, name]) => ({ id: name, icon, label, on: ringMood === name, run: () => {
+    ringMood = name;
+    core.events.emit('expression:set', { name, intensity: 1, duration: 0.3 });
+    for (const [, , n] of MOODS) floatRing.set(n, { on: n === name });
+  } }));
+  // Back sits at the bottom: half way round the ring.
+  return [...moods.slice(0, 4), { id: 'back', icon: '↩', label: 'Back', run: () => floatRing.setItems(mainRing()) }, ...moods.slice(4)];
+};
+function openFloatRing() {
+  floatRing ??= createFloatRing({
+    items: mainRing(),
+    card: {
+      play: togglePlay,
+      // Back: the start of the song; at its start already, the built-in song before it.
+      back: () => {
+        if (audio.getAttribute('src') && audio.currentTime > 3) { audio.currentTime = 0; return; }
+        playSample(-1);
+      },
+      next: () => playSample(1),
+      seek: (k) => { if (hasLength()) { audio.currentTime = k * audio.duration; syncFloatRing(); } },
+    },
+  });
+  floatRing.setItems(mainRing());
+  if (!ringMood) core.events.emit('expression:set', { name: 'joy', intensity: 0.6, duration: 0.4 }); // glad to see you
+  syncFloatRing();
+  floatRing.open();
+}
+function closeFloatRing() {
+  if (!floatRing?.isOpen) return;
+  floatRing.close();
+  if (!ringMood) core.events.emit('expression:set', { name: 'neutral', intensity: 1, duration: 0.4 });
+}
+// The ring shows what plays: the mic lit while it listens; the card the song, where it is and Play or Pause.
+function syncFloatRing() {
+  if (!floatRing) return;
+  const playing = !!audio.getAttribute('src') && !audio.paused;
+  floatRing.set('mic', { on: state.mic });
+  const where = hasLength() ? `${clock(audio.currentTime)} / ${clock(audio.duration)}` : '';
+  floatRing.song({
+    title: nowSong?.title ?? '',
+    sub: nowSong ? [nowSong.artist, where].filter(Boolean).join(' · ') : 'Play starts a built-in song',
+    progress: hasLength() ? audio.currentTime / audio.duration : 0,
+    playing,
+  });
 }
 
 // Swaps in a field of another size while the page runs. The person and the
@@ -340,20 +375,13 @@ const menu = createLiveMenu({
     face: choice('face', 'Face', (name) => core.events.emit('face:set', { name })),
     calibrate: action('calibrate', 'Calibrate', () => core.events.emit('facetrack:calibrate')),
     mirror: toggle('mirror', 'Mirror', () => core.events.emit('facetrack:mirror', { on: !mirrored })),
-    play: toggle('play', 'Play', () => {
-      if (!audio.getAttribute('src')) return playSong(sample.file, { vocals: sample.vocals });
-      if (audio.paused) play(); else audio.pause();
-    }),
+    play: toggle('play', 'Play', togglePlay),
     stop: action('stop', 'Stop', () => {
       audio.pause();
           core.events.emit('lipsync:stop');
     }),
     // Your own voice moves the mouth (lipsync:mic); a song takes over from it.
-    mic: toggle('mic', 'Sing with the mic', () => {
-      if (state.mic) return core.events.emit('lipsync:mic', { on: false });
-      audio.pause();
-      core.events.emit('lipsync:mic', { on: true });
-    }),
+    mic: toggle('mic', 'Sing with the mic', toggleMic),
     library: action('library', 'Library', () => openLibrary()),
     save: action('save', 'Save voice', () => {
       const link = Object.assign(document.createElement('a'), { href: voiceFile.url, download: voiceFile.name });
@@ -448,18 +476,40 @@ core.events.on('lipsync:status', ({ state: s, source, error }) => {
   state.music = s;
   state.mic = s === 'listening' && source === 'mic';
   menu.set('mic', { on: state.mic });
+  syncFloatRing();
   if (s === 'error' && error?.name === 'NotAllowedError') say('the microphone was not allowed');
   applyMouth();
 });
+
+// Play / pause (the Play tile, the ring's Play): no song yet starts the sample.
+function togglePlay() {
+  if (!audio.getAttribute('src')) return playSong(sample.file, { vocals: sample.vocals }, sample);
+  if (audio.paused) play(); else audio.pause();
+}
+function toggleMic() {
+  if (state.mic) return core.events.emit('lipsync:mic', { on: false });
+  audio.pause();
+  core.events.emit('lipsync:mic', { on: true });
+}
+for (const type of ['play', 'pause', 'emptied', 'timeupdate', 'loadedmetadata']) audio.addEventListener(type, syncFloatRing);
+// The card's back and next: the built-in songs in turn (media/samples.js).
+function playSample(step) {
+  const at = SAMPLES.findIndex((s) => s.title === nowSong?.title);
+  const next = SAMPLES[((at < 0 ? 0 : at + step) % SAMPLES.length + SAMPLES.length) % SAMPLES.length];
+  playSong(next.file, { vocals: next.vocals }, next);
+}
 
 // Songs. The mouth follows the separated voice when there is one, else the song.
 function play() {
   // A song that did not load has said so already (the error listener below).
   audio.play().catch((err) => { if (!audio.error) say(`the song did not play: ${err.message ?? err}`); });
 }
-function playSong(src, options) {
+let nowSong = null; // { title, artist } of the song loaded, for the ring's card
+function playSong(src, options, song = null) {
+  nowSong = song ?? { title: options?.file?.name?.replace(/\.[^.]+$/, '') ?? 'A song' };
   if (libraryUrl && libraryUrl !== src) { URL.revokeObjectURL(libraryUrl); libraryUrl = null; }
   voice.setSong(src, options);
+  syncFloatRing(); // the card names the new song, even if the browser does not let it play yet
   play();
 }
 
@@ -489,7 +539,7 @@ if (new URLSearchParams(location.search).has('library') && !liveChecks) openLibr
 globalThis.dotfaceLibrary = () => openLibrary(); // the app, when the singer is already open
 async function playTrack(track) {
   if (track.source === 'samples' && (track.vocals || !voices.has(track.id))) { // our own files: no fetching first, the pre-split voice comes along
-    playSong(track.url, { vocals: track.vocals });
+    playSong(track.url, { vocals: track.vocals }, track);
     sayCredit(track);
     return;
   }
@@ -498,7 +548,7 @@ async function playTrack(track) {
   const name = `${track.title}${track.artist ? ` - ${track.artist}` : ''}.mp3`.replace(/[\\/:*?"<>|]/g, '_');
   const voiceBlob = voices.get(track.id);
   playSong(url, { file: track.file ?? new File([blob], name, { type: blob.type || 'audio/mpeg' }),
-    vocals: voiceBlob ? URL.createObjectURL(voiceBlob) : null });
+    vocals: voiceBlob ? URL.createObjectURL(voiceBlob) : null }, track);
   if (!track.file) libraryUrl = url;
   say(''); // the loading line goes; the credit is the face's to say
   sayCredit(track);

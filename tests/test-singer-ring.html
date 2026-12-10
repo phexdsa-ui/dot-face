@@ -1,0 +1,221 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella singer ring test</title>
+<!--
+  The singer over apps, its big form: a long press on the small singer face
+  (SingerOverlay.java) brings it to the middle with a ring (ui/float-ring.js,
+  in tests/test-sing.html ?overlay). Here the singer page runs in a frame of
+  the app's ring window (0.9 of a phone's width, 150 px taller for the song
+  card) with a fake window.AndroidSing that records calls, and the test calls
+  singerFloat('menu') as the app does.
+  Checks: the small face takes a tap (it flinches), a flick and a bounce
+  off an edge (singerKick, singerWall from the app); the halo behind the face; six brand discs on one even ring (Full at
+  the top, Close at the bottom); the face takes touches between the discs
+  (a tap kicks it, it does not fold the ring) and smiles when the ring opens;
+  Mood swaps the discs for the moods and Back; Full, Small, Music and Mic do
+  what they say; Close only when held 1 s; the song card plays the built-in
+  songs, back, next, a tap on its dots jumps, Play turns to Pause.
+  Phone only: the window's size, a tap outside it going back to small
+  (FLAG_WATCH_OUTSIDE_TOUCH), the small face's touches passed to the page
+  and the throw (SingerOverlay.java; the throw's maths is FlightTest).
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, keepStorage, safeCapture } from './test-touch.js';
+import { SAMPLES } from '../media/samples.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const W = 324, H = W + 150; // the app's ring window on a 360 px wide phone
+let frame = null;
+
+try {
+  frame = document.createElement('iframe');
+  Object.assign(frame.style, { width: `${W}px`, height: `${H}px`, border: '1px solid #345', display: 'block', margin: '8px 0',
+    background: 'linear-gradient(160deg, #556, #334 50%, #a55)' });
+  frame.allow = 'autoplay';
+  frame.src = new URL('./test-sing.html?app&overlay&dots=3000', import.meta.url).href;
+  document.getElementById('frames').append(frame);
+  check('the singer page loads', await until(() => frame.contentWindow?.singerFloat && frame.contentWindow.__live, 20000));
+  const win = frame.contentWindow;
+  const doc = frame.contentDocument;
+  safeCapture(win); // made-up touches have no real pointer to capture
+  const { core } = win.__live;
+  const audio = doc.getElementById('audio');
+
+  // The app's bridge, recording what the page asks.
+  const calls = [];
+  const called = (name) => calls.filter((c) => c === name).length;
+  win.AndroidSing = Object.fromEntries(['unfold', 'fold', 'close', 'quit', 'toast', 'perfStats']
+    .map((name) => [name, () => { calls.push(name); return name === 'perfStats' ? '{}' : undefined; }]));
+  const heard = [];
+  for (const type of ['expression:set', 'lipsync:mic', 'touch:kick', 'impact:hit']) core.events.on(type, (e) => heard.push([type, e]));
+  const last = (type) => heard.filter(([t]) => t === type).at(-1)?.[1];
+  const disc = (id) => doc.querySelector(`.pt-float-ring.open button.disc[data-id="${id}"]`);
+  const discs = () => [...doc.querySelectorAll('.pt-float-ring.open button.disc')];
+  const centre = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+
+  section('small: only the face');
+  win.singerFloat('small');
+  await wait(200);
+  check('no ring while small', !doc.querySelector('.pt-float-ring.open'));
+  const face = doc.getElementById('c');
+  const mid = centre(face);
+  check('small: a tap reaches the face (the app passes it on)', doc.elementFromPoint(mid.x, mid.y) === face);
+  let n = heard.length;
+  await tap(face, { win, at: mid });
+  check('... and hits it: it flinches', await until(() => heard.slice(n).some(([t]) => t === 'touch:kick' || t === 'impact:hit'), 1500));
+  n = heard.length;
+  win.singerKick(2, -1);
+  const kick = heard.slice(n).find(([t]) => t === 'touch:kick')?.[1];
+  check('a flick (the app throws the window): the face feels it', kick && kick.vx === 2 && kick.vy === -1 && kick.strength > 0.5, JSON.stringify(kick));
+  n = heard.length;
+  win.singerWall('left', 1.2);
+  const wall = heard.slice(n).find(([t]) => t === 'touch:kick')?.[1];
+  check('... a bounce off the left edge hits its left side', wall && wall.u < 0.5 && wall.tap, JSON.stringify(wall));
+  await wait(1200); // the face settles
+
+  section('the ring');
+  win.singerFloat('menu');
+  await wait(500);
+  const ring = doc.querySelector('.pt-float-ring');
+  check('a long press (the app\'s menu) opens the ring', ring?.classList.contains('open') && getComputedStyle(ring).display !== 'none');
+  check('six discs: Full, Mood, Music, Close, Mic, Small, clockwise from the top',
+    discs().map((b) => b.textContent.replace(/\p{Extended_Pictographic}|\uFE0F|✕/gu, '').trim()).join() === 'Full,Mood,Music,Close,Mic,Small',
+    discs().map((b) => b.textContent).join());
+  const c = { x: W / 2, y: W / 2 }; // the middle of the window's top square
+  const at = discs().map((b) => centre(b));
+  const radii = at.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+  check('all on one ring round the face (same distance from the middle)', Math.max(...radii) - Math.min(...radii) < 2, radii.map(Math.round).join());
+  const angles = at.map((p) => Math.atan2(p.y - c.y, p.x - c.x) * 180 / Math.PI);
+  const steps = angles.map((a, i) => ((angles[(i + 1) % angles.length] - a) + 360) % 360);
+  check('evenly spread: 60° apart', steps.every((s) => Math.abs(s - 60) < 2), steps.map(Math.round).join());
+  check('Full at the top, Close at the bottom', Math.abs(centre(disc('full')).x - c.x) < 2 && centre(disc('full')).y < c.y
+    && Math.abs(centre(disc('close')).x - c.x) < 2 && centre(disc('close')).y > c.y);
+  check('every disc inside the window', discs().every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= W && r.bottom <= W; }));
+  const look = getComputedStyle(disc('full'));
+  check('brand discs: round, Fredoka', look.borderRadius === '50%' && /Fredoka/.test(look.fontFamily), `${look.borderRadius} ${look.fontFamily}`);
+
+  section('the halo behind the face');
+  const halo = doc.querySelector('canvas.pt-float-halo');
+  check('the halo shows', halo && getComputedStyle(halo).display !== 'none');
+  check('... behind the face (first in the page, under it)', halo === doc.body.firstElementChild && getComputedStyle(halo).zIndex === '-1');
+  await wait(300);
+  const px = halo.getContext('2d').getImageData(Math.round(halo.width / 2), Math.round(halo.height / 2), 1, 1).data;
+  check('... a dark see-through disc in the middle', px[3] > 60 && px[0] < 40, [...px].join());
+
+  section('the face is live in the ring');
+  const smile = last('expression:set');
+  check('the face smiles when the ring opens', smile?.name === 'joy');
+  const canvas = doc.getElementById('c');
+  const faceAt = { x: W / 2, y: W / 2 };
+  check('a tap on the face reaches the face, not the ring', doc.elementFromPoint(faceAt.x, faceAt.y) === canvas,
+    doc.elementFromPoint(faceAt.x, faceAt.y)?.className);
+  const before = heard.length;
+  await tap(canvas, { win, at: faceAt });
+  check('... the face is hit (it flinches)', await until(() => heard.slice(before).some(([t]) => t === 'touch:kick' || t === 'impact:hit'), 1500));
+  check('... and the ring stays open', ring.classList.contains('open') && called('fold') === 0);
+
+  section('Mood');
+  await tap(disc('mood'), { win });
+  await wait(100);
+  check('Mood: the discs are the moods, Back at the bottom',
+    discs().map((b) => b.dataset.id).join() === 'neutral,joy,surprise,sadness,back,anger,fear,disgust'
+    && centre(disc('back')).y > c.y && Math.abs(centre(disc('back')).x - c.x) < 2, discs().map((b) => b.dataset.id).join());
+  await tap(disc('surprise'), { win });
+  check('a mood: the face takes it', last('expression:set')?.name === 'surprise' && last('expression:set')?.intensity === 1);
+  check('... its disc is lit, the others not', disc('surprise').classList.contains('on') && !disc('joy').classList.contains('on'));
+  await tap(disc('back'), { win });
+  check('Back: the six discs again', discs().length === 6 && !!disc('full'));
+  win.singerFloat('small');
+  win.singerFloat('menu');
+  await wait(100);
+  check('a mood picked stays when the ring opens again (no smile over it)', last('expression:set')?.name === 'surprise');
+
+  section('where to go');
+  calls.length = 0;
+  await tap(disc('full'), { win });
+  check('Full: the singer full screen again', called('unfold') === 1);
+  await tap(disc('small'), { win });
+  check('Small: the singer closes, the plain floater comes back', called('close') === 1);
+  await tap(disc('close'), { win, hold: 400 });
+  check('Close tapped or held short: nothing', called('quit') === 0);
+  await tap(disc('close'), { win, hold: 1250 });
+  check('Close held 1 s: the app ends', called('quit') === 1);
+
+  section('Mic');
+  await tap(disc('mic'), { win });
+  check('Mic: sing with the mic', last('lipsync:mic')?.on === true);
+  core.events.emit('lipsync:status', { state: 'listening', source: 'mic' });
+  check('... lit while it listens', disc('mic').classList.contains('on'));
+  await tap(disc('mic'), { win });
+  check('... a tap again stops it', last('lipsync:mic')?.on === false);
+  core.events.emit('lipsync:status', { state: 'stopped' });
+  check('... and it goes dark', !disc('mic').classList.contains('on'));
+
+  section('the song card');
+  const card = doc.querySelector('.pt-float-card');
+  const cr = card.getBoundingClientRect();
+  check('under the ring, inside the window', cr.top >= W - 4 && cr.bottom <= H && cr.left >= 0 && cr.right <= W, JSON.stringify(cr));
+  check('... a brand panel (big corners)', getComputedStyle(card).borderRadius === '24px');
+  check('no song yet: it says Play starts one', /No song yet/.test(card.textContent));
+  const btn = (id) => card.querySelector(`[data-id="${id}"]`);
+  await tap(btn('play'), { win });
+  check('Play: the first built-in song', await until(() => audio.getAttribute('src') === SAMPLES[0].file, 2000) && card.querySelector('.t').textContent === SAMPLES[0].title,
+    `${audio.getAttribute('src')} "${card.querySelector('.t').textContent}"`);
+  // Whether a page may play sound without a real finger is the browser's
+  // call: the card follows the song's own play and pause.
+  Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+  audio.dispatchEvent(new Event('play'));
+  check('while it plays: Pause', btn('play').getAttribute('aria-label') === 'Pause');
+  delete audio.paused;
+  audio.pause();
+  audio.dispatchEvent(new Event('pause'));
+  check('paused: Play', btn('play').getAttribute('aria-label') === 'Play');
+  await tap(btn('next'), { win });
+  check('Next: the next built-in song', audio.getAttribute('src') === SAMPLES[1 % SAMPLES.length].file && card.querySelector('.t').textContent === SAMPLES[1 % SAMPLES.length].title,
+    `${audio.getAttribute('src')} "${card.querySelector('.t').textContent}"`);
+  await tap(btn('back'), { win });
+  check('Back at its start: the song before', audio.getAttribute('src') === SAMPLES[0].file);
+  audio.pause();
+  if (await until(() => Number.isFinite(audio.duration) && audio.duration > 0, 8000)) {
+    const prog = card.querySelector('.prog');
+    const pr = prog.getBoundingClientRect();
+    await tap(prog, { win, at: { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 } });
+    check('a tap on the dots jumps there (half way)', Math.abs(audio.currentTime / audio.duration - 0.5) < 0.05, `${audio.currentTime} of ${audio.duration}`);
+    const lit = card.querySelectorAll('.prog i.p').length;
+    check('... the dots up to there are lit', lit >= 15 && lit <= 19, lit);
+    check('... the time shows', /\d:\d\d \/ \d:\d\d/.test(card.querySelector('.a').textContent), card.querySelector('.a').textContent);
+    const song = audio.getAttribute('src');
+    await tap(btn('back'), { win });
+    check('Back in the middle: the same song from its start', audio.getAttribute('src') === song && audio.currentTime < 1);
+  } else check('the song loads (its length)', false, 'no length after 8 s');
+  audio.pause();
+
+  section('Music');
+  calls.length = 0;
+  await tap(disc('music'), { win });
+  check('Music: full screen on the Library', called('unfold') === 1 && await until(() => doc.querySelector('.lib'), 2000));
+
+  section('closing');
+  win.singerFloat('full');
+  await wait(100);
+  check('full screen: no ring, no halo', !ring.classList.contains('open') && getComputedStyle(halo).display === 'none');
+} catch (err) {
+  check(`no error: ${err.message}`, false, err.stack?.split('\n')[1]);
+} finally {
+  try { frame?.contentDocument?.getElementById('audio')?.pause(); } catch { /* gone */ }
+  frame?.remove();
+  restore();
+  t.done();
+}
+</script>
