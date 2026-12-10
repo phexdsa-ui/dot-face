@@ -25,4 +25,13 @@ public class UpdaterTest {
     @Test public void theMessageIsJsonForThePage() {
         assertEquals("{\"latest\":10072,\"mine\":10070}", Updater.message(10072, 10070));
     }
+
+    @Test public void setupShowsTheBuildWithoutTheOffset() {
+        assertEquals(156L, Updater.build(10156));
+        assertEquals("Build 156", Updater.buildLine(10156, -1));
+        assertEquals("Build 156 · the newest", Updater.buildLine(10156, 10156));
+        assertEquals("Build 154 · build 156 is out, tap to update", Updater.buildLine(10154, 10156));
+        assertEquals("an older release on GitHub is no news", "Build 156 · the newest", Updater.buildLine(10156, 10154));
+        assertEquals("Build unknown", Updater.buildLine(-1, 10156));
+    }
 }
