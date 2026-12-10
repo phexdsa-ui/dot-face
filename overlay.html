@@ -80,6 +80,7 @@
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsReadAccounts(), toolsGames(), gameMode(on), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
+                  Android.recipes(pkg), recipeRun(pkg, id), recipeTeach(pkg, label, google, name), recipeDelete(pkg, id) (game mode's taught accounts),
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
                   discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
                   Android.gameTexts(game), gameSay(text, enter), gameSayIn(game, text, enter), gameTeach(game, label), gameTaught(game) (game mode › Say)
@@ -174,6 +175,7 @@
   #qlist .qrow b { flex: none; width: 30px; font-size: 20px; font-weight: normal; text-align: center; }
   #qlist .qrow span { overflow: hidden; text-overflow: ellipsis; }
   #qlist .qrow img.ic { width: 26px; height: 26px; border-radius: 6px; vertical-align: middle; }
+  #qlist .qrow img.av { width: 34px; height: 34px; border-radius: 50%; margin: -4px 0; }
   #qlist .qrow .acc { display: inline-block; width: 26px; height: 26px; border-radius: 50%;
                       font: bold 14px/26px system-ui, sans-serif; color: #fff; font-style: normal; }
   #qlist .qrow.lit { border-color: #fff; background: rgba(60, 110, 200, 0.88); }
@@ -956,6 +958,9 @@ quick = createQuick({
       { icon: () => (g?.icon ? `<img class="ic" src="${g.icon}" alt="">` : '🎮'), label: () => `Game: ${gameShort(tools.game?.label).replace(/[&<>"]/g, '')}`,
         ring: 'toolGames', act: () => tools.loadGames() },
       { icon: '✏️', label: 'Which accounts', ring: 'toolPickAccounts' },
+      // Taught accounts (recipes): Facebook slots, in-game taps after Play Games, avatars.
+      ...(tools.canTeach() ? [{ icon: '➕', label: 'Teach account', ring: 'recipeNew' }] : []),
+      ...(tools.hasRecipes() ? [{ icon: '🗑️', label: 'Forget account', ring: 'recipeForget' }] : []),
       { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
       { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); say('Game mode off'); } },
     ];

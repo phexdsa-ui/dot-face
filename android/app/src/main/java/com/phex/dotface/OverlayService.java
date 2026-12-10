@@ -1067,6 +1067,19 @@ public class OverlayService extends Service {
         @JavascriptInterface public void toolsSetup() { tools.setup(); }
         @JavascriptInterface public void toolsPeek() { tools.peek(); }
         @JavascriptInterface public void toolsReadAccounts() { tools.readAccountsNow(); }
+        // Game mode › Switch: account recipes (GameTools, RecipeTeach).
+        @JavascriptInterface public String recipes(String pkg) { return tools.recipes(pkg == null ? "" : pkg); }
+        @JavascriptInterface public void recipeRun(String pkg, String id) {
+            main.post(() -> { closeMenu(); tools.runRecipe(pkg == null ? "" : pkg, id == null ? "" : id); });
+        }
+        @JavascriptInterface public void recipeDelete(String pkg, String id) { tools.deleteRecipe(pkg == null ? "" : pkg, id == null ? "" : id); }
+        @JavascriptInterface public void recipeTeach(String pkg, String label, String google, String name) {
+            main.post(() -> {
+                closeMenu();
+                main.postDelayed(() -> RecipeTeach.show(OverlayService.this, tools, pkg == null ? "" : pkg,
+                        label == null ? "the game" : label, google == null ? "" : google, name == null ? "" : name), 450);
+            });
+        }
         // Game mode on or off (src/app/tools.js): a short tap opens the quick list then.
         @JavascriptInterface public void gameMode(boolean on) { main.post(() -> {
             quickMode = on;

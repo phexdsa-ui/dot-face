@@ -88,6 +88,21 @@ public class UiScreenTest {
         assertEquals("a cut-off dump is no screen", "", UiScreen.xmlOf(cut));
     }
 
+    /** Phex: the list flung past IGLegion0002, it never showed. A swipe must be slow and under one page. */
+    @Test public void swipeIsSlowAndShorterThanThePage() {
+        int[] list = { 300, 190, 2030, 1080 };
+        String down = UiScreen.swipe(list, true), up = UiScreen.swipe(list, false);
+        String[] d = down.split(" "), u = up.split(" ");
+        assertEquals("input", d[0]);
+        assertEquals("swipe", d[1]);
+        int y1 = Integer.parseInt(d[3]), y2 = Integer.parseInt(d[5]), ms = Integer.parseInt(d[6]);
+        assertTrue("down drags upwards", y1 > y2);
+        assertTrue("moves at most half the list", y1 - y2 <= (list[3] - list[1]) / 2);
+        assertTrue("slow, no fling", ms >= 800);
+        assertTrue("both inside the list", y2 > list[1] && y1 < list[3]);
+        assertTrue("up drags downwards", Integer.parseInt(u[3]) < Integer.parseInt(u[5]));
+    }
+
     @Test public void attributesAndBounds() {
         String n = node("p.q", "hi &amp; bye", "[1,2][3,4]", true);
         assertEquals("hi &amp; bye", UiScreen.attr(n, "text"));

@@ -96,7 +96,7 @@ final class GameTools {
         this.page = page;
         this.prefs = new Prefs(ctx);
         args = new Shizuku.UserServiceArgs(new ComponentName(ctx.getPackageName(), ShellService.class.getName()))
-                .daemon(false).processNameSuffix("shell").debuggable(false).version(1);
+                .daemon(false).processNameSuffix("shell").debuggable(false).version(2); // 2: grey + crop (account recipes)
         Shizuku.addRequestPermissionResultListener(permitted);
         Shizuku.addBinderReceivedListenerSticky(arrived);
         Shizuku.addBinderDeadListener(died);
@@ -283,7 +283,9 @@ final class GameTools {
                 }
                 prefs.lastAccount(account);
                 status("starting", "Starting " + name + ", then picking the account");
-                watcher.execute(() -> pick(id, pkg, account));
+                watcher.execute(() -> {
+                    if (pick(id, pkg, account, true)) prefs.activeRecipe(pkg, ""); // a plain Google switch
+                });
             } catch (Exception e) {
                 fail(e);
             }
@@ -324,12 +326,14 @@ final class GameTools {
      * Waits for Play Games' account list (read with uiautomator, as ADB can),
      * scrolls it until the account shows, and taps it. Gives up after 60 s (the game may first need its own sign-in button).
      */
-    private void pick(int id, String game, String account) {
+    private boolean pick(int id, String game, String account, boolean report) {
         Pattern mine = UiScreen.accountPattern(account);
         long start = System.currentTimeMillis();
         int swipes = 0, reads = 0, opens = 0, picks = 0;
         boolean sawList = false;
-        String last = "", seen = "";
+        String last = "", before = "", seen = "";
+        boolean settling = false;
+        int settles = 0;
         try {
             while (id == watchId && System.currentTimeMillis() - start < 60_000) {
                 String xml = readScreen();
@@ -341,6 +345,15 @@ final class GameTools {
                 boolean picker = s.picker;
                 int emails = s.emails;
                 sawList |= picker;
+                // After a swipe, act only once the list stands still: a read
+                // taken while it still moves shows rows where they no longer
+                // are (Phex: it scrolled past IGLegion0002).
+                if (settling && !xml.equals(last) && settles++ < 6) {
+                    last = xml;
+                    Thread.sleep(150);
+                    continue;
+                }
+                settling = false;
                 // A dropdown (Phex's sign-in screen): one e-mail shown, the others
                 // behind it. Tap it to open the list; with several shown it is the
                 // list itself, and tapping one would pick the wrong account.
@@ -353,33 +366,32 @@ final class GameTools {
                 // The account shows as the chosen one (alone): sign in with Continue.
                 if (hit != null && emails <= 1 && go != null) {
                     run("input tap " + UiScreen.middle(go));
-                    status("done", "");
-                    return;
+                    return picked(game, account, report);
                 }
                 if (hit != null) {
                     // In the open list: pick it, then look again for Continue.
                     run("input tap " + UiScreen.middle(hit));
-                    if (++picks >= 3 || emails <= 1) { status("done", ""); return; } // no Continue on this screen
+                    if (++picks >= 3 || emails <= 1) return picked(game, account, report); // no Continue on this screen
                     Thread.sleep(600);
                     continue;
                 }
                 if (picker && list != null) {
                     // The account is further down: scroll down; once the list stops
                     // moving (its end), scroll back up. Give up after both ways.
-                    if (swipes < 12 && xml.equals(last)) swipes = 12;
+                    if (swipes < 12 && xml.equals(before)) swipes = 12;
                     if (swipes >= 24) break;
-                    int x = (list[0] + list[2]) / 2, h = list[3] - list[1];
-                    int top = list[1] + h / 5, bottom = list[3] - h / 5;
-                    run(swipes < 12 ? "input swipe " + x + " " + bottom + " " + x + " " + top + " 250"
-                            : "input swipe " + x + " " + top + " " + x + " " + bottom + " 250");
+                    run(UiScreen.swipe(list, swipes < 12));
                     swipes++;
+                    before = xml;
                     last = xml;
+                    settling = true;
+                    settles = 0;
                     Thread.sleep(250);
                     continue;
                 }
                 Thread.sleep(100); // reading the screen takes its own time
             }
-            if (id != watchId) return;
+            if (id != watchId) return false;
             // Why, so it can be fixed: the screen as read last goes to Downloads.
             if (seen.isEmpty()) seen = lastRaw;
             run("cat > /sdcard/Download/pointella-ui.txt <<'POINTELLA_EOF'\n" + seen.replace("POINTELLA_EOF", "") + "\nPOINTELLA_EOF");
@@ -394,6 +406,14 @@ final class GameTools {
         } catch (Exception e) {
             fail(e);
         }
+        return false;
+    }
+
+    /** The account is picked: it is the game's Google account now. */
+    private boolean picked(String game, String account, boolean report) {
+        prefs.activeGoogle(game, account);
+        if (report) status("done", "");
+        return true;
     }
 
     private volatile boolean ttyDump = true; // false once this phone refused `uiautomator dump /dev/tty`
@@ -635,6 +655,179 @@ final class GameTools {
                 main.post(done);
             }
         });
+    }
+
+    // ---------- account recipes (game mode › Switch) ----------
+    //
+    // A game's account button can be a recipe (Phex 2026-12-10): a Google
+    // account to pick in Play Games (restart only when it is not the active
+    // one) and/or taught taps after it, each waiting for its picture on
+    // screen (ScreenMatch): at its spot, or found anywhere (accounts that
+    // swap places). A Facebook slot is taps only. Kept in Prefs
+    // recipes.<pkg> as JSON: [{id, name, google, avatar, steps: [{x, y,
+    // find, size, scale, patch (base64 grey)}]}].
+
+    static final int SCALE = 4;      // the grey screen: 1/4 of the screen's size
+    static final int PATCH = 24;     // a step's picture: 24 x 24 grey pixels (96 screen pixels)
+    private static final long STEP_WAIT_MS = 30_000;
+
+    /** The game's recipes for the page: {active, list: [{id, name, google, avatar, steps}]} (no pictures). */
+    String recipes(String pkg) {
+        try {
+            JSONArray all = recipeList(pkg), out = new JSONArray();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject r = all.getJSONObject(i);
+                out.put(new JSONObject().put("id", r.optString("id")).put("name", r.optString("name"))
+                        .put("google", r.optString("google")).put("avatar", r.optString("avatar"))
+                        .put("steps", r.optJSONArray("steps") == null ? 0 : r.getJSONArray("steps").length()));
+            }
+            return new JSONObject().put("active", prefs.activeRecipe(pkg)).put("activeGoogle", prefs.activeGoogle(pkg))
+                    .put("list", out).toString();
+        } catch (JSONException e) {
+            return "{\"list\":[]}";
+        }
+    }
+
+    private JSONArray recipeList(String pkg) {
+        try { return new JSONArray(prefs.recipes(pkg).isEmpty() ? "[]" : prefs.recipes(pkg)); }
+        catch (JSONException e) { return new JSONArray(); }
+    }
+
+    /** Adds or replaces a recipe (same id); the page hears {type: 'recipes', pkg}. */
+    void saveRecipe(String pkg, JSONObject recipe) {
+        JSONArray all = recipeList(pkg), out = new JSONArray();
+        String id = recipe.optString("id");
+        boolean put = false;
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject r = all.optJSONObject(i);
+            if (r == null) continue;
+            if (r.optString("id").equals(id)) { out.put(recipe); put = true; } else out.put(r);
+        }
+        if (!put) out.put(recipe);
+        prefs.recipes(pkg, out.toString());
+        recipesChanged(pkg);
+    }
+
+    void deleteRecipe(String pkg, String id) {
+        JSONArray all = recipeList(pkg), out = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject r = all.optJSONObject(i);
+            if (r != null && !r.optString("id").equals(id)) out.put(r);
+        }
+        prefs.recipes(pkg, out.toString());
+        if (prefs.activeRecipe(pkg).equals(id)) prefs.activeRecipe(pkg, "");
+        recipesChanged(pkg);
+    }
+
+    private void recipesChanged(String pkg) {
+        try { page.send(new JSONObject().put("type", "recipes").put("pkg", pkg).toString()); }
+        catch (JSONException ignored) { }
+    }
+
+    /** The grey screen now, or null (Shizuku not ready, screencap refused). */
+    private ScreenMatch.Grey grey() throws Exception {
+        return ScreenMatch.parse(shell().grey(SCALE), SCALE);
+    }
+
+    /** Teaching: the picture around a tap (base64), or "" if the screen could not be read. done gets it on the main thread. */
+    void grabPatch(int x, int y, java.util.function.Consumer<String> done) {
+        work.execute(() -> {
+            String out = "";
+            try {
+                ScreenMatch.Grey g = grey();
+                if (g != null) out = Base64.encodeToString(ScreenMatch.patch(g, x, y, PATCH), Base64.NO_WRAP);
+            } catch (Exception e) {
+                Log.w(TAG, "grab patch", e);
+            }
+            String r = out;
+            main.post(() -> done.accept(r));
+        });
+    }
+
+    /** Teaching: an avatar, the colour square of side px round a point, as a data: URL ("" if not). */
+    void grabAvatar(int x, int y, int side, java.util.function.Consumer<String> done) {
+        work.execute(() -> {
+            String out = "";
+            try {
+                byte[] png = shell().crop(x - side / 2, y - side / 2, side, side, 96);
+                if (png != null && png.length > 0) out = "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP);
+            } catch (Exception e) {
+                Log.w(TAG, "grab avatar", e);
+            }
+            String r = out;
+            main.post(() -> done.accept(r));
+        });
+    }
+
+    /** Switches the game to a recipe: Google pick only if that account is not the active one, then the taught steps. */
+    void runRecipe(String pkg, String rid) {
+        int id = ++watchId;
+        watcher.execute(() -> {
+            try {
+                JSONObject recipe = null;
+                JSONArray all = recipeList(pkg);
+                for (int i = 0; i < all.length(); i++) if (all.getJSONObject(i).optString("id").equals(rid)) recipe = all.getJSONObject(i);
+                if (recipe == null) throw new IllegalArgumentException("That account is gone: teach it again");
+                String google = recipe.optString("google");
+                String name = recipe.optString("name", "the account");
+                if (ScreenMatch.needsRestart(google, prefs.activeGoogle(pkg))) {
+                    status("stopping", "");
+                    run("am force-stop " + pkg);
+                    Thread.sleep(150);
+                    if (id != watchId) return;
+                    launch(pkg);
+                    prefs.lastAccount(google);
+                    status("starting", "Starting " + label(pkg) + ", then " + name);
+                    if (!pick(id, pkg, google, false)) return; // it said why
+                } else {
+                    status("starting", "Switching to " + name);
+                }
+                JSONArray steps = recipe.optJSONArray("steps");
+                int n = steps == null ? 0 : steps.length();
+                for (int i = 0; i < n; i++) {
+                    if (id != watchId) return;
+                    if (!step(id, i + 1, n, steps.getJSONObject(i))) return;
+                }
+                prefs.activeRecipe(pkg, rid);
+                if (!google.isEmpty()) prefs.activeGoogle(pkg, google);
+                status("done", name);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                fail(e);
+            }
+        });
+    }
+
+    /** One taught step: wait for its picture, then tap (where it is now, for a find step). */
+    private boolean step(int id, int k, int n, JSONObject s) throws Exception {
+        byte[] patch = Base64.decode(s.optString("patch"), Base64.NO_WRAP);
+        int size = s.optInt("size", PATCH), x = s.optInt("x"), y = s.optInt("y");
+        boolean find = s.optBoolean("find");
+        if (patch.length != size * size) { // taught without a picture (screen not readable then): tap after a pause
+            Thread.sleep(1500);
+            run(ChatSay.passCommand(x, y));
+            return true;
+        }
+        long start = System.currentTimeMillis();
+        status("step", "Step " + k + "/" + n + ": waiting for its screen");
+        while (id == watchId && System.currentTimeMillis() - start < STEP_WAIT_MS) {
+            ScreenMatch.Grey g = grey();
+            if (g != null) {
+                if (find) {
+                    ScreenMatch.Found f = ScreenMatch.find(g, patch, size);
+                    if (f.alike()) { status("error", "Step " + k + ": two places look the same. Tap it yourself"); return false; }
+                    if (f.same()) { run(ChatSay.passCommand(f.x, f.y)); Thread.sleep(700); return true; }
+                } else if (ScreenMatch.at(g, patch, size, x, y) <= ScreenMatch.SAME) {
+                    run(ChatSay.passCommand(x, y));
+                    Thread.sleep(700);
+                    return true;
+                }
+            }
+            Thread.sleep(400);
+        }
+        if (id == watchId) status("error", "Step " + k + "/" + n + ": its screen did not come in 30 s. Do the rest yourself");
+        return false;
     }
 
     private static int[][] points(JSONArray a) throws JSONException {

@@ -32,8 +32,8 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'tests/test-gamemode.html', title: 'Game mode', group: 'core', about: 'Game mode\'s quick list with a fake app: the face stays put, rows beside it, taps cycle Switch, Say, Discord, More with colour and circle; auto game mode on and off (not during a switch); taught accounts with avatars, Teach and Forget', limit: 200000 },
   { file: 'tests/test-update.html', title: 'Update bubble', group: 'core', about: 'A newer build: the floater says so in a speech bubble; a tap updates (fake app), × skips that build, the menu holds it back', limit: 40000 },
-  { file: 'tests/test-gamemode.html', title: 'Game mode', group: 'core', about: 'Game mode\'s quick list with a fake app: the face stays put, rows beside it, taps cycle Switch, Say, Discord, More with colour and circle; auto game mode on and off (not during a switch)', limit: 150000 },
   { file: 'tests/test-switcher.html', title: 'Game switcher', group: 'core', about: 'The floater\'s Switcher with a fake app: accounts and game list read once (Read again), no reads on menu open with a game picked, account pages, long press, slide off, kept game; Setup\'s feature switches', limit: 150000 },
   { file: 'tests/test-sculpt.html', title: 'Sculpt editing', group: 'plugins', about: 'Dot sculpt: ↶ undo one step at a time, group select (neighbours follow softly), the dark surface grows with a point pulled out', limit: 60000 },
   { file: 'tests/test-pool.html', title: 'Pool', group: 'plugins', about: 'Pool turning with the phone: rack along the long side, a turn keeps every ball in place, back and forth; the two players\' turn tag and name; no power bar', limit: 40000 },
