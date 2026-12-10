@@ -32,6 +32,8 @@ switch is"). When the app talks, it says it plainly ("Recipe saved"). Keep
 sentences short. Buttons start with a verb ("Save recipe", "Not now") and
 use sentence case. Use one emoji per thing, as its icon, never as
 decoration in a sentence. The only name in the app is Pointella.
+Samples, mock-ups, previews and screenshots never name other companies'
+games, apps or brands: write "this game" or "the helper app" instead.
 
 ## Colour
 
