@@ -1,0 +1,145 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella game mode spot test</title>
+<!--
+  Game mode's spot (Phex): the face has a fixed place and size in game mode;
+  a drag or a flick moves it for a moment and it glides back, a hold picks
+  it up and letting go locks in a new spot. The app moves the window and
+  tells the page (dotface.spotLook / spotLift / spotLock); here the test
+  calls them as the app would. Checks: src/app/spot.js (random colours, the
+  look towards the spot), the floater's face looking back to its spot and
+  letting go of it, lifted (surprised, shimmering), locked in (squeeze, nod),
+  a palette on the dot field, and ghost.html, the see-through marker at the
+  spot (random colours each time it shows, nothing to touch). The window
+  moves, sizes, the hold and the marker's window are the phone's.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+import { randomPalette, lookTowards } from '../src/app/spot.js';
+import { createConfig } from '../src/config.js';
+import { createCore } from '../src/core/core.js';
+import { PARAMS } from '../src/face/params.js';
+import { createRig } from '../src/face/rig.js';
+import { createField } from '../src/dots/field.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+const added = [];
+
+try {
+  section('colours and the look (src/app/spot.js)');
+  let seed = 0.37;
+  const rnd = () => (seed = (seed * 9301 + 0.49297) % 1);
+  const a = randomPalette(rnd), b = randomPalette(rnd);
+  check('four colours', a.length === 4);
+  check('each colour is r, g, b in 0..1', a.every((c) => c.length === 3 && c.every((v) => v >= 0 && v <= 1)));
+  const hue = ([r, g, bl]) => { const mx = Math.max(r, g, bl), mn = Math.min(r, g, bl); const d = mx - mn;
+    const h = mx === r ? ((g - bl) / d) % 6 : mx === g ? (bl - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; };
+  const hues = a.map(hue).sort((x, y) => x - y);
+  check('colours are far apart (multi colour, not one tint)', hues.every((h, i) => i === 0 || h - hues[i - 1] > 50), hues.map(Math.round).join(','));
+  check('bright, not dark', a.every((c) => Math.max(...c) > 0.7));
+  check('another call, other colours (random each time)', JSON.stringify(a) !== JSON.stringify(b));
+  const right = lookTowards(120, 0), up = lookTowards(0, -50), none = lookTowards(0, 0);
+  check('spot to the right: head and eyes turn right', right.yaw > 0.3 && right.gazeX === 1, JSON.stringify(right));
+  check('spot above: the eyes look up', up.gazeY > 0 && up.pitch < 0, JSON.stringify(up));
+  check('length does not matter, only the way', Math.abs(lookTowards(10, 0).yaw - lookTowards(900, 0).yaw) < 1e-9);
+  check('no way (back on the spot): no turn', none.yaw === 0 && none.pitch === 0 && none.gazeX === 0 && none.gazeY === 0);
+
+  section('a palette on the dot field');
+  const config = createConfig({ seed: 5, dots: { count: 3000 } });
+  const core = createCore({ config, schema: PARAMS });
+  const rig = createRig();
+  const field = createField({ config, rig, rng: core.rng.fork('dots') });
+  for (let i = 0; i < 40; i++) field.step(1 / 30, core.layers.values);
+  const live = [];
+  for (let i = 0; i < field.capacity && live.length < 400; i++) if (field.state[i] !== field.STATE.UNBORN) live.push(i);
+  const colourOf = (i) => [0, 1, 2].map((k) => field.color[i * 3 + k]);
+  check('dots were born', live.length > 100, live.length);
+  const blue = colourOf(live[0]).join(',');
+  const pal = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  field.setPalette(pal);
+  const seen = new Set(live.map((i) => colourOf(i).join(',')));
+  check('with a palette every dot takes one of its colours', [...seen].every((c) => ['255,0,0', '0,255,0', '0,0,255'].includes(c)), [...seen].join(' '));
+  check('all of them are used (multi colour)', seen.size === 3, seen.size);
+  field.setPalette(null);
+  check('null: back to the scheme', live.every((i) => colourOf(i).join(',') === blue));
+
+  section('the floater: looking back to its spot');
+  const frame = await openOverlay({ query: '?idle=0&dots=4000', parent: holder, width: 200, height: 250 });
+  added.push(frame);
+  const face = frame.contentWindow.dotface;
+  const cv = frame.contentDocument.getElementById('c');
+  check('the page offers spotLook, spotLift, spotLock', ['spotLook', 'spotLift', 'spotLock'].every((k) => typeof face[k] === 'function'));
+  face.spotLook(150, 30);
+  await wait(500);
+  let s = face.spot();
+  check('dragged off: it turns to the spot (to its right)', s.goal === 1 && s.weight > 0.8 && s.aim.yaw > 0, JSON.stringify(s));
+  face.spotLook(-150, 30);
+  await wait(300);
+  check('the spot on the other side now: it turns the other way', face.spot().aim.yaw < 0);
+  face.spotLook(0, 0);
+  await wait(700);
+  s = face.spot();
+  check('back on its spot: the turn lets go', s.goal === 0 && s.weight < 0.1, JSON.stringify(s));
+
+  section('held: lifted; let go: locked in');
+  face.spotLift(true);
+  await wait(300);
+  s = face.spot();
+  check('held: lifted, the dots shimmer', s.lifted && cv.classList.contains('lifted'));
+  check('held: no look back (it goes where it is put)', s.goal === 0);
+  face.spotLook(100, 0); // a drag while held does not ask it to look back: the app does not send it, and if it did:
+  check('lifted stays lifted', face.spot().lifted);
+  face.spotLook(0, 0);
+  face.spotLock();
+  s = face.spot();
+  check('let go: not lifted any more, shimmer off', !s.lifted && !cv.classList.contains('lifted'));
+  check('let go: it nods', s.nod > 0);
+  await wait(250);
+  check('the nod moves the head (the layer is on)', face.spot().weight > 0.5, face.spot().weight);
+  await wait(900);
+  s = face.spot();
+  check('then calm again', s.nod === 0 && s.weight < 0.2, JSON.stringify(s));
+  face.spotLift(true);
+  face.spotLift(false);
+  check('a hold given up (cancel): shimmer off', !face.spot().lifted && !cv.classList.contains('lifted'));
+  check('no errors in the floater', frameErrors(frame).length === 0, frameErrors(frame).join(' | '));
+
+  section('the marker at the spot (ghost.html)');
+  const ghost = document.createElement('iframe');
+  Object.assign(ghost.style, { width: '120px', height: '150px', border: '1px solid #345', background: '#123' });
+  ghost.src = new URL('../ghost.html?dots=2000', import.meta.url).href;
+  holder.append(ghost);
+  added.push(ghost);
+  await until(() => ghost.contentWindow?.dotface && ghost.contentDocument.readyState === 'complete', 15000);
+  await wait(500);
+  const gw = ghost.contentWindow;
+  const p1 = gw.dotface.palette();
+  check('it has a few colours', Array.isArray(p1) && p1.length === 4);
+  gw.dotface.show();
+  const p2 = gw.dotface.palette();
+  check('shown again: new colours', JSON.stringify(p1) !== JSON.stringify(p2));
+  check('no dark patch behind it', getComputedStyle(gw.document.body).backgroundColor === 'rgba(0, 0, 0, 0)');
+  check('nothing to touch: touches go through', getComputedStyle(gw.document.body).pointerEvents === 'none');
+  const gc = gw.document.querySelector('canvas');
+  check('it draws a face (the canvas has size)', gc.width > 0 && gc.height > 0);
+  check('no errors in the marker', frameErrors(ghost).length === 0, frameErrors(ghost).join(' | '));
+} catch (e) {
+  check('the test ran to the end', false, e?.stack ?? String(e));
+} finally {
+  for (const el of added) el.remove();
+  restore();
+  t.done();
+}
+</script>

@@ -71,6 +71,7 @@
                   dotface.singerDone()           back from the singer (Singer in the menu): the floater shows again
                   dotface.tools(message)         Tools: Shizuku's state, the app under the floater, steps (src/app/tools.js)
                   dotface.quick(open, geo)       game mode, a short tap: the window widened beside the face; geo = the face's place in it (src/app/quick.js)
+                  dotface.spotLook(dx, dy)       game mode, dragged off its spot: look back to it (0, 0 = back); spotLift(on) held, spotLock() let go: new spot (src/app/spot.js)
                   dotface.discord(message)       Discord: its notifications changed ({state, peek}), a quick post went out ({posted})
                   dotface.update({latest, mine}) a check of the "app" release (versionCodes): newer = a speech bubble, tap it to update (src/app/update-notice.js)
     page -> app   Android.closeMenu(), Android.openSettings(), Android.quit(), Android.camera(), Android.mic(), Android.toast(text),
@@ -97,6 +98,9 @@
   html.menu #face { left: 50%; top: 50%; width: var(--fw); height: calc(var(--fw) * 1.25);
                     transform: translate(-50%, -50%); }
   canvas#c { width: 100%; height: 100%; display: block; }
+  /* Game mode, held to move its spot: the dots shimmer. */
+  canvas#c.lifted { animation: lifted 0.5s ease-in-out infinite alternate; }
+  @keyframes lifted { from { filter: brightness(1.1) saturate(1.2); } to { filter: brightness(1.6) saturate(1.6); } }
   #menu { position: fixed; inset: 0; pointer-events: none; }
   /* The halo: a dark see-through disc behind the rings, with drifting dots. */
   #halo { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none;
@@ -227,6 +231,7 @@ import { createTools } from './src/app/tools.js';
 import { createDiscord } from './src/app/discord.js';
 import { createQuick } from './src/app/quick.js';
 import { createUpdateNotice } from './src/app/update-notice.js';
+import { createSpot } from './src/app/spot.js';
 import { createMonitor } from './ui/perf-hud.js';
 
 const q = new URLSearchParams(location.search);
@@ -318,6 +323,9 @@ function keepMine(params) {
   return !!mine;
 }
 if (mine) keepMine(mine);
+
+// Game mode's spot (src/app/spot.js): a drag looks back to it, a hold lifts, letting go locks in.
+const spot = createSpot({ core, dots, canvas, setFace });
 
 // ---------- sleep ----------
 // Eyes shut, the head sinks, slow breathing, the dots dim. Fades in and out.
@@ -1321,6 +1329,11 @@ const dotface = {
     if (step === 'done') setFace('joy', 0.8, 2.5);
   },
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
+  // Game mode's spot (the app): dragged away (dx, dy to the spot; 0, 0 = back), held, locked in.
+  spotLook(dx, dy) { spot.look(Number(dx) || 0, Number(dy) || 0); },
+  spotLift(on) { if (state.sleeping) sleep(false); spot.lift(on); },
+  spotLock() { spot.lock(); },
+  spot: () => spot.state(), // tests
 };
 globalThis.dotface = dotface;
 

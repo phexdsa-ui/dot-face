@@ -26,4 +26,25 @@ final class QuickPlace {
         ny = Math.max(y + h - nh, Math.min(ny, y));
         return new int[] { nx, ny, nw, nh, right ? 1 : 0 };
     }
+
+    /** Game mode: the face's fixed size, the smallest the floater has (Phex). */
+    static final int GAME_WIDTH_DP = 90; // Prefs.MIN_WIDTH_DP (Prefs needs Android, this class must not)
+
+    /** Game mode: how long a flick may fly before the face heads home. */
+    static final long GAME_FLIGHT_MS = 900;
+    /** Game mode: how long the way home takes. */
+    static final long GAME_HOME_MS = 350;
+
+    /**
+     * Game mode's fixed place for a w x h face: the saved spot (savedX -1 =
+     * none yet), else where the face is now (cx, cy = its middle), kept on
+     * the sw x sh screen. Returns {x, y}.
+     */
+    static int[] home(int savedX, int savedY, int cx, int cy, int w, int h, int sw, int sh) {
+        int x = savedX >= 0 ? savedX : cx - w / 2;
+        int y = savedX >= 0 ? savedY : cy - h / 2;
+        x = Math.max(0, Math.min(x, sw - w));
+        y = Math.max(0, Math.min(y, sh - h));
+        return new int[] { x, y };
+    }
 }

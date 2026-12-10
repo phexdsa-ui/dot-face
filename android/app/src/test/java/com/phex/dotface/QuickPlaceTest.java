@@ -64,4 +64,33 @@ public class QuickPlaceTest {
         int[] r = QuickPlace.place(-50, -40, 300, 375, SW, SH, LIST, ROWS);
         faceStays(-50, -40, 300, 375, r);
     }
+
+    // ---- game mode's spot (Phex: fixed place and size, drag or flick comes back) ----
+
+    @Test public void theSpotIsWhereItWasLockedIn() {
+        int[] at = QuickPlace.home(400, 120, 2000, 900, 236, 295, SW, SH);
+        assertEquals(400, at[0]);
+        assertEquals(120, at[1]);
+    }
+
+    @Test public void noSpotYetItStaysWhereItIsCentredOnTheFace() {
+        int[] at = QuickPlace.home(-1, -1, 600, 500, 236, 295, SW, SH);
+        assertEquals(600 - 118, at[0]);
+        assertEquals(500 - 147, at[1]);
+    }
+
+    @Test public void theSpotStaysOnScreenAfterTheScreenTurns() {
+        int[] at = QuickPlace.home(2100, 900, 0, 0, 236, 295, 1080, 2316); // locked in landscape, now portrait
+        assertEquals(1080 - 236, at[0]);
+        assertEquals(900, at[1]);
+        int[] low = QuickPlace.home(-1, -1, 5, 5, 236, 295, SW, SH);
+        assertEquals(0, low[0]);
+        assertEquals(0, low[1]);
+    }
+
+    @Test public void gameModeIsSmallAndComesBackQuickly() {
+        assertEquals("the smallest size Setup allows", 90, QuickPlace.GAME_WIDTH_DP);
+        assertTrue("a flick flies under a second", QuickPlace.GAME_FLIGHT_MS > 0 && QuickPlace.GAME_FLIGHT_MS <= 1000);
+        assertTrue("the way back is quick", QuickPlace.GAME_HOME_MS > 0 && QuickPlace.GAME_HOME_MS <= 400);
+    }
 }

@@ -123,6 +123,11 @@ final class Prefs {
     int y() { return p.getInt("y", -1); }
     void place(int x, int y) { p.edit().putInt("x", x).putInt("y", y).apply(); }
 
+    /** Game mode's fixed place (pixels; -1 = none yet): where it was last put down in game mode. */
+    int gameX() { return p.getInt("gameX", -1); }
+    int gameY() { return p.getInt("gameY", -1); }
+    void gamePlace(int x, int y) { p.edit().putInt("gameX", x).putInt("gameY", y).apply(); }
+
     /**
      * The menu's feature sets (main ring groups) that can be switched off in
      * Setup: key (as overlay.html's main ring knows it) and name.
