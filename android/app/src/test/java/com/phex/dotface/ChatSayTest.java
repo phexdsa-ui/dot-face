@@ -38,4 +38,12 @@ public class ChatSayTest {
         assertFalse(ChatSay.plain("Grüße"));
         assertTrue(ChatSay.command("Grüße 👍", NONE, NONE, true).startsWith("input keyevent 279"));
     }
+
+    @Test public void aNotedTapIsPassedOnRounded() {
+        assertEquals("input tap 541 1200", ChatSay.passCommand(540.6f, 1199.5f));
+    }
+
+    @Test public void aTapOffTheTopLeftIsKeptOnScreen() {
+        assertEquals("input tap 0 0", ChatSay.passCommand(-3f, -0.6f));
+    }
 }

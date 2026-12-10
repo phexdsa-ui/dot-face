@@ -1122,7 +1122,7 @@ public class OverlayService extends Service {
         }
         /** Say › Taps: teach where the chat box opens and where Send is, for that game. */
         @JavascriptInterface public void gameTeach(String game, String label) {
-            main.post(() -> { closeMenu(); main.postDelayed(() -> ChatTeach.show(OverlayService.this, game == null ? "" : game, label == null ? "" : label), 400); });
+            main.post(() -> { closeMenu(); main.postDelayed(() -> ChatTeach.show(OverlayService.this, game == null ? "" : game, label == null ? "" : label, tools::tapThrough), 400); });
         }
         /** Has that game's chat been taught (Say › Taps)? */
         @JavascriptInterface public boolean gameTaught(String game) { return !new Prefs(OverlayService.this).chatTaps(game == null ? "" : game).isEmpty(); }

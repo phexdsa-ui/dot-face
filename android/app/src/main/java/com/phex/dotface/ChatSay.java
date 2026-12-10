@@ -28,5 +28,10 @@ final class ChatSay {
         return b.toString();
     }
 
+    /** Say › Taps: the shell command that passes a noted tap on to the game (ChatTeach). */
+    static String passCommand(float x, float y) {
+        return "input tap " + Math.max(0, Math.round(x)) + " " + Math.max(0, Math.round(y));
+    }
+
     static String quote(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 }

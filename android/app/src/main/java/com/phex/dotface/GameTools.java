@@ -612,6 +612,31 @@ final class GameTools {
         });
     }
 
+    /**
+     * Say › Taps: a tap noted by the teaching layer goes on to the game
+     * (ChatSay.passCommand). done runs on the main thread, also when it
+     * failed (the layer must take touches again).
+     */
+    void tapThrough(int x, int y, Runnable done) {
+        if (!"ready".equals(state())) {
+            toast("Shizuku is not ready: the tap was noted, but not passed to the game");
+            main.post(done);
+            return;
+        }
+        work.execute(() -> {
+            try {
+                Thread.sleep(60); // the layer lets touches through first
+                run(ChatSay.passCommand(x, y));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                Log.w(TAG, "tap through", e);
+            } finally {
+                main.post(done);
+            }
+        });
+    }
+
     private static int[][] points(JSONArray a) throws JSONException {
         if (a == null) return new int[0][];
         int[][] out = new int[a.length()][];
