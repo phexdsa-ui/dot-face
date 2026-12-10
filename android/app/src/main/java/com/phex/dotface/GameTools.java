@@ -708,7 +708,7 @@ final class GameTools {
         }
     }
 
-    private JSONArray recipeList(String pkg) {
+    JSONArray recipeList(String pkg) {
         try { return new JSONArray(prefs.recipes(pkg).isEmpty() ? "[]" : prefs.recipes(pkg)); }
         catch (JSONException e) { return new JSONArray(); }
     }
@@ -716,14 +716,26 @@ final class GameTools {
     /** Adds or replaces a recipe (same id); the page hears {type: 'recipes', pkg}. */
     void saveRecipe(String pkg, JSONObject recipe) {
         JSONArray all = recipeList(pkg), out = new JSONArray();
-        String id = recipe.optString("id");
-        boolean put = false;
+        String[] ids = new String[all.length()], names = new String[all.length()];
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject r = all.optJSONObject(i);
+            ids[i] = r == null ? "" : r.optString("id");
+            names[i] = r == null ? "" : r.optString("name");
+        }
+        // The same account taught again (same id, or the same name: Phex 2026-12-10
+        // got two "Evilz") replaces it in its place, keeping its picture if the new one has none.
+        int at = RecipeMerge.replaces(ids, names, recipe.optString("id"), recipe.optString("name"));
         for (int i = 0; i < all.length(); i++) {
             JSONObject r = all.optJSONObject(i);
             if (r == null) continue;
-            if (r.optString("id").equals(id)) { out.put(recipe); put = true; } else out.put(r);
+            if (i != at) { out.put(r); continue; }
+            try {
+                recipe.put("id", r.optString("id"));
+                if (recipe.optString("avatar").isEmpty()) recipe.put("avatar", r.optString("avatar"));
+            } catch (JSONException ignored) { }
+            out.put(recipe);
         }
-        if (!put) out.put(recipe);
+        if (at < 0) out.put(recipe);
         prefs.recipes(pkg, out.toString());
         recipesChanged(pkg);
     }
@@ -780,7 +792,10 @@ final class GameTools {
     }
 
     /** Switches the game to a recipe: Google pick only if that account is not the active one, then the taught steps. */
-    void runRecipe(String pkg, String rid) {
+    void runRecipe(String pkg, String rid) { runRecipe(pkg, rid, null); }
+
+    /** then (⏩ Add steps): called on the main thread with the recipe once all its steps ran. */
+    void runRecipe(String pkg, String rid, java.util.function.Consumer<JSONObject> then) {
         int id = ++watchId;
         watcher.execute(() -> {
             try {
@@ -811,6 +826,7 @@ final class GameTools {
                 prefs.activeRecipe(pkg, rid);
                 if (!google.isEmpty()) prefs.activeGoogle(pkg, google);
                 status("done", name);
+                if (then != null) { JSONObject done = recipe; main.post(() -> then.accept(done)); }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {

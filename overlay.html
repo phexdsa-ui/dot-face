@@ -992,6 +992,7 @@ quick = createQuick({
       { icon: '✏️', label: 'Which accounts', ring: 'toolPickAccounts' },
       // Taught accounts (recipes): Facebook slots, in-game taps after Play Games, avatars.
       ...(tools.canTeach() ? [{ icon: '➕', label: 'Teach account', ring: 'recipeNew' }] : []),
+      ...(tools.hasRecipes() && tools.canExtend() ? [{ icon: '⏩', label: 'Add steps', ring: 'recipeMore' }] : []),
       ...(tools.hasRecipes() ? [{ icon: '🗑️', label: 'Forget account', ring: 'recipeForget' }] : []),
       { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
       { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); say('Game mode off'); } },

@@ -84,6 +84,7 @@ function fakeApp(getFrame) {
     recipeActive: '',
     recipes: (...a) => { calls.push(['recipes', ...a]); return JSON.stringify({ active: app.recipeActive, list: app.recipeList }); },
     recipeRun: (...a) => { calls.push(['recipeRun', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    recipeExtend: (...a) => { calls.push(['recipeExtend', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
     recipeTeach: (...a) => { calls.push(['recipeTeach', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
     recipeDelete: (...a) => {
       calls.push(['recipeDelete', ...a]);
@@ -256,6 +257,15 @@ try {
   check('a Google account: taught with that account and its name', JSON.stringify(app.called('recipeTeach').at(-1)) === `["recipeTeach","${GAME.pkg}","Example","bob@gmail.com","bob"]`, JSON.stringify(app.called('recipeTeach').at(-1)));
   await until(() => !f.has('quick'), 1500);
 
+  await f.quick(RIGHT);
+  for (let i = 0; i < 3; i++) await f.tapFace();
+  check('More has Add steps', f.labels().includes('Add steps'), f.labels().join());
+  await f.press('Add steps');
+  check('Add steps: the taught ones, Back', f.labels().join() === 'Hero,FB 1,Back', f.labels().join());
+  await f.press('FB 1');
+  check('a tap runs that account, then teaches on (app.recipeExtend)',
+    JSON.stringify(app.called('recipeExtend').at(-1)) === `["recipeExtend","${GAME.pkg}","r2","Example"]`, JSON.stringify(app.called('recipeExtend')));
+  check('... and the list closes', await until(() => !f.has('quick'), 1500));
   await f.quick(RIGHT);
   for (let i = 0; i < 3; i++) await f.tapFace();
   await f.press('Forget account');

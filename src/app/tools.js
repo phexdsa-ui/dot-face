@@ -338,6 +338,14 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
         back('tools'),
       ];
     },
+    // ⏩ Add steps (Phex 2026-12-10, "spool forward"): the account is switched
+    // to as usual, then the teaching layer opens with its steps, to tap on.
+    recipeMore: () => [
+      ...recipesOf(target()?.pkg).list.map((x) => ({
+        icon: recipeIcon(x), label: esc(x.name), act: whenReady((pkg) => { recipes.active = x.id; app.recipeExtend(pkg, x.id, target()?.label ?? ''); }),
+      })),
+      back('tools'),
+    ],
     // 🗑️ Forget account: a tap forgets that taught account.
     recipeForget: () => [
       ...recipesOf(target()?.pkg).list.map((x) => ({
@@ -404,6 +412,7 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
     },
     hasRecipes: () => recipesOf(target()?.pkg).list.length > 0,
     canTeach: () => !!app?.recipeTeach && !!target(),
+    canExtend: () => !!app?.recipeExtend && !!target(),
     get state() { return st; },
     get mode() { return mode && !!st.picked; },
     get game() { return target(); },

@@ -1242,6 +1242,15 @@ public class OverlayService extends Service {
         @JavascriptInterface public void recipeRun(String pkg, String id) {
             main.post(() -> { closeMenu(); tools.runRecipe(pkg == null ? "" : pkg, id == null ? "" : id); });
         }
+        /** ⏩ Add steps: switch to the account as usual, then teach on from its last step. */
+        @JavascriptInterface public void recipeExtend(String pkg, String id, String label) {
+            String p = pkg == null ? "" : pkg, r = id == null ? "" : id;
+            main.post(() -> {
+                closeMenu();
+                tools.runRecipe(p, r, (recipe) -> main.postDelayed(() -> RecipeTeach.show(OverlayService.this, tools, p,
+                        label == null || label.isEmpty() ? "the game" : label, recipe), 400));
+            });
+        }
         @JavascriptInterface public void recipeDelete(String pkg, String id) { tools.deleteRecipe(pkg == null ? "" : pkg, id == null ? "" : id); }
         @JavascriptInterface public void recipeTeach(String pkg, String label, String google, String name) {
             main.post(() -> {
