@@ -200,6 +200,17 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
   }
   if (can) app.gameMode?.(mode); // the app starts not knowing
 
+  // A short tap outside game mode (Phex 2026-12-10): when the app under the
+  // face (read at the finger down) is a set-up game, game mode turns on and
+  // the tap opens its list. True when it did.
+  function tapGame() {
+    const top = st.top;
+    if (mode || !top?.pkg || Date.now() - (st.topAt ?? 0) > 4000) return false;
+    if (!isSetUp(top.pkg) || top.pkg === left || PASSING.test(top.pkg) || inSwitch()) return false;
+    autoMode(top);
+    return mode;
+  }
+
   // Accounts asked for and not yet answered: asked once.
   let asking = false;
   let loud = false; // Read again: say what came back
@@ -240,6 +251,7 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
       if (ready() && !st.accounts.length) readAccounts();
     } else if (msg.type === 'top') {
       st.top = msg.app ?? null;
+      if (msg.tap) st.topAt = Date.now(); // read at a finger down: tapGame decides on lift
       st.lastAccount = msg.lastAccount ?? st.lastAccount;
       if (checking) { checking = false; autoMode(st.top); }
       // An older app still sends the accounts with every peek.
@@ -338,6 +350,14 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
         back('tools'),
       ];
     },
+    // ⏩ Add steps (Phex 2026-12-10, "spool forward"): the account is switched
+    // to as usual, then the teaching layer opens with its steps, to tap on.
+    recipeMore: () => [
+      ...recipesOf(target()?.pkg).list.map((x) => ({
+        icon: recipeIcon(x), label: esc(x.name), act: whenReady((pkg) => { recipes.active = x.id; app.recipeExtend(pkg, x.id, target()?.label ?? ''); }),
+      })),
+      back('tools'),
+    ],
     // 🗑️ Forget account: a tap forgets that taught account.
     recipeForget: () => [
       ...recipesOf(target()?.pkg).list.map((x) => ({
@@ -384,7 +404,7 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
   };
 
   return {
-    can, refresh, receive, rings, setMode, loadGames, isSetUp,
+    can, refresh, receive, rings, setMode, loadGames, isSetUp, tapGame,
     // Game mode's quick list: the game's accounts, each a switch (no pages:
     // the list has its own). Taught ones (recipes) first, with their avatars;
     // then the Google accounts no recipe uses.
@@ -404,6 +424,7 @@ export function createTools({ app, say, react, repaint, relayout, auto = () => {
     },
     hasRecipes: () => recipesOf(target()?.pkg).list.length > 0,
     canTeach: () => !!app?.recipeTeach && !!target(),
+    canExtend: () => !!app?.recipeExtend && !!target(),
     get state() { return st; },
     get mode() { return mode && !!st.picked; },
     get game() { return target(); },

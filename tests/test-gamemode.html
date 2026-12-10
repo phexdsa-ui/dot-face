@@ -41,7 +41,7 @@ const DISCORD = {
   posts: [{ label: '📣 Call to arms', text: '@everyone call to arms!' }], replies: ['👍'],
 };
 const KEYS = ['dotface:tools:game', 'dotface:tools:mode', 'dotface:tools:modeGames', 'dotface:tools:accounts',
-  'dotface:tools:order', 'dotface:tools:gameAccounts', 'dotface:tools:games'];
+  'dotface:tools:order', 'dotface:tools:gameAccounts', 'dotface:tools:games', 'dotface:quick:list'];
 
 function fakeApp(getFrame) {
   const calls = [];
@@ -78,12 +78,14 @@ function fakeApp(getFrame) {
     discordState: note('discordState', JSON.stringify(DISCORD)),
     discordPost: note('discordPost'),
     discordOpen: note('discordOpen'),
+    openQuick: note('openQuick'),
     discordSetup: note('discordSetup'),
     // Taught accounts (recipes): none unless a section sets some.
     recipeList: [],
     recipeActive: '',
     recipes: (...a) => { calls.push(['recipes', ...a]); return JSON.stringify({ active: app.recipeActive, list: app.recipeList }); },
     recipeRun: (...a) => { calls.push(['recipeRun', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    recipeExtend: (...a) => { calls.push(['recipeExtend', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
     recipeTeach: (...a) => { calls.push(['recipeTeach', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
     recipeDelete: (...a) => {
       calls.push(['recipeDelete', ...a]);
@@ -106,7 +108,8 @@ function driver(frame) {
   const canvas = () => doc().getElementById('c');
   return {
     win, doc, has, rows, labels, row, badge, face, canvas,
-    async quick(geo) { win().dotface.quick(true, geo); await wait(300); },
+    // keep: open on the list chosen last; else from Switch, as after a hold.
+    async quick(geo, keep = false) { if (!keep) win().dotface.quickForget(); win().dotface.quick(true, geo); await wait(300); },
     async press(label) { const r = row(label); if (!r) return false; await tap(r, { win: win() }); await wait(400); return true; },
     async tapFace() { await tap(canvas(), { win: win() }); await wait(300); },
   };
@@ -150,8 +153,8 @@ try {
   const as = app.called('toolsRestartAs');
   check('a tap on an account switches the game to it', as.length === 1 && as[0][1] === GAME.pkg && as[0][2] === 'bob@gmail.com', JSON.stringify(as));
   check('... and the list closes', await until(() => !f.has('quick'), 1500) && app.called('closeMenu').length === 1);
-  check('the circle is gone again', !f.badge().classList.contains('show'));
-  check('the face has its own colour back', await until(() => f.win().dotface.scheme() === own, 1000), `${f.win().dotface.scheme()} / ${own}`);
+  check('the circle stays on Switch (Phex: the list stays chosen)', f.badge().classList.contains('show') && f.badge().dataset.list === 'switch', f.badge().dataset.list);
+  check('... and the face stays blue', f.win().dotface.scheme() === 'blue', f.win().dotface.scheme());
 
   // Taps on the face cycle the lists.
   await f.quick(RIGHT);
@@ -187,12 +190,38 @@ try {
   check('... and the face has its own colour back', await until(() => f.win().dotface.scheme() === own, 1000));
   check('no errors so far', frameErrors(frame).length === 0, frameErrors(frame)[0]);
 
+  // The list stays chosen (Phex 2026-12-10): used or closed, the face keeps
+  // its colour and circle, a short tap opens it again, a hold resets.
+  section('the chosen list stays');
+  await f.quick(RIGHT);
+  await f.tapFace();
+  await f.press('gg');
+  check('Say used: the list closes', await until(() => !f.has('quick'), 1500));
+  check('... the circle still shows Say, the face stays green', f.badge().classList.contains('show') && f.badge().textContent === '⌨️' && f.win().dotface.scheme() === 'green',
+    `${f.badge().textContent} ${f.win().dotface.scheme()}`);
+  check('... kept for the next start', localStorage.getItem('dotface:quick:list') === 'say', localStorage.getItem('dotface:quick:list'));
+  await f.quick(RIGHT, true);
+  check('the next short tap opens Say straight away', f.badge().dataset.list === 'say' && f.labels().includes('omw'), f.labels().join());
+  f.win().dotface.menu(false); // a tap outside
+  await until(() => !f.has('quick'), 1500);
+  check('closed without a pick: Say stays chosen', f.win().dotface.quickChosen() === 'say' && f.badge().classList.contains('show'));
+  f.win().dotface.spotLift(true); // a hold on the face
+  f.win().dotface.spotLock();
+  await wait(100);
+  check('a hold resets: no circle, the face its own colour', !f.badge().classList.contains('show') && await until(() => f.win().dotface.scheme() === own, 1000),
+    `${f.badge().className} ${f.win().dotface.scheme()}`);
+  check('... and nothing is kept', f.win().dotface.quickChosen() === null && localStorage.getItem('dotface:quick:list') === null);
+  await f.quick(RIGHT, true);
+  check('after the reset a short tap opens Switch again', f.badge().dataset.list === 'switch', f.badge().dataset.list);
+  await f.tapFace(); await f.tapFace(); await f.tapFace(); await f.tapFace();
+  check('tapping on past More closes it and forgets the list', await until(() => !f.has('quick'), 1500) && f.win().dotface.quickChosen() === null);
+
   // Say a text.
   await f.quick(RIGHT);
   await f.tapFace();
   await f.press('omw');
   const said = app.called('gameSayIn');
-  check('Say: a text is said in the game', said.length === 1 && said[0][1] === GAME.pkg && said[0][2] === 'omw', JSON.stringify(said));
+  check('Say: a text is said in the game', said.length === 2 && said[1][1] === GAME.pkg && said[1][2] === 'omw', JSON.stringify(said));
   check('... and the list closes', await until(() => !f.has('quick'), 1500));
 
   // The app grows the window only after the page placed the face: the list
@@ -256,6 +285,15 @@ try {
   check('a Google account: taught with that account and its name', JSON.stringify(app.called('recipeTeach').at(-1)) === `["recipeTeach","${GAME.pkg}","Example","bob@gmail.com","bob"]`, JSON.stringify(app.called('recipeTeach').at(-1)));
   await until(() => !f.has('quick'), 1500);
 
+  await f.quick(RIGHT);
+  for (let i = 0; i < 3; i++) await f.tapFace();
+  check('More has Add steps', f.labels().includes('Add steps'), f.labels().join());
+  await f.press('Add steps');
+  check('Add steps: the taught ones, Back', f.labels().join() === 'Hero,FB 1,Back', f.labels().join());
+  await f.press('FB 1');
+  check('a tap runs that account, then teaches on (app.recipeExtend)',
+    JSON.stringify(app.called('recipeExtend').at(-1)) === `["recipeExtend","${GAME.pkg}","r2","Example"]`, JSON.stringify(app.called('recipeExtend')));
+  check('... and the list closes', await until(() => !f.has('quick'), 1500));
   await f.quick(RIGHT);
   for (let i = 0; i < 3; i++) await f.tapFace();
   await f.press('Forget account');
@@ -340,7 +378,26 @@ try {
   check('... the app is told', app.called('gameMode').at(-1)?.[1] === false);
   check('... and the list closes', await until(() => !f.has('quick'), 1500) && app.called('closeMenu').length > offBefore);
 
-  // Back in the game: on again (with a hold, as taps kick while it is off).
+  // A short tap outside game mode (Phex 2026-12-10: detection was slow): the
+  // app reads the app under the face at the finger down; on lift, a set-up
+  // game turns game mode on and the tap opens its list, anything else kicks.
+  f.win().dotface.tools({ type: 'top', app: { pkg: 'com.whatsapp', label: 'WhatsApp' }, tap: true });
+  await f.tapFace();
+  check('a short tap over another app: no game mode, no list', localStorage.getItem('dotface:tools:mode') === '0' && app.called('openQuick').length === 0);
+  f.win().dotface.tools({ type: 'top', app: GAME, tap: true });
+  await f.tapFace();
+  check('a short tap over the set-up game: game mode on straight away', localStorage.getItem('dotface:tools:mode') === '1' && app.called('gameMode').at(-1)?.[1] === true);
+  check('... and the app opens its list', app.called('openQuick').length === 1);
+  f.win().dotface.tools({ type: 'top', app: { pkg: 'com.whatsapp', label: 'WhatsApp' } });
+  await f.quick(RIGHT);
+  await until(() => localStorage.getItem('dotface:tools:mode') === '0', 1500);
+  await until(() => !f.has('quick'), 1500);
+  f.win().dotface.tools({ type: 'top', app: GAME, tap: true });
+  await wait(4200);
+  await f.tapFace();
+  check('a read older than 4 s does not count', localStorage.getItem('dotface:tools:mode') === '0');
+
+  // Back in the game: on again (with a hold too).
   app.top = GAME;
   f.win().dotface.menu(true, 120);
   check('back in the game: game mode on again', await until(() => localStorage.getItem('dotface:tools:mode') === '1', 1500));

@@ -450,9 +450,11 @@ const tools = createTools({
     if (what === 'off') {
       say(`Game mode off: ${name} is not open`);
       if (quick?.open) closeMenu();
+      quick?.forget();
     } else {
       say(`Game mode: ${name}`);
       if (quick?.open) quick.refresh();
+      else quick?.mark();
     }
     if (menuOpen && !quick?.open && ringName === 'main') layoutRing(ringFace, 'main');
   },
@@ -992,12 +994,14 @@ quick = createQuick({
       { icon: '✏️', label: 'Which accounts', ring: 'toolPickAccounts' },
       // Taught accounts (recipes): Facebook slots, in-game taps after Play Games, avatars.
       ...(tools.canTeach() ? [{ icon: '➕', label: 'Teach account', ring: 'recipeNew' }] : []),
+      ...(tools.hasRecipes() && tools.canExtend() ? [{ icon: '⏩', label: 'Add steps', ring: 'recipeMore' }] : []),
       ...(tools.hasRecipes() ? [{ icon: '🗑️', label: 'Forget account', ring: 'recipeForget' }] : []),
       { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
-      { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); say('Game mode off'); } },
+      { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); quick.forget(); say('Game mode off'); } },
     ];
   },
   ring: (name) => RINGS[name]?.() ?? [],
+  store: localStorage,
   usable: (item) => (!item.app || !!app) && !OFF.has(item.feature),
   prepare: (id) => { if (id === 'say') loadSays(); },
   // The face takes the list's colour, and its own back when the list closes.
@@ -1012,6 +1016,7 @@ quick = createQuick({
   },
   close: () => closeMenu(),
 });
+if (tools.mode) quick.mark(); // the list chosen last: its colour and circle from the start
 
 // Settings › Report: the monitor's numbers to Downloads (pointella-perf-....txt),
 // with the crash watchdog's log after them; the log alone (pointella-crashes-....txt)
@@ -1320,6 +1325,8 @@ const dotface = {
   gameStart,
   game: () => game, // the game playing now (tests)
   scheme: () => dots.scheme, // the dots' colour now (tests: game mode's lists tint it)
+  quickChosen: () => quick.chosen, // the list a short tap opens in game mode (tests)
+  quickForget: () => quick.forget(), // as a hold does (tests)
   // The app threw the window: vx, vy in screen short sides a second (y down).
   kick(vx, vy) {
     if (state.sleeping) sleep(false);
@@ -1359,7 +1366,8 @@ const dotface = {
   wandering(on) { state.wandering = !!on; if (!on) state.walkX = 0; }, // the app stopped it (a drag)
   // Game mode's spot (the app): dragged away (dx, dy to the spot; 0, 0 = back), held, locked in.
   spotLook(dx, dy) { spot.look(Number(dx) || 0, Number(dy) || 0); },
-  spotLift(on) { if (state.sleeping) sleep(false); spot.lift(on); },
+  // A hold in game mode also forgets the chosen list (Phex 2026-12-10: hold resets).
+  spotLift(on) { if (state.sleeping) sleep(false); if (on) quick.forget(); spot.lift(on); },
   spotLock() { spot.lock(); },
   spot: () => spot.state(), // tests
   oops: () => oops, // tests
@@ -1405,6 +1413,7 @@ canvas.addEventListener('pointerup', (e) => {
   clearTimeout(press.timer);
   if (quick.open) { quick.next(); press = null; return; } // game mode: the next list
   if (press.long) { /* the menu */ } else if (!app && tools.mode && !menuOpen) dotface.quick(true); // in a browser the page opens it itself
+  else if (app && !tools.mode && !menuOpen && tools.tapGame()) app.openQuick?.(); // a set-up game under the face: game mode, its list
   else if (state.sleeping) sleep(false); // a tap wakes it
   else {
     // A tap hits the face where it touched (impact.js: dent, sparks, wobble,

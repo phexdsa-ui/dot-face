@@ -31,7 +31,9 @@ import org.json.JSONObject;
  * looked for anywhere (accounts that swap places) and tapped where it is.
  * 🙂 Avatar: the next tap marks your character; its square is the button's
  * picture. The controls are a small pill you drag aside (TeachPill); the
- * name is asked on 💾. Saved through GameTools.saveRecipe.
+ * name is asked on 💾 (it waits for a step still being read). Saved through
+ * GameTools.saveRecipe: the same name replaces that account. ⏩ Add steps
+ * opens it after running an account, with its steps, to tap on from there.
  */
 final class RecipeTeach {
     private RecipeTeach() { }
@@ -39,12 +41,32 @@ final class RecipeTeach {
     private static final class Step { int x, y; boolean find; String patch = ""; }
 
     static void show(Context ctx, GameTools tools, String pkg, String gameLabel, String google, String suggested) {
+        show(ctx, tools, pkg, gameLabel, google, suggested, null);
+    }
+
+    /** ⏩ Add steps: teach on from a taught account's last step (the switch to it just ran). */
+    static void show(Context ctx, GameTools tools, String pkg, String gameLabel, JSONObject recipe) {
+        show(ctx, tools, pkg, gameLabel, recipe.optString("google"), recipe.optString("name"), recipe);
+    }
+
+    private static void show(Context ctx, GameTools tools, String pkg, String gameLabel, String google, String suggested, JSONObject from) {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
         float density = ctx.getResources().getDisplayMetrics().density;
         List<Step> steps = new ArrayList<>();
-        boolean[] find = { false }, avatarNext = { false }, busy = { false };
+        boolean[] find = { false }, avatarNext = { false }, busy = { false }, saveNext = { false };
         String[] avatar = { "" };
         float[] avatarAt = { -1, -1 };
+        String id = from == null ? "" : from.optString("id");
+        JSONArray had = from == null ? null : from.optJSONArray("steps");
+        for (int i = 0; had != null && i < had.length(); i++) {
+            JSONObject o = had.optJSONObject(i);
+            if (o == null) continue;
+            Step st = new Step();
+            st.x = o.optInt("x"); st.y = o.optInt("y"); st.find = o.optBoolean("find"); st.patch = o.optString("patch");
+            steps.add(st);
+        }
+        int kept = steps.size(); // the steps it came with: undo stops there
+        if (from != null) avatar[0] = from.optString("avatar");
 
         FrameLayout root = new FrameLayout(ctx) {
             final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG), num = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -102,6 +124,37 @@ final class RecipeTeach {
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         np.topMargin = np.bottomMargin = Math.round(12 * density);
         box.addView(name, np);
+        // Names already taught for this Google account (or Facebook slots): a tap
+        // puts that name in, so saving replaces it (Phex 2026-12-10: two
+        // characters per Google account, so each is offered, none is guessed).
+        if (from == null) {
+            JSONArray all = tools.recipeList(pkg);
+            LinearLayout taught = new LinearLayout(ctx);
+            taught.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject r = all.optJSONObject(i);
+                if (r == null || !r.optString("google").equals(google)) continue;
+                String n = r.optString("name");
+                Button b = new Button(ctx);
+                b.setText("↻ " + n);
+                b.setAllCaps(false);
+                Brand.button(b, false);
+                b.setOnClickListener(v -> { name.setText(n); name.setSelection(n.length()); });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                bp.rightMargin = Math.round(8 * density);
+                taught.addView(b, bp);
+            }
+            if (taught.getChildCount() > 0) {
+                TextView again = new TextView(ctx);
+                again.setText("Taught already: tap one to replace it, or type a new name");
+                Brand.body(again, Brand.INK_MUTED, 13);
+                box.addView(again);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                tp.topMargin = Math.round(6 * density);
+                tp.bottomMargin = Math.round(12 * density);
+                box.addView(taught, tp);
+            }
+        }
         LinearLayout row = new LinearLayout(ctx);
         row.setGravity(Gravity.END);
         Button back = new Button(ctx), ok = new Button(ctx);
@@ -124,13 +177,13 @@ final class RecipeTeach {
             pill.lit(face, avatarNext[0]);
             pill.count(steps.size());
             String first = google.isEmpty() ? "" : "Be in " + gameLabel + " as " + google + " already. ";
-            pill.hint(busy[0] ? "Reading the screen…"
+            pill.hint(busy[0] ? (saveNext[0] ? "Reading the screen, then saving…" : "Reading the screen…")
                     : avatarNext[0] ? "Tap your character: its square becomes the button's picture."
-                    : first + "Tap each step that switches to this account; each tap goes to the game. "
+                    : (kept > 0 ? "Its " + kept + " steps ran. Tap the steps that come next. " : first) + "Tap each step that switches to this account; each tap goes to the game. "
                     + (find[0] ? "🔍 the next tap's picture is looked for anywhere (accounts that swap places)."
                             : "📍 the next tap waits for the same screen at that spot. Tap 📍 for 🔍.")
                     + " Drag ⋮ to move this bar; tap the number for this help.");
-            pill.enable(undo, !steps.isEmpty() || !avatar[0].isEmpty());
+            pill.enable(undo, steps.size() > kept || (kept == 0 && !avatar[0].isEmpty()));
             root.invalidate();
         };
 
@@ -184,6 +237,7 @@ final class RecipeTeach {
             lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
             paint.run();
+            if (saveNext[0]) { saveNext[0] = false; save.performClick(); } // 💾 was pressed while a step was read
         };
 
         root.setOnTouchListener((v, ev) -> {
@@ -217,13 +271,14 @@ final class RecipeTeach {
         kind.setOnClickListener(v -> { find[0] = !find[0]; paint.run(); pill.showHint(); });
         face.setOnClickListener(v -> { avatarNext[0] = !avatarNext[0]; paint.run(); pill.showHint(); });
         undo.setOnClickListener(v -> {
-            if (!steps.isEmpty()) steps.remove(steps.size() - 1);
-            else { avatar[0] = ""; avatarAt[0] = avatarAt[1] = -1; }
+            if (steps.size() > kept) steps.remove(steps.size() - 1);
+            else if (kept == 0) { avatar[0] = ""; avatarAt[0] = avatarAt[1] = -1; }
             paint.run();
         });
         cancel.setOnClickListener(v -> { unfocus.run(); close.run(); });
         back.setOnClickListener(v -> { unfocus.run(); box.setVisibility(View.GONE); });
         save.setOnClickListener(v -> {
+            if (busy[0]) { saveNext[0] = true; paint.run(); return; } // the last tap is still being read: save after it
             if (steps.isEmpty() && google.isEmpty()) {
                 BrandToast.show(ctx, "A Facebook slot needs its taps: tap the steps first", Brand.MOOD_AMBER);
                 return;
@@ -238,7 +293,7 @@ final class RecipeTeach {
                 JSONArray a = new JSONArray();
                 for (Step s : steps) a.put(new JSONObject().put("x", s.x).put("y", s.y).put("find", s.find)
                         .put("size", GameTools.PATCH).put("scale", GameTools.SCALE).put("patch", s.patch));
-                JSONObject r = new JSONObject().put("id", "r" + System.currentTimeMillis()).put("name", n)
+                JSONObject r = new JSONObject().put("id", id.isEmpty() ? "r" + System.currentTimeMillis() : id).put("name", n)
                         .put("google", google).put("avatar", avatar[0]).put("steps", a);
                 tools.saveRecipe(pkg, r);
                 BrandToast.show(ctx, "Saved: " + n + " (" + steps.size() + " steps)", Brand.MOOD_MINT);

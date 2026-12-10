@@ -1236,11 +1236,22 @@ public class OverlayService extends Service {
         @JavascriptInterface public String toolsState() { return tools.state(); }
         @JavascriptInterface public void toolsSetup() { tools.setup(); }
         @JavascriptInterface public void toolsPeek() { tools.peek(); }
+        /** A short tap turned game mode on (the page): its list opens as in game mode. */
+        @JavascriptInterface public void openQuick() { main.post(() -> { if (quickMode) OverlayService.this.openQuick(); }); }
         @JavascriptInterface public void toolsReadAccounts() { tools.readAccountsNow(); }
         // Game mode › Switch: account recipes (GameTools, RecipeTeach).
         @JavascriptInterface public String recipes(String pkg) { return tools.recipes(pkg == null ? "" : pkg); }
         @JavascriptInterface public void recipeRun(String pkg, String id) {
             main.post(() -> { closeMenu(); tools.runRecipe(pkg == null ? "" : pkg, id == null ? "" : id); });
+        }
+        /** ⏩ Add steps: switch to the account as usual, then teach on from its last step. */
+        @JavascriptInterface public void recipeExtend(String pkg, String id, String label) {
+            String p = pkg == null ? "" : pkg, r = id == null ? "" : id;
+            main.post(() -> {
+                closeMenu();
+                tools.runRecipe(p, r, (recipe) -> main.postDelayed(() -> RecipeTeach.show(OverlayService.this, tools, p,
+                        label == null || label.isEmpty() ? "the game" : label, recipe), 400));
+            });
         }
         @JavascriptInterface public void recipeDelete(String pkg, String id) { tools.deleteRecipe(pkg == null ? "" : pkg, id == null ? "" : id); }
         @JavascriptInterface public void recipeTeach(String pkg, String label, String google, String name) {
@@ -1446,6 +1457,9 @@ public class OverlayService extends Service {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     down(ev);
+                    // Outside game mode: which app is under the face, read now, so a short
+                    // tap on a set-up game can turn game mode on (the page decides on lift).
+                    if (!quickMode && !menuOpen && !gaming && tools != null) tools.peek(true);
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                     removeCallbacks(longPress);
