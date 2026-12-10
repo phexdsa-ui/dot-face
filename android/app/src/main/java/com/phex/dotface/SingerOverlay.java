@@ -376,7 +376,12 @@ final class SingerOverlay {
         @JavascriptInterface public void close() { main.post(SingerOverlay.this::close); }
         /** Full screen in the page: the singer moves to its own screen (SingActivity). */
         @JavascriptInterface public void fullScreen() {
-            main.post(() -> { SingerOverlay.this.close(false); host.singerFullScreen(); });
+            // The full screen singer starts first, while this window still shows:
+            // Android 15 lets an app with an overlay start a screen from the
+            // background only while that overlay is visible (the floater is
+            // hidden now). Closed the other way round, nothing came up and
+            // Pointella was gone (Phex).
+            main.post(() -> { host.singerFullScreen(); SingerOverlay.this.close(false); });
         }
         /** Float in the page: only the face, small. */
         @JavascriptInterface public void fold() { main.post(() -> setMode(SMALL)); }

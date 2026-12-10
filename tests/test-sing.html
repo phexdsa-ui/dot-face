@@ -233,6 +233,19 @@ if (overApps) {
     document.documentElement.classList.toggle('float-menu', mode === 'menu');
     if (mode === 'menu') openFloatRing();
     else closeFloatRing();
+    // Folded, the face stays in its own small window: a view that moves it
+    // onto your real face in the camera picture (mask, face, follow, dark)
+    // would put it out of sight (Phex: the camera on, then Float, and the
+    // face was gone). The camera keeps driving the face; the view comes back
+    // with the full screen.
+    if (mode !== 'full' && foldedView === null) {
+      foldedView = view;
+      if (view !== 'off') core.events.emit('camview:mode', { mode: 'off' });
+    } else if (mode === 'full' && foldedView !== null) {
+      const back = foldedView;
+      foldedView = null;
+      if (back !== view) core.events.emit('camview:mode', { mode: back });
+    }
   };
   // The small face is live (SingerOverlay.java passes taps and presses on
   // it to the page, as the floater does): a flick throws the window, the face
@@ -248,6 +261,7 @@ if (overApps) {
   };
 }
 let floatRing = null;
+let foldedView = null;  // the view before the singer folded into a small face (singerFloat)
 let ringMood = null;   // the mood picked in the ring; until then the face smiles while it is open
 // The app's bridge, read when a disc is tapped (a test page may hand in a fake after loading).
 const singApp = () => appBridge ?? globalThis.AndroidSing;
