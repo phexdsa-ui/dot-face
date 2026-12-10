@@ -20,6 +20,21 @@
 import { createKit, DISPLAY } from './kit.js';
 
 export const SHIELD = 5;  // seconds of immunity after landing
+// A flick: the finger went up at least FLICK.up px within the last FLICK.ms
+// (so at least 160 px a second), and up by more than slant x sideways (at
+// most about 68° off straight up; the kick itself leans at most 60°).
+// Earlier it had to be 50 px within 350 ms of touching down, so a finger that
+// rested or steered first never counted, and short phone flicks fell short.
+export const FLICK = { up: 32, ms: 200, slant: 0.4 };
+// trail: [{ x, y, t }] oldest first. Returns { dx, dy } of the stroke, or null.
+export function flickOf(trail) {
+  if (!trail || trail.length < 2) return null;
+  const end = trail[trail.length - 1];
+  const start = trail.find((p) => end.t - p.t <= FLICK.ms);
+  if (!start || start === end) return null;
+  const dx = end.x - start.x, dy = end.y - start.y;
+  return -dy >= FLICK.up && -dy > Math.abs(dx) * FLICK.slant ? { dx, dy } : null;
+}
 export const multiplierFor = (streak) => (streak >= 35 ? 5 : streak >= 20 ? 4 : streak >= 10 ? 3 : streak >= 5 ? 2 : 1);
 
 export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.random }) {
@@ -32,7 +47,7 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
     stats: [['score', 'Score'], ['streak', 'Streak'], ['mult', 'Bonus'], ['hearts', 'Lives'], ['kick', 'Kick']],
     buttons: [['↺', () => newRun()], ['✕', () => events.exit?.()]],
   });
-  const INTRO = 'Tilt or drag to catch the bright dots. Dodge the red stars. Flick up to kick: the face flies, and red stars bounce off it for 5 s after it lands.';
+  const INTRO = 'Tilt or drag to catch the bright dots. Dodge the red stars. Flick up anywhere to kick: the face flies, and red stars bounce off it for 5 s after it lands.';
   const startScreen = () => kit.screen({ icon: '🌠', title: 'Face catch', sub: INTRO, onPlay: newRun, onExit: () => events.exit?.() });
 
   let W = 0, H = 0, base = 60;
@@ -49,7 +64,9 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   // The kick: flying (h is the face's height above its ground place), then a shield.
   let fly = null;               // { vx, vy, h, spin, turn } while in the air
   let shieldUntil = 0;          // t when the shield ends (after landing)
-  let press = null;             // { x, y, t } a finger down, to tell a flick from a drag
+  let trail = null;             // [{ x, y, t }] the finger's last moves, to tell a flick from a drag
+  let kicked = false;           // this touch already flicked
+  let hintTimer = 0;
 
   function fit() {
     W = innerWidth; H = innerHeight;
@@ -77,29 +94,50 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   }
 
   // ---------- steering, and the flick that kicks ----------
+  // Only the last FLICK.ms of the stroke count (flickOf below), so a finger
+  // that rests or steers first can still flick, and the kick fires as soon
+  // as the stroke qualifies, without waiting for the finger to lift.
   canvas.addEventListener('pointerdown', (e) => {
-    press = { x: e.clientX, y: e.clientY, t: performance.now() };
+    trail = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
+    kicked = false;
     target = e.clientX;
     canvas.setPointerCapture?.(e.pointerId);
   });
-  canvas.addEventListener('pointermove', (e) => {
-    if (target === null) return;
-    // A fast upward stroke is a flick, not steering: the face stays put for it.
-    if (press && press.y - e.clientY > 25 && performance.now() - press.t < 250) return;
+  const follow = (e) => {
+    if (!trail) return;
+    const now = performance.now();
+    const prev = trail[trail.length - 1];
+    // A finger that rested was still where it was just before this move.
+    if (now - prev.t > 50) trail.push({ x: prev.x, y: prev.y, t: now - 16 });
+    trail.push({ x: e.clientX, y: e.clientY, t: now });
+    while (trail.length > 2 && now - trail[1].t > FLICK.ms) trail.shift();
+    if (kicked) return;
+    const f = flickOf(trail);
+    if (f) { kicked = true; tryKick(f.dx, f.dy); return; }
+    // Mostly upward moves are a flick starting, not steering: the face stays put.
+    const mx = e.clientX - prev.x, my = e.clientY - prev.y;
+    if (my < 0 && -my > Math.abs(mx)) return;
     target = e.clientX;
-  });
+  };
+  canvas.addEventListener('pointermove', (e) => { if (target !== null) follow(e); });
   const lift = (e, up) => {
     e.stopPropagation();
+    if (up && trail) follow(e);
     target = null;
-    if (!up || !press) return;
-    const dx = e.clientX - press.x, dy = e.clientY - press.y;
-    const ms = performance.now() - press.t;
-    press = null;
-    // Up, quick and long enough: a kick, at the stroke's angle.
-    if (dy < -50 && ms < 350 && -dy > Math.abs(dx) * 0.5) kick(dx, dy);
+    trail = null;
   };
   canvas.addEventListener('pointerup', (e) => lift(e, true));
   canvas.addEventListener('pointercancel', (e) => lift(e, false));
+  // A flick while the kick is not ready says when it will be, so it does not
+  // feel like the flick was missed.
+  function tryKick(dx, dy) {
+    if (over) return;
+    if (kickReady()) { kick(dx, dy); return; }
+    hint.textContent = fly ? 'Already flying' : `Kick ready in ${Math.ceil(shieldUntil - t)} s`;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => { hint.textContent = ''; }, 1200);
+    kit.tone(180, 0.08, 'sine', 0.05);
+  }
   const onTilt = (e) => {
     if (e.gamma == null) return;
     // Portrait: gamma is left/right tilt. Landscape turns it into beta.
@@ -337,11 +375,12 @@ export function createFaceCatch({ host, face, events = {}, act = {}, rng = Math.
   return {
     stop() {
       cancelAnimationFrame(raf);
+      clearTimeout(hintTimer);
       removeEventListener('deviceorientation', onTilt);
       kit.stop();
     },
     get state() {
-      return { score, caught, streak, multiplier: multiplier(), hearts, size, over, drops: drops.length, x, flying: !!fly, shielded: shielded(), kickReady: kickReady() };
+      return { score, caught, streak, multiplier: multiplier(), hearts, size, over, drops: drops.length, x, flying: !!fly, shielded: shielded(), kickReady: kickReady(), hint: hint.textContent };
     },
     kick, // for tests
   };
