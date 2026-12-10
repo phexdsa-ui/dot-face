@@ -18,7 +18,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
-import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -853,7 +852,7 @@ final class GameTools {
         if (e instanceof IllegalStateException && msg.startsWith("Shizuku")) sendState();
     }
 
-    private void toast(String text) { main.post(() -> Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()); }
+    private void toast(String text) { main.post(() -> Toasts.show(ctx, text)); }
 
     private void open(Intent... intents) {
         for (Intent i : intents) {

@@ -13,7 +13,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
-import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -181,7 +180,7 @@ final class Updater {
     }
 
     private static void toast(Context ctx, String text) {
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(ctx, text, Toast.LENGTH_LONG).show());
+        new Handler(Looper.getMainLooper()).post(() -> Toasts.show(ctx, text));
     }
 
     /** Android's answer to the install: ask the person, or say why it failed. */
@@ -194,7 +193,7 @@ final class Updater {
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
                 new Prefs(ctx).restartAfterUpdate(false);
                 String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                Toast.makeText(ctx, "Update not installed" + (msg != null ? ": " + msg : ""), Toast.LENGTH_LONG).show();
+                Toasts.show(ctx, "Update not installed" + (msg != null ? ": " + msg : ""));
             }
         }
     }

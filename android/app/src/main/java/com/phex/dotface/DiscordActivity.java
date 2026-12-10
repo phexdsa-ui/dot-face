@@ -16,7 +16,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /**
  * 💬 Discord › Setup: notification access (for messages and voice buttons),
@@ -172,7 +171,7 @@ public class DiscordActivity extends Activity {
         return e;
     }
 
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    private void toast(String s) { Toasts.show(this, s); }
 
     private <T extends TextView> T pad(T v, int top, int bottom) {
         v.setPadding(0, dp(top), 0, dp(bottom));
@@ -229,11 +228,11 @@ public class DiscordActivity extends Activity {
             if (text.isEmpty()) { finish(); return; }
             if (key != null) {
                 String err = DiscordListener.reply(this, key, text);
-                Toast.makeText(this, err.isEmpty() ? "Sent" : err, Toast.LENGTH_SHORT).show();
+                Toasts.show(this, err.isEmpty() ? "Sent" : err);
                 finish();
             } else {
                 DiscordPost.send(new Prefs(this).webhookFor(getIntent().getStringExtra(EXTRA_GAME)), text, err ->
-                        Toast.makeText(getApplicationContext(), err.isEmpty() ? "Posted" : err, Toast.LENGTH_LONG).show());
+                        Toasts.show(getApplicationContext(), err.isEmpty() ? "Posted" : err));
                 finish();
             }
         }

@@ -124,8 +124,18 @@ Native screens use the same tokens: colours as `pt_night_800`, `pt_dot` and
 so on in `res/values/colors.xml`, and a theme with window and dialog
 backgrounds in `night-800`, `colorAccent` in `dot`, text in `ink` and
 `ink-muted`, and Fredoka as the font. Dialogs use a layout that matches
-**Dialog**. Toasts become the **Toast** pill in the overlay window. Teach
-panels become the **Teach pill**.
+**Dialog**. Teach panels become the **Teach pill**.
+
+In code: `Brand.java` has the colours (checked against `ui/brand.js` by
+`BrandTest`), the Fredoka and Bungee typefaces, and `round()`, `panel()`,
+`disc()`, `button()` and `body()`. Every message goes through
+`Toasts.show(ctx, text)`. It shows the **Toast** pill (`BrandToast`) with a
+mood dot picked from the words (`Toasts.mood`: an error gets `bad`, a
+request or warning gets amber, news gets mint). Without the draw-over-apps
+permission it falls back to Android's toast. Don't call `Toast.makeText`
+directly. The Setup screen (`MainActivity`) is built from these pieces:
+Bungee title and tags, rows on `night-700`, pill start button, and dot-blue
+switches and sliders.
 
 ## Checklist for new UI
 

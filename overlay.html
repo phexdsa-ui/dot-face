@@ -89,6 +89,7 @@
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
 -->
+<link rel="stylesheet" href="ui/brand.css">
 <style>
   html.standalone, html.standalone body { background: radial-gradient(circle at 50% 35%, #1d2140, #0a0c16 70%); }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
@@ -156,7 +157,7 @@
      of the face, its tail pointing down at the mouth. Tap it to update. */
   #upd { position: absolute; left: 5%; right: 5%; top: 3%; z-index: 2; box-sizing: border-box;
          padding: 6px 22px 6px 9px; border-radius: 14px; background: #f4f8ff; color: #0b1626;
-         border: 2px solid #0b1626; box-shadow: 0 3px 12px #0009; font: 11px/1.3 system-ui, sans-serif;
+         border: 2px solid #0b1626; box-shadow: 0 3px 12px #0009; font: 12px/1.3 var(--font-text, system-ui, sans-serif);
          opacity: 0; transform: scale(0.8); transform-origin: 30% 100%; pointer-events: none;
          transition: opacity 0.2s, transform 0.25s cubic-bezier(.3, 1.6, .5, 1); }
   #upd.show { opacity: 1; transform: none; pointer-events: auto; }
