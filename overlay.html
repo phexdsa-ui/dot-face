@@ -80,6 +80,8 @@
                   Android.wander(on), Android.setDarkness(percent), Android.singer(),
                   Android.singerOverlay(), Android.singerLibrary() (Music), Android.update() (Settings),
                   Android.perfStats(), Android.saveText(name, text) (Settings › Monitor / Report),
+                  Android.alive(frames) every 2 s (crash watchdog: quiet too long and the app makes the page again, src/app/heartbeat.js),
+                  Android.crashLog() (Settings › Report: crashes and page troubles, CrashLog.java),
                   Android.toolsState(), toolsSetup(), toolsPeek(), toolsReadAccounts(), toolsGames(), gameMode(on), toolsRestart(pkg), toolsRestartAs(pkg, email), toolsSwitch(pkg) (Tools),
                   Android.recipes(pkg), recipeRun(pkg, id), recipeTeach(pkg, label, google, name), recipeDelete(pkg, id) (game mode's taught accounts),
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
@@ -232,6 +234,7 @@ import { createTools } from './src/app/tools.js';
 import { createDiscord } from './src/app/discord.js';
 import { createQuick } from './src/app/quick.js';
 import { createUpdateNotice } from './src/app/update-notice.js';
+import { startHeartbeat, crashSection } from './src/app/heartbeat.js';
 import { createSpot } from './src/app/spot.js';
 import { createMonitor } from './ui/perf-hud.js';
 
@@ -477,6 +480,9 @@ const notice = createUpdateNotice({
   react() { if (state.sleeping) sleep(false); setFace('surprise', 0.6, 2); },
 });
 setInterval(() => notice.retry(), 4000); // held back by the menu, a game or game mode: once that is over
+
+// ---------- the crash watchdog's heartbeat (app only): quiet too long and the app makes the page again ----------
+const heartbeat = app ? startHeartbeat({ app }) : null;
 
 async function listen(on) {
   if (!on) { appAudio.stop(); return; }
@@ -990,14 +996,17 @@ quick = createQuick({
   close: () => closeMenu(),
 });
 
-// Settings › Report: the monitor's numbers to Downloads (pointella-perf-....txt).
+// Settings › Report: the monitor's numbers to Downloads (pointella-perf-....txt),
+// with the crash watchdog's log after them; the log alone (pointella-crashes-....txt)
+// when the monitor has not run.
 function saveReport() {
-  if (!monitor.profiler) {
+  const crashes = crashSection(app);
+  if (!monitor.profiler && !crashes) {
     const say = 'Switch Monitor on and use the app a while first';
     if (app?.toast) app.toast(say); else console.info(`[pointella] ${say}`);
     return;
   }
-  const where = monitor.save();
+  const where = monitor.save(crashes, monitor.profiler ? 'pointella-perf' : 'pointella-crashes');
   if (!app && where) console.info(`[pointella] report saved: ${where}`);
 }
 
@@ -1310,6 +1319,7 @@ const dotface = {
   discord: (message) => discord.receive(message),
   update: (message) => notice.receive(message),
   notice: () => notice, // tests
+  heartbeat: () => heartbeat, // tests
   walk(vx) { state.walkX = Math.max(-1, Math.min(1, Number(vx) || 0)); },
   // The app's start (OverlayService.intro): 'big' as the small head grows big
   // (wide eyes, then a flash of every dot colour), 'done' once it has walked off.

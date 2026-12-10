@@ -1,0 +1,180 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella crash watchdog test</title>
+<!--
+  The page's side of the crash watchdog (Phex, 2026-12-10), with a fake
+  window.Android that records calls. In the app OverlayService makes the
+  floater's page again when its heartbeat stops (Watchdog.java), when its
+  process dies (onRenderProcessGone), and tells an app crash from the last
+  run in the red bubble (CrashLog.java, dotface.error).
+  Checks: src/app/heartbeat.js beats at once and every couple of seconds,
+  counts frames, survives an app that throws, stops; the floater beats to
+  Android.alive in the app and not in a browser; a page stuck in a loop
+  stops beating and beats again after (what the app watches for);
+  Settings › Report saves the crash log (with or without the monitor) and
+  says what to do when there is nothing to save; the app's crash words
+  show in Pointella's red bubble.
+  The app's side (when quiet is a freeze, giving up, the log's texts, crash
+  loops) is WatchdogTest and CrashLogTest (JVM); the restarts themselves
+  only a phone shows.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+import { startHeartbeat, crashSection, EVERY_MS } from '../src/app/heartbeat.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+const MONITOR_KEY = 'pointella:monitor';
+
+const LOG = '== 2026-12-10 19:30:00 · build 80 · App crash on main\nIllegalStateException: window gone (OverlayService.java:1251)\n  at com.phex.dotface.OverlayService.onDestroy(OverlayService.java:1251)\n';
+
+function fakeApp(getFrame) {
+  const calls = [];
+  const note = (name, value) => (...args) => { calls.push([name, ...args, performance.now()]); return typeof value === 'function' ? value() : value; };
+  const dotface = () => getFrame()?.contentWindow?.dotface;
+  const app = {
+    calls,
+    log: LOG,
+    called: (name) => calls.filter((c) => c[0] === name),
+    closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+    alive: note('alive'),
+    crashLog: note('crashLog', () => app.log),
+    saveText: note('saveText', 'Download/x.txt'),
+    toast: note('toast'),
+    gameOver: note('gameOver'),
+    update: note('update'),
+    camera: note('camera', false),
+    mic: note('mic', false),
+    pageError: note('pageError'),
+    perfStats: note('perfStats', '{}'),
+    toolsState: note('toolsState', 'ready'),
+    toolsPeek: note('toolsPeek'),
+    toolsGames: note('toolsGames', JSON.stringify({ list: [], onlyGames: true })),
+    gameMode: note('gameMode'),
+    discordState: note('discordState', JSON.stringify({ access: false })),
+  };
+  return app;
+}
+
+try {
+  section('the heartbeat (src/app/heartbeat.js)');
+  {
+    const beats = [];
+    const beat = startHeartbeat({ app: { alive: (n) => beats.push(n) }, every: 100 });
+    check('it beats at once (the page has loaded)', beats.length === 1, beats.length);
+    await wait(560);
+    check('... then every interval', beats.length >= 5 && beats.length <= 7, beats.length);
+    check('... saying how many frames ran since the last', beats.slice(1).some((n) => n > 0), beats.join(','));
+    check('... count says so too', beat.count === beats.length);
+    beat.stop();
+    const was = beats.length;
+    await wait(300);
+    check('stop() stops it', beats.length === was);
+    check('every 2 s in the app (well inside Watchdog.QUIET_MS = 12 s)', EVERY_MS === 2000);
+  }
+  {
+    let n = 0;
+    const beat = startHeartbeat({ app: { alive: () => { n++; throw new Error('gone'); } }, every: 50 });
+    await wait(200);
+    beat.stop();
+    check('an app that throws does not stop it', n >= 3, n);
+    const none = startHeartbeat({ app: null, every: 50 });
+    await wait(120);
+    none.stop();
+    check('no app: it beats into nothing, quietly', none.count >= 2);
+  }
+
+  section('the crash log for Settings › Report');
+  check('nothing went wrong: no section', crashSection({ crashLog: () => '' }) === '');
+  check('no app: no section', crashSection(null) === '');
+  check('an app that throws: no section', crashSection({ crashLog: () => { throw new Error('x'); } }) === '');
+  const sec = crashSection({ crashLog: () => LOG });
+  check('a crash: a titled section with the log', /^---- Crashes and page troubles/.test(sec) && sec.includes('IllegalStateException: window gone'), sec);
+
+  section('the floater in a browser');
+  {
+    const frame = await openOverlay({ parent: holder, width: 240, height: 300 });
+    await wait(300);
+    check('no app: no heartbeat', frame.contentWindow.dotface.heartbeat() === null);
+    frame.remove();
+  }
+
+  section('the floater in the app');
+  localStorage.removeItem(MONITOR_KEY);
+  let frame = null;
+  const app = fakeApp(() => frame);
+  frame = await openOverlay({ app, parent: holder, width: 300, height: 375 });
+  const win = frame.contentWindow;
+  const doc = frame.contentDocument;
+  check('it beats as soon as it is up', await until(() => app.called('alive').length >= 1, 3000));
+  await wait(4300);
+  const alive = app.called('alive');
+  check('... and every 2 s after', alive.length >= 3, alive.length);
+  check('... with the frames drawn (the face is moving)', alive.slice(1).some((c) => c[1] > 10), alive.map((c) => c[1]).join(','));
+
+  section('a page stuck in a loop');
+  const before = app.called('alive').length;
+  const stuckAt = performance.now();
+  win.setTimeout(() => { const end = win.performance.now() + 4500; while (win.performance.now() < end) { /* stuck */ } }, 0);
+  await wait(50); // the loop runs in this same thread: we only get back here after it
+  const after = app.called('alive').filter((c) => c[2] > stuckAt && c[2] < stuckAt + 4400);
+  check('no heartbeat while it is stuck (the app would make it again after 12 s)', after.length === 0, after.length);
+  check('it beats again once free', await until(() => app.called('alive').length > before, 3000));
+
+  section('Settings › Report');
+  async function report() {
+    win.dotface.menu(true, 120);
+    win.dotface.opened();
+    await until(() => doc.documentElement.classList.contains('open'), 2000);
+    await wait(700);
+    const labelOf = (b) => b.textContent.slice(b.querySelector('b')?.textContent.length ?? 0).trim();
+    const button = (label) => [...doc.querySelectorAll('#menu button:not(.small)')].find((b) => labelOf(b) === label);
+    await tap(button('Settings'), { win });
+    await wait(1000);
+    const r = button('Report');
+    if (!r) return false;
+    await tap(r, { win });
+    await wait(400);
+    win.dotface.menu(false);
+    await wait(300);
+    return true;
+  }
+  check('Settings has Report', await report());
+  let saved = app.called('saveText');
+  check('a crash, monitor off: the crash log alone is saved', saved.length === 1, saved.length);
+  check('... as pointella-crashes-<time>.txt', /^pointella-crashes-[\d-]+\.txt$/.test(saved[0]?.[1]), saved[0]?.[1]);
+  check('... with the crash in it', saved[0]?.[2]?.includes('IllegalStateException: window gone (OverlayService.java:1251)'), saved[0]?.[2]);
+
+  app.log = '';
+  const toasts = app.called('toast').length;
+  await report();
+  check('nothing to save: nothing saved', app.called('saveText').length === 1);
+  check('... and it says to switch Monitor on', app.called('toast').length === toasts + 1 && /Monitor/.test(app.called('toast').at(-1)[1]));
+
+  section('the crash told in the red bubble');
+  const words = 'I crashed 5 min ago and started again. IllegalStateException: window gone (OverlayService.java:1251). Settings › Report saves the details.';
+  check('the page takes the app\'s words (dotface.error)', typeof win.dotface.error === 'function');
+  win.dotface.error?.(words);
+  const bubble = doc.getElementById('oops');
+  const seen = () => bubble && getComputedStyle(bubble).display !== 'none' && bubble.textContent.includes('I crashed 5 min ago');
+  check('... Pointella says it in her red bubble', await until(seen, 2000), bubble?.textContent);
+  check('no errors', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+  frame.remove();
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  restore();
+  t.done();
+}
+</script>
