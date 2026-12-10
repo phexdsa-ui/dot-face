@@ -28,6 +28,14 @@ tests in the same pull request. No tests, no merge.
 - Run the new page and the pages it touches before merging, and say in the
   pull request what ran where (headless, phone, the index's Run all).
 
+## Look
+
+All UI (pages, floater, games, native Android screens) follows the brand
+design in [docs/brand.md](docs/brand.md): night ground, the face's blue as the
+only glow, mood dots, Fredoka + Bungee, discs and pills, dots instead of
+lines. Use the tokens and `.pt-*` classes in `ui/brand.css` (same values for
+JS in `ui/brand.js`) instead of new colours. Read it before styling anything.
+
 ## Conventions
 
 - Only "Phex" may appear as a name in files, commits and pull requests.

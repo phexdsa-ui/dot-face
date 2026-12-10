@@ -1,0 +1,122 @@
+/* Pointella brand: tokens, fonts and the shared .pt-* classes.
+   How to use them: docs/brand.md. The same values for JS: ui/brand.js
+   (tests/test-brand.html checks the two match). Link it from a page with
+     <link rel="stylesheet" href="ui/brand.css">  or  addBrandStyle() from ui/brand.js.
+   Fonts are OFL, in media/fonts/. */
+@font-face { font-family: 'Fredoka'; src: url('../media/fonts/Fredoka.ttf') format('truetype'); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: 'Bungee'; src: url('../media/fonts/Bungee-Regular.ttf') format('truetype'); font-display: swap; }
+
+:root {
+  --night-900: #05070f;
+  --night-800: #0a0e1f;
+  --night-700: #121a33;
+  --night-600: #1b2647;
+  --rim: #2a3d6b;
+  --rim-strong: #5878b8;
+  --ink: #eaf0ff;
+  --ink-muted: #9fb0d4;
+  --dot: #408cff;
+  --dot-soft: #8fbaff;
+  --on-dot: #04122b;
+  --paper: #f4f8ff;
+  --paper-ink: #0b1626;
+  --mood-rose: #ff4fa3;
+  --mood-coral: #ff7b54;
+  --mood-amber: #ffd166;
+  --mood-mint: #5ef0a0;
+  --mood-sky: #4fd1ff;
+  --mood-peri: #7b8cff;
+  --mood-lilac: #b388eb;
+  --bad: #ff6b6b;
+  --game-gradient: linear-gradient(90deg, #ffd166, #ff7b54 35%, #ff4fa3 65%, #7b8cff);
+  --font-text: 'Fredoka', system-ui, sans-serif;
+  --font-display: 'Bungee', 'Fredoka', system-ui, sans-serif;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+  --radius-sm: 10px; --radius-md: 16px; --radius-lg: 24px; --radius-round: 999px;
+  --glow-dot: 0 0 18px rgba(64, 140, 255, 0.45);
+  --lift: 0 10px 30px rgba(0, 0, 0, 0.55);
+  --bubble: 0 4px 18px rgba(0, 0, 0, 0.5);
+}
+
+/* ---- shared classes: everything is round, lit from inside, made of dots ---- */
+
+/* The dot divider: a row of real round dots, never a solid rule. */
+.pt-dotline { height: 4px; border: 0; margin: var(--space-3) 0;
+  background: radial-gradient(circle, var(--rim-strong) 1.5px, transparent 2px) 0 50% / 8px 4px repeat-x; }
+/* A field of dots, for empty grounds. */
+.pt-dotfield { background: radial-gradient(circle, rgba(64, 140, 255, 0.28) 1.2px, transparent 1.6px) 0 0 / 14px 14px; }
+
+/* Disc: the ring-menu button. The basic control. */
+.pt-disc { width: 56px; height: 56px; border-radius: var(--radius-round); border: 1.5px solid var(--rim-strong);
+  background: var(--night-600); color: var(--ink); display: grid; place-items: center; font-size: 24px; padding: 0;
+  cursor: pointer; transition: transform .12s, box-shadow .2s; }
+.pt-disc:active { transform: scale(.92); }
+.pt-disc.on { background: var(--dot); border-color: var(--dot); box-shadow: var(--glow-dot); }
+.pt-disc.big { width: 96px; height: 96px; font-size: 40px; display: flex; flex-direction: column; gap: 2px; }
+.pt-disc.big small { font: 500 14px/1 var(--font-text); }
+.pt-disc.sm { width: 40px; height: 40px; font-size: 18px; }
+.pt-disc:focus-visible, .pt-btn:focus-visible { outline: 2px dotted var(--dot); outline-offset: 3px; }
+
+/* Pill buttons. Primary = dot blue, once per view. Game = the warm-to-cool gradient, games only. */
+.pt-btn { font: 500 16px/1 var(--font-text); height: 44px; padding: 0 var(--space-6); border-radius: var(--radius-round);
+  border: 1.5px solid var(--rim-strong); background: transparent; color: var(--ink); cursor: pointer;
+  display: inline-flex; align-items: center; gap: var(--space-2); }
+.pt-btn.primary { background: var(--dot); border-color: var(--dot); color: var(--on-dot); font-weight: 600; box-shadow: var(--glow-dot); }
+.pt-btn.game { font: 400 18px/1 var(--font-display); height: 52px; border: 0; color: #1a0f2e;
+  background: var(--game-gradient); box-shadow: 0 6px 22px rgba(255, 79, 163, .4); }
+.pt-btn.danger { border-color: var(--bad); color: var(--bad); }
+.pt-btn:active { transform: scale(.96); }
+
+/* Panel: the night glass everything native and floating sits on. */
+.pt-panel { background: rgba(10, 14, 31, .92); border: 1px solid var(--rim); border-radius: var(--radius-lg);
+  box-shadow: var(--lift); padding: var(--space-4); color: var(--ink); backdrop-filter: blur(10px); box-sizing: border-box; }
+.pt-panel h3 { margin: 0 0 var(--space-1); font: 600 20px/1.25 var(--font-text); }
+.pt-panel p { margin: 0; font: 400 16px/1.4 var(--font-text); color: var(--ink-muted); }
+
+/* Toast: a night pill with a mood dot. The app speaking, not the face. */
+.pt-toast { display: inline-flex; align-items: center; gap: var(--space-3); padding: 10px var(--space-4) 10px 12px;
+  border-radius: var(--radius-round); background: rgba(10, 14, 31, .94); border: 1px solid var(--rim); box-shadow: var(--lift);
+  font: 500 15px/1.2 var(--font-text); color: var(--ink); }
+.pt-mood { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: 0 0 10px currentColor; background: currentColor; }
+
+/* Speech bubble: the face talking. Paper, ink outline, a tail toward the face. */
+.pt-bubble { position: relative; max-width: 260px; padding: 10px 14px; border-radius: 18px; background: var(--paper);
+  color: var(--paper-ink); border: 2px solid var(--paper-ink); font: 400 15px/1.35 var(--font-text); box-shadow: var(--bubble); }
+.pt-bubble b { font-weight: 600; }
+.pt-bubble::before, .pt-bubble::after { content: ''; position: absolute; left: 36px; width: 0; height: 0; border-style: solid; }
+.pt-bubble::before { bottom: -14px; margin-left: -9px; border-width: 14px 9px 0; border-color: var(--paper-ink) transparent transparent; }
+.pt-bubble::after { bottom: -10px; margin-left: -6px; border-width: 11px 6px 0; border-color: var(--paper) transparent transparent; }
+
+/* Teach pill: a row of small discs on a night pill, draggable by its dotted grip. */
+.pt-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: 6px; border-radius: var(--radius-round);
+  background: rgba(10, 14, 31, .94); border: 1px solid var(--rim); box-shadow: var(--lift); }
+.pt-grip { width: 10px; height: 26px; margin: 0 2px 0 6px;
+  background: radial-gradient(circle, var(--ink-muted) 1.4px, transparent 1.8px) 0 0 / 5px 6.5px; }
+.pt-count { min-width: 36px; height: 40px; border-radius: var(--radius-round); display: grid; place-items: center;
+  font: 400 20px/1 var(--font-display); color: var(--dot-soft); }
+
+/* Rows: Setup screen and lists. */
+.pt-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4);
+  background: var(--night-700); border-radius: var(--radius-md); }
+.pt-row .txt { flex: 1; min-width: 0; }
+.pt-row b { display: block; font: 500 16px/1.25 var(--font-text); }
+.pt-row span { display: block; font: 400 13px/1.3 var(--font-text); color: var(--ink-muted); }
+
+/* Switch: a dot that travels in a pill. */
+.pt-switch { width: 48px; height: 28px; border-radius: var(--radius-round); border: 1.5px solid var(--rim-strong);
+  background: var(--night-800); position: relative; flex: none; box-sizing: border-box; }
+.pt-switch::after { content: ''; position: absolute; top: 4px; left: 4px; width: 17px; height: 17px; border-radius: 50%;
+  background: var(--ink-muted); transition: left .15s; }
+.pt-switch.on { background: var(--dot); border-color: var(--dot); }
+.pt-switch.on::after { left: 24px; background: var(--on-dot); }
+
+/* Chips: mood dots with a word. */
+.pt-chip { display: inline-flex; align-items: center; gap: var(--space-2); height: 32px; padding: 0 14px 0 10px;
+  border-radius: var(--radius-round); background: var(--night-600); border: 1px solid var(--rim); font: 500 14px/1 var(--font-text); }
+.pt-chip.on { border: 1.5px solid currentColor; }
+.pt-chip .pt-mood { width: 10px; height: 10px; }
+
+/* Tags in Bungee. */
+.pt-tag { font: 400 13px/1.2 var(--font-display); letter-spacing: 1px; color: var(--dot-soft); }
+.pt-grad { background: var(--game-gradient); -webkit-background-clip: text;
+  background-clip: text; color: transparent; }
