@@ -18,7 +18,7 @@ public class IgSheetTest {
         assertEquals("s3cret", new JSONObject(IgSheet.body("{\"key\":\"other\"}", "s3cret")).getString("key"));
     }
 
-    @Test public void onlyAnAppsScriptWebAppGetsTheKey() {
+    @Test public void onlyAnAppsScriptWebAppGetsTheKey() throws Exception {
         assertTrue(IgSheet.scriptUrl("https://script.google.com/macros/s/AKfycbx-1_aZ/exec"));
         assertFalse(IgSheet.scriptUrl("http://script.google.com/macros/s/AKfycbx/exec"));
         assertFalse(IgSheet.scriptUrl("https://script.google.com.evil.example/macros/s/AKfycbx/exec"));
