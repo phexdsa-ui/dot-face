@@ -32,6 +32,7 @@ export const NEWEST = 3; // how many of the first entries are shown under "Newes
 
 export const TESTS = [
   // ---- newest first: add new pages here ----
+  { file: 'tests/test-catch-flick.html', title: 'Face catch flick', group: 'plugins', about: 'Face catch\'s flick up to kick: a short quick flick counts, also after resting or steering in the same touch, and fires before the finger lifts; slow drags and sideways swipes do not; a flick too early says when the kick is ready', limit: 30000 },
   { file: 'tests/test-singer-ring.html', title: 'Singer ring', group: 'core', about: 'The singer over apps, big: halo, six discs on one ring, the face live inside (tap, Mood), Full, Small, Music, Mic, Close held; the song card plays, skips and jumps; the small face takes taps and throws', limit: 60000 },
   { file: 'tests/test-watchdog.html', title: 'Crash watchdog', group: 'core', about: 'The floater\'s heartbeat to the app (a stuck page goes quiet), Settings › Report saves the crash log, a crash from the last run told in the red bubble; the app\'s side is WatchdogTest and CrashLogTest', limit: 40000 },
   { file: 'tests/test-page-errors.html', title: 'Error bubble', group: 'core', about: 'Errors on the floater as Pointella\'s red speech bubble with details; a slow page loses the red box once loaded; errors go to the app; calls from the app before the page is there do nothing', limit: 40000 },
