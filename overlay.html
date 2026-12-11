@@ -88,6 +88,7 @@
                   Android.discordState(game), discordPress(key, i), discordReply(key, text), discordType(key, title, game),
                   discordOpen(key), discordDismiss(key), discordPost(text, game), discordSetup(game, label) (Discord, src/app/discord.js),
                   Android.gameTexts(game), gameSay(text, enter), gameSayIn(game, text, enter), gameTeach(game, label), gameTaught(game) (game mode › Say)
+                  Android.igEvent() (game mode › More › Event, Infinite Galaxy only: opens ig/event.html)
   In a plain browser the page does all of it itself.
   ?game=<name>   a mini-game page of its own (games/<name>.html, games/index.html):
                  dark page, the game starts at once, ✕ goes back to the games hub.
@@ -982,6 +983,8 @@ const RINGS = {
   ...discord.rings,
 };
 const value = (v) => (typeof v === 'function' ? v() : v);
+// Infinite Galaxy (by package, or by name for other stores' builds).
+const isIg = (g) => !!g && (g.pkg === 'com.camelgames.ig' || /infinite\s*galaxy/i.test(g.label ?? ''));
 
 // ---------- game mode's quick list (src/app/quick.js) ----------
 // In game mode a short tap opens rows beside the face (the app keeps the face
@@ -1010,6 +1013,8 @@ quick = createQuick({
       ...(tools.canTeach() ? [{ icon: '➕', label: 'Teach account', ring: 'recipeNew' }] : []),
       ...(tools.hasRecipes() && tools.canExtend() ? [{ icon: '⏩', label: 'Add steps', ring: 'recipeMore' }] : []),
       ...(tools.hasRecipes() ? [{ icon: '🗑️', label: 'Forget account', ring: 'recipeForget' }] : []),
+      // Infinite Galaxy only: the event helper (signup threads -> sheet -> orders), ig/event.html.
+      ...(isIg(g) && app?.igEvent ? [{ icon: '📋', label: 'Event', act: () => app.igEvent() }] : []),
       { icon: '🛠️', label: 'Setup', act: () => app?.discordSetup?.(g?.pkg ?? '', g?.label ?? '') },
       { icon: '⏏️', label: 'Leave game mode', act: () => { tools.setMode(false); quick.forget(); say('Game mode off'); } },
     ];

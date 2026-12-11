@@ -98,7 +98,7 @@ final class GameTools {
         this.page = page;
         this.prefs = new Prefs(ctx);
         args = new Shizuku.UserServiceArgs(new ComponentName(ctx.getPackageName(), ShellService.class.getName()))
-                .daemon(false).processNameSuffix("shell").debuggable(false).version(2); // 2: grey + crop (account recipes)
+                .daemon(false).processNameSuffix("shell").debuggable(false).version(3); // 2: grey + crop (account recipes), 3: jpeg (IG event)
         Shizuku.addRequestPermissionResultListener(permitted);
         Shizuku.addBinderReceivedListenerSticky(arrived);
         Shizuku.addBinderDeadListener(died);
@@ -201,6 +201,14 @@ final class GameTools {
         int nl = r.indexOf('\n');
         return nl < 0 ? new String[] { r, "" } : new String[] { r.substring(0, nl), r.substring(nl + 1) };
     }
+
+    // ---------- for the IG event (IgRun) ----------
+
+    /** A shell command for IgRun: {exit code, output}. Throws when Shizuku is not ready. */
+    String[] shellRun(String command) throws Exception { return run(command); }
+
+    /** The screen as JPEG for IgRun's text recognition (empty when it could not be read). */
+    byte[] screenJpeg() throws Exception { return shell().jpeg(80); }
 
     // ---------- the game ----------
 

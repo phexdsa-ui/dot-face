@@ -86,4 +86,17 @@ public class ShellService extends IShell.Stub {
             return new byte[0];
         }
     }
+
+    @Override public byte[] jpeg(int quality) {
+        try {
+            Bitmap b = screen(1);
+            if (b == null) return new byte[0];
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.JPEG, Math.max(1, Math.min(100, quality)), out);
+            b.recycle();
+            return out.toByteArray();
+        } catch (Throwable t) {
+            return new byte[0];
+        }
+    }
 }

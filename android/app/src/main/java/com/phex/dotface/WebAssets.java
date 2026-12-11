@@ -64,6 +64,17 @@ final class WebAssets {
         return true;
     }
 
+    /** A link a page hands over itself (the IG event's sheet, a setup doc): only https, in the browser. */
+    static void openOutside(Context c, String address) {
+        Uri url = address == null ? null : Uri.parse(address);
+        if (url == null || !"https".equals(url.getScheme()) || HOST.equals(url.getHost())) return;
+        try {
+            c.startActivity(new Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            Toasts.show(c, "No browser to open " + url.getHost());
+        }
+    }
+
     /** The answer for a request to the app's files, or null to let the WebView fetch it from the web. */
     static WebResourceResponse respond(Context c, WebResourceRequest request) {
         Uri url = request.getUrl();
