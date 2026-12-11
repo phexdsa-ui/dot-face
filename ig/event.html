@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="../test-errors.js"></script>
+<title>Pointella › IG event</title>
+<!--
+  Infinite Galaxy event distribution (Phex 2026-12-11), opened from game
+  mode › More › Event while Infinite Galaxy is the game. Steps, top to
+  bottom: the event's date and time (the four thread names follow), Create
+  threads in the game, Read signups (then review them here), Make the sheet
+  (a copy of the last event, filled), Get orders, Post orders. Everything
+  that touches the game or the sheet waits for a tap here first. The app's
+  side: IgEventActivity.java (window.Android), the game steps IgRun.java,
+  the sheet ig/sheet-script.gs. Test: tests/test-ig-event.html.
+-->
+<link rel="stylesheet" href="../ui/brand.css">
+<style>
+  html { background: var(--night-900); color: var(--ink); font: 400 16px/1.4 var(--font-text); }
+  body { margin: 0 auto; max-width: 760px; padding: var(--space-4) var(--space-4) 80px; }
+  h1 { font: 400 22px/1.2 var(--font-display); margin: var(--space-2) 0 var(--space-4); color: var(--dot-soft); }
+  .step { margin: 0 0 var(--space-4); }
+  .step h3 { display: flex; align-items: center; gap: var(--space-2); }
+  .step h3 .n { font: 400 15px/1 var(--font-display); color: var(--dot-soft); }
+  .step.done h3 .n::after { content: ' ✓'; color: var(--mood-mint); }
+  .acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+  label.f { display: inline-flex; flex-direction: column; gap: 4px; margin-right: var(--space-3); color: var(--ink-muted); font-size: 13px; }
+  input { font: 400 16px/1.2 var(--font-text); color: var(--ink); background: var(--night-700); border: 1.5px solid var(--rim-strong);
+    border-radius: var(--radius-sm); padding: 8px 10px; min-width: 0; box-sizing: border-box; }
+  input:focus { outline: 2px dotted var(--dot); outline-offset: 2px; }
+  .names { margin: var(--space-3) 0 0; display: grid; gap: 4px; font: 400 14px/1.3 var(--font-text); color: var(--ink-muted); }
+  .names b { color: var(--ink); font-weight: 500; }
+  .note { margin-top: var(--space-2); font-size: 14px; color: var(--ink-muted); }
+  .note.bad { color: var(--bad); }
+  .list { display: grid; gap: 6px; margin-top: var(--space-3); }
+  .post { display: grid; grid-template-columns: 1fr 1.2fr auto; gap: 6px; align-items: center; padding: 6px 8px;
+    background: var(--night-700); border-radius: var(--radius-md); }
+  .post.flagged { box-shadow: inset 3px 0 0 var(--mood-amber); }
+  .post.dropped { opacity: .45; }
+  .post .flags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+  .post .flags:empty { display: none; }
+  .post .pt-chip { height: 24px; font-size: 12px; }
+  .post .pt-disc.sm { width: 34px; height: 34px; font-size: 15px; }
+  .count { font: 400 14px/1 var(--font-display); color: var(--dot-soft); }
+  .orders { margin-top: var(--space-3); display: grid; gap: 4px; max-height: 40vh; overflow: auto; }
+  .orders div { padding: 6px 10px; border-radius: var(--radius-sm); background: var(--night-700); font-size: 13px; word-break: break-word; }
+  .tabs { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+  #ask { position: fixed; inset: 0; display: none; place-items: center; background: rgba(5, 7, 15, .7); padding: var(--space-4); }
+  #ask.show { display: grid; }
+  #ask .pt-panel { max-width: 420px; }
+  .pt-dotline { margin: var(--space-4) 0; }
+</style>
+<body>
+<h1>IG event</h1>
+
+<section class="step pt-panel" id="s-when">
+  <h3><span class="n">1</span> When is the event?</h3>
+  <p>The four game threads and the sheet are named after it.</p>
+  <div class="acts">
+    <label class="f">Date <input id="date" type="date"></label>
+    <label class="f">Time <input id="time" type="time" step="1800"></label>
+  </div>
+  <div class="names" id="names"></div>
+</section>
+
+<section class="step pt-panel" id="s-create">
+  <h3><span class="n">2</span> Create the threads</h3>
+  <p>In the game: Alliance, the group icon on the Alliance Wall, a topic, all members, Confirm Create. Four times.</p>
+  <div class="acts"><button class="pt-btn" id="create">👥 Create threads</button></div>
+  <div class="note" id="create-note"></div>
+</section>
+
+<section class="step pt-panel" id="s-read">
+  <h3><span class="n">3</span> Read the signups</h3>
+  <p>Opens both signup threads, copies every name and post, and brings them here to check.</p>
+  <div class="acts"><button class="pt-btn" id="read">📖 Read signups</button></div>
+  <div class="note" id="read-note"></div>
+  <div class="tabs" id="kinds" hidden>
+    <button class="pt-chip on" data-kind="active"><span class="pt-mood" style="color: var(--mood-coral)"></span>Active <span class="count" id="n-active">0</span></button>
+    <button class="pt-chip" data-kind="passive"><span class="pt-mood" style="color: var(--mood-sky)"></span>Passive <span class="count" id="n-passive">0</span></button>
+  </div>
+  <div class="list" id="posts"></div>
+</section>
+
+<section class="step pt-panel" id="s-sheet">
+  <h3><span class="n">4</span> Make the sheet</h3>
+  <p>Copies the newest event sheet in the folder under this event's name, then fills Player Base with the posts above.</p>
+  <div class="acts"><button class="pt-btn" id="sheet">📋 Copy and fill</button></div>
+  <div class="note" id="sheet-note"></div>
+</section>
+
+<section class="step pt-panel" id="s-post">
+  <h3><span class="n">5</span> Post the orders</h3>
+  <p>Once the sheet has placed everyone: the Orders tab, one post per cell, into the two Assignment threads.</p>
+  <div class="acts">
+    <button class="pt-btn" id="orders">⬇️ Get orders</button>
+    <button class="pt-btn" id="post" disabled>📣 Post orders</button>
+  </div>
+  <div class="note" id="post-note"></div>
+  <div class="orders" id="order-list"></div>
+</section>
+
+<hr class="pt-dotline">
+
+<section class="step pt-panel" id="s-setup">
+  <h3>🛠️ Sheet script</h3>
+  <p>The web app address and key from the script's setup (docs/app/ig-event.md).</p>
+  <div class="acts" style="flex-direction: column; align-items: stretch">
+    <label class="f">Web app address <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label class="f">Key <input id="key" type="password" placeholder="unchanged"></label>
+  </div>
+  <div class="acts">
+    <button class="pt-btn" id="save">Save</button>
+    <button class="pt-btn" id="help">How to set it up</button>
+    <button class="pt-btn danger" id="reset">Start over</button>
+  </div>
+  <div class="note" id="setup-note"></div>
+</section>
+
+<div id="ask"><div class="pt-panel"><h3 id="ask-title"></h3><p id="ask-text"></p>
+  <div class="acts"><button class="pt-btn primary" id="ask-yes">Go</button><button class="pt-btn" id="ask-no">Not now</button></div></div></div>
+
+<script type="module" src="event.js"></script>
+</body>
+</html>

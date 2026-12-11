@@ -1,0 +1,358 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella IG event test</title>
+<!--
+  The Infinite Galaxy event helper (ig/): thread names, signup posts as
+  players write them, the review list, what goes to the sheet, orders.
+  Then the page (ig/event.html) in a frame with a fake window.Android that
+  records calls: date and time -> four names, Create / Read / Post ask first
+  and hand the game job to the app, a read result comes back and is
+  reviewed (2nd account, leave out, a later post replaces an earlier one),
+  Copy and fill sends the copy then the fill, Get orders shows them.
+  Then the sheet script (ig/sheet-script.gs) with fake Google services:
+  wrong key, copy name, editors, cleared signups, fill, orders.
+  Then the floater: More has Event only while Infinite Galaxy is the game.
+  The game side (IgRun.java: reading the screen, long-press Copy, posting)
+  is the phone's; its screen rules are IgScreenTest, the sheet call IgSheetTest.
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+import {
+  stamp, threadNames, parseThreadName, listShows, parseActive, parsePassive,
+  reviewRows, sheetRows, orderPosts, needsLook,
+} from '../ig/event-logic.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+const KEY = 'pointella:ig:event';
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+try {
+  // ======================= the rules =======================
+  section('thread names');
+  check('stamp: 13:00 on 3 Sep -> 1300_03Sep', stamp('2026-09-03', '13:00') === '1300_03Sep', stamp('2026-09-03', '13:00'));
+  check('no time, no stamp', stamp('2026-09-03', '') === '');
+  const n = threadNames('2026-12-14', '09:30');
+  check('four names with the same stamp', same(n, {
+    active: 'SS_Active_0930_14Dec', passive: 'SS_Passive_0930_14Dec',
+    activeOrders: 'SS_Active_Assignment_0930_14Dec', passiveOrders: 'SS_Passive_Assignment_0930_14Dec',
+  }), JSON.stringify(n));
+  check('typed names read either way round (03Sep, Sep03)',
+    same(parseThreadName('SS_Active_1300_03Sep'), { kind: 'active', orders: false, time: '13:00', day: 3, month: 9 })
+    && same(parseThreadName('SS_Passive_1300_Sep03'), { kind: 'passive', orders: false, time: '13:00', day: 3, month: 9 }));
+  check('an Assignment name is an orders thread', parseThreadName('SS_Active_Assignment_1300_03Sep')?.orders === true);
+  check('other chats are not event threads', parseThreadName('Alliance chat') === null && parseThreadName('SS_Active_1300_03Xyz') === null);
+  check('a cut list row ("SS_Active_1300...") stands for its name', listShows('SS_Active_1300...', 'SS_Active_1300_03Sep'));
+  check('... but not a too short one, nor another thread', !listShows('SS_Ac...', 'SS_Active_1300_03Sep') && !listShows('SS_Passive_1300...', 'SS_Active_1300_03Sep'));
+
+  section('posts as players write them');
+  const a = (s) => parseActive(s);
+  check('"92!": 92, reliable, exact', same(a('92!'), { power: 92, reliable: true, accounts: 1, exact: true }));
+  check('"97m": 97, not reliable', same(a('97m'), { power: 97, reliable: false, accounts: 1, exact: true }));
+  check('"124м!" (Cyrillic м)', same(a('124м!'), { power: 124, reliable: true, accounts: 1, exact: true }));
+  check('"55,5!" (comma)', same(a('55,5!'), { power: 55.5, reliable: true, accounts: 1, exact: true }));
+  check('"210m! (2x)": two accounts', same(a('210m! (2x)'), { power: 210, reliable: true, accounts: 2, exact: true }));
+  check('a bare "67" is fine', a('67').exact && a('67').power === 67);
+  const loose = a('Heya, 6,3m');
+  check('free text: a guess, marked not exact', !loose.exact && loose.power === 6.3, JSON.stringify(loose));
+  check('"I can do 80! but late": 80, reliable, not exact', same(a('I can do 80! but late'), { power: 80, reliable: true, accounts: 1, exact: false }));
+  check('no number at all: power null', a('hi all').power === null);
+  check('passive "1", "#12": exact pulls', same(parsePassive('1'), { pull: 1, exact: true }) && parsePassive('#12').pull === 12);
+  check('passive "got 7 lol": 7, not exact', same(parsePassive('got 7 lol'), { pull: 7, exact: false }));
+
+  section('review and sheet rows');
+  const posts = [
+    { name: 'Ann', text: '92!' }, { name: 'Bob', text: 'Heya 60m' }, { name: 'Cat', text: '210m! (2x)' },
+    { name: 'ann ', text: '95!' }, { name: 'Dee', text: '70' }, { name: 'Eve', text: '80m' }, { name: 'Fox', text: '900' },
+  ];
+  const rows = reviewRows(posts, 'active');
+  check('rows stay in thread order', rows.map((r) => r.name).join() === 'Ann,Bob,Cat,ann,Dee,Eve,Fox');
+  check('a later post of the same player (case, spaces) replaces the earlier', rows[0].dropped && rows[0].flags.includes('twice') && !rows[3].dropped);
+  check('free text: "needs you"', rows[1].flags.includes('needs you'));
+  check('(2x): "2 accounts"', rows[2].flags.includes('2 accounts'));
+  check('far off the others: "check value"', rows[6].flags.includes('check value') && !rows[4].flags.includes('check value'), JSON.stringify(rows.map((r) => r.flags)));
+  check('to look at: Bob, Cat, Fox', needsLook(rows) === 3, needsLook(rows));
+  check('sheet: active names and posts as written, the dropped one out',
+    same(sheetRows(rows, 'active').map((r) => r.name), ['Bob', 'Cat', 'ann', 'Dee', 'Eve', 'Fox']) && sheetRows(rows, 'active')[0].text === 'Heya 60m');
+  const prow = reviewRows([{ name: 'P3', text: '3' }, { name: 'P1', text: '1' }, { name: 'Px', text: 'hm' }, { name: 'P1b', text: '1' }], 'passive');
+  check('passive: the same number twice is marked', prow[1].flags.includes('same number') && prow[3].flags.includes('same number'));
+  check('passive to the sheet: by pulled number, no number last', same(sheetRows(prow, 'passive'), ['P1', 'P1b', 'P3', 'Px']), JSON.stringify(sheetRows(prow, 'passive')));
+  check('a row without a name is not sent', sheetRows(reviewRows([{ name: '', text: '5' }], 'passive'), 'passive').length === 0);
+
+  section('orders');
+  check('empty cells and number-only cells are skipped', same(orderPosts(['[b]A[/b] go', '', '  ', '12', 'B  to\n9017']), ['[b]A[/b] go', 'B to 9017']));
+  const long = orderPosts(['one two three four five six'], 10);
+  check('a too long post is cut at a space', same(long, ['one two', 'three four', 'five six']), JSON.stringify(long));
+
+  // ======================= the page =======================
+  section('the event page');
+  localStorage.removeItem(KEY);
+  const calls = [];
+  const fake = {
+    settings: { url: 'https://script.google.com/macros/s/abc/exec', key: true },
+    last: '',
+    sheetAnswer: null,
+    igSettings: () => JSON.stringify(fake.settings),
+    igSaveSettings: (...x) => { calls.push(['igSaveSettings', ...x]); },
+    igRun: (json) => { calls.push(['igRun', JSON.parse(json)]); return ''; },
+    igLast: () => fake.last,
+    igSheet: (json) => {
+      const req = JSON.parse(json);
+      calls.push(['igSheet', req]);
+      setTimeout(() => frame.contentWindow.igSheetDone(JSON.stringify(fake.sheetAnswer(req))), 20);
+    },
+    openOutside: (url) => calls.push(['openOutside', url]),
+  };
+  const called = (name) => calls.filter((c) => c[0] === name);
+  const root = new URL('../', import.meta.url).href;
+  const html = await (await fetch(`${root}ig/event.html`, { cache: 'no-store' })).text();
+  window.fakeIg = fake;
+  const frame = document.createElement('iframe');
+  Object.assign(frame.style, { width: '380px', height: '700px', border: '1px solid #345', display: 'block', margin: '8px 0' });
+  frame.srcdoc = html.replace(/^(<!doctype html>)?/i, (m) => `${m}<base href="${root}ig/"><script>window.Android = parent.fakeIg; window.caught = [];
+    addEventListener('error', (e) => caught.push(String(e.message || e.error)));
+    addEventListener('unhandledrejection', (e) => caught.push(String(e.reason?.message ?? e.reason)));<\/script>`);
+  holder.append(frame);
+  check('the page loads', await until(() => frame.contentWindow?.igEvent, 8000));
+  const win = frame.contentWindow, doc = frame.contentDocument, $ = (id) => doc.getElementById(id);
+  const press = async (id) => { await tap($(id), { win }); await wait(150); };
+  const answer = async (yes) => { await until(() => $('ask').classList.contains('show'), 1500); await press(yes ? 'ask-yes' : 'ask-no'); };
+  const set = (id, v) => { $(id).value = v; $(id).dispatchEvent(new win.Event('change')); };
+
+  check('the saved script address is shown, the key is not', $('url').value === fake.settings.url && $('key').value === '' && /saved/.test($('key').placeholder));
+  await press('create');
+  check('Create without a date: asks for one, nothing in the game', /date/.test($('create-note').textContent) && !called('igRun').length);
+  set('date', '2026-12-14');
+  set('time', '13:00');
+  check('date and time: the four thread names', ['SS_Active_1300_14Dec', 'SS_Passive_1300_14Dec', 'SS_Active_Assignment_1300_14Dec', 'SS_Passive_Assignment_1300_14Dec']
+    .every((x) => $('names').textContent.includes(x)), $('names').textContent);
+  check('... and they are kept', JSON.parse(localStorage.getItem(KEY)).date === '2026-12-14');
+
+  await press('create');
+  check('Create asks first', $('ask').classList.contains('show') && /four threads/.test($('ask-title').textContent));
+  await answer(false);
+  check('"Not now": nothing in the game', !called('igRun').length);
+  await press('create');
+  await answer(true);
+  const job = called('igRun').at(-1)?.[1];
+  check('"Go": the app gets the create job with the four names', job?.job === 'create' && job.names.length === 4 && job.names[0] === 'SS_Active_1300_14Dec', JSON.stringify(job));
+
+  fake.last = JSON.stringify({ job: 'create', ok: true, made: job.names, at: 100 });
+  win.igResume();
+  check('back from the game: made threads listed, step done', /Made: SS_Active_1300_14Dec/.test($('create-note').textContent) && $('s-create').classList.contains('done'));
+
+  await press('read');
+  const rjob = called('igRun').at(-1)?.[1];
+  check('Read: the read job with both signup threads (no question the first time)', rjob?.job === 'read' && rjob.active === 'SS_Active_1300_14Dec' && rjob.passive === 'SS_Passive_1300_14Dec', JSON.stringify(rjob));
+  fake.last = JSON.stringify({
+    job: 'read', ok: true, at: 200,
+    active: [{ name: 'Ann', text: '92!' }, { name: 'Cat', text: '210m! (2x)' }, { name: 'Bob', text: 'Heya, 60m' }, { name: 'Ann', text: '95!' }],
+    passive: [{ name: 'P2', text: '2' }, { name: 'P1', text: '1' }],
+  });
+  win.igResume();
+  const prows = () => [...doc.querySelectorAll('#posts .post')];
+  check('the posts are listed for review', prows().length === 4 && !$('kinds').hidden, prows().length);
+  check('counts: 3 active (Ann once), 2 passive', $('n-active').textContent === '3' && $('n-passive').textContent === '2', `${$('n-active').textContent}/${$('n-passive').textContent}`);
+  check('Ann\'s earlier post greyed, Bob\'s free text yellow', prows()[0].classList.contains('dropped') && prows()[2].classList.contains('flagged'));
+  check('the note says how many to look at', /to look at/.test($('read-note').textContent), $('read-note').textContent);
+  win.igResume();
+  check('the same result twice is taken once', prows().length === 4);
+
+  await tap(prows()[1].querySelector('.second'), { win }); await wait(150);
+  check('＋ 2nd account: a new empty row under Cat, (2x) gone from both', prows().length === 5 && prows()[2].querySelector('.name').value === ''
+    && prows()[1].querySelector('.text').value === '210m!' && prows()[2].querySelector('.text').value === '210m!', prows().map((p) => p.querySelector('.text').value).join('|'));
+  prows()[2].querySelector('.name').value = 'Cat2';
+  prows()[2].querySelector('.name').dispatchEvent(new win.Event('change'));
+  await wait(100);
+  const bobText = prows()[3].querySelector('.text');
+  bobText.value = '60m';
+  bobText.dispatchEvent(new win.Event('change'));
+  await wait(100);
+  check('editing Bob\'s post to the format clears his mark', !prows()[3].classList.contains('flagged'));
+  await tap(prows()[3].querySelector('.del'), { win }); await wait(150);
+  check('✕ leaves Bob out (greyed, can come back)', prows()[3].classList.contains('dropped') && prows()[3].querySelector('.del').textContent === '↩');
+  await tap(doc.querySelector('#kinds [data-kind="passive"]'), { win }); await wait(150);
+  check('the Passive tab shows the passive posts', prows().map((p) => p.querySelector('.name').value).join() === 'P2,P1');
+  await tap(doc.querySelector('#kinds [data-kind="active"]'), { win }); await wait(150);
+
+  fake.sheetAnswer = (req) => req.action === 'copy'
+    ? { ok: true, id: 'S1', name: 'LOL - Abyss - 14/12/26 - 13:00', url: 'https://docs.google.com/spreadsheets/d/S1', from: 'LOL - Abyss - 03/09/26 - 13:00 - 55%' }
+    : req.action === 'fill' ? { ok: true, active: req.active.length, passive: req.passive.length }
+    : { ok: true, active: ['[b]Ann and Cat[/b]: Guardians of 9103', ''], passive: ['(1) P1 @ 9103', '(2) P2 @ 9017'] };
+  await press('sheet');
+  check('Copy and fill asks first, with the counts', /3 active, 2 passive/.test($('ask-text').textContent), $('ask-text').textContent);
+  await answer(true);
+  await until(() => called('igSheet').length === 2, 2000);
+  const [copy, fill] = called('igSheet').map((c) => c[1]);
+  check('first the copy, with the date and time', copy?.action === 'copy' && copy.date === '2026-12-14' && copy.time === '13:00', JSON.stringify(copy));
+  check('then the fill into the copy: active as reviewed (Ann\'s later post, Cat twice, no Bob)', fill?.action === 'fill' && fill.id === 'S1'
+    && same(fill.active, [{ name: 'Cat', text: '210m!' }, { name: 'Cat2', text: '210m!' }, { name: 'Ann', text: '95!' }]), JSON.stringify(fill?.active));
+  check('... passive by pulled number', same(fill?.passive, ['P1', 'P2']), JSON.stringify(fill?.passive));
+  check('the note links the new sheet', await until(() => /Filled/.test($('sheet-note').textContent), 1000) && $('sheet-note').textContent.includes('14/12/26'));
+  await tap($('open-sheet'), { win }); await wait(100);
+  check('the link opens outside the app', called('openOutside').at(-1)?.[1] === 'https://docs.google.com/spreadsheets/d/S1');
+  await press('sheet');
+  await answer(true);
+  await until(() => called('igSheet').length === 3, 2000);
+  check('filling again does not copy again', called('igSheet')[2][1].action === 'fill');
+
+  check('Post orders is off until the orders are fetched', $('post').disabled);
+  await press('orders');
+  await until(() => !$('post').disabled, 2000);
+  check('Get orders: one row per non-empty cell', doc.querySelectorAll('#order-list div').length === 3, doc.querySelectorAll('#order-list div').length);
+  await press('post');
+  check('Post asks first, naming the Assignment threads', /SS_Active_Assignment_1300_14Dec/.test($('ask-text').textContent));
+  await answer(true);
+  const pjob = called('igRun').at(-1)?.[1];
+  check('the post job: both Assignment threads and the orders', pjob?.job === 'post' && pjob.threads.passive === 'SS_Passive_Assignment_1300_14Dec'
+    && pjob.active.length === 1 && pjob.passive.length === 2, JSON.stringify(pjob));
+  fake.last = JSON.stringify({ job: 'post', ok: false, error: 'Stopped', sent: { active: 1, passive: 0 }, at: 300 });
+  win.igResume();
+  check('stopped half way: says so, and how many went out', $('post-note').classList.contains('bad') && /Stopped/.test($('post-note').textContent)
+    && /1 active, 0 passive/.test(JSON.parse(localStorage.getItem(KEY)).posted));
+
+  set('url', 'https://example.com/x');
+  await press('save');
+  check('a wrong script address is refused', $('setup-note').classList.contains('bad') && !called('igSaveSettings').length);
+  set('url', 'https://script.google.com/macros/s/AKfy-123_x/exec');
+  $('key').value = 'secret';
+  await press('save');
+  check('a web app address and key are saved, the key field emptied', same(called('igSaveSettings').at(-1), ['igSaveSettings', 'https://script.google.com/macros/s/AKfy-123_x/exec', 'secret']) && $('key').value === '');
+  await press('reset');
+  await answer(true);
+  const st = JSON.parse(localStorage.getItem(KEY));
+  check('Start over forgets the event, keeps what was seen', st.date === '' && st.sheet === null && st.active.length === 0 && st.seen === 300);
+  check('no errors on the page', (win.caught ?? []).length === 0, win.caught?.[0]);
+  frame.remove();
+
+  // ======================= the sheet script =======================
+  section('the sheet script (fake Google services)');
+  const src = await (await fetch(`${root}ig/sheet-script.gs`, { cache: 'no-store' })).text();
+  const log = [];
+  const grid = (rows, cols) => Array.from({ length: rows }, () => Array(cols).fill(''));
+  const fakeSheet = (cells) => ({
+    cells,
+    getLastRow: () => cells.length,
+    getRange: (r, c, nr, nc) => ({
+      clearContent: () => { log.push(['clear', r, c, nr, nc]); for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) if (cells[r - 1 + i]) cells[r - 1 + i][c - 1 + j] = ''; },
+      setValues: (v) => { log.push(['set', r, c, nr, nc]); v.forEach((row, i) => { cells[r - 1 + i] ??= Array(10).fill(''); row.forEach((x, j) => { cells[r - 1 + i][c - 1 + j] = x; }); }); },
+      getDisplayValues: () => cells.slice(r - 1, r - 1 + nr).map((row) => row.slice(c - 1, c - 1 + nc)),
+    }),
+  });
+  const user = (email) => ({ getEmail: () => email });
+  const file = (id, name, created, extra = {}) => ({
+    getId: () => id, getName: () => name, getUrl: () => `https://docs.google.com/spreadsheets/d/${id}`,
+    getDateCreated: () => new Date(created), getEditors: () => extra.editors ?? [], getOwner: () => extra.owner ?? null,
+    addEditors: (m) => log.push(['editors', id, m]),
+    makeCopy: (n, folder) => { log.push(['copy', id, n, folder.id]); const f = file('NEW', n, Date.now()); books.NEW = { 'Player Base': fakeSheet(books[id]['Player Base'].cells.map((r) => [...r])) }; return f; },
+  });
+  const base = grid(4, 10);
+  base[0] = ['NAME', '', '', '', 'Active DROP', 'post', '', 'Passive DROP', '', ''];
+  base[1][0] = 'Ann'; base[1][4] = 'Old'; base[1][5] = '90!'; base[1][7] = 'OldP';
+  const books = {
+    OLD: { 'Player Base': fakeSheet(base) },
+    S1: { 'Player Base': fakeSheet(grid(3, 10)), Orders: fakeSheet([['', ''], ['active', 'passive'], ['[b]A[/b] go', '(1) P1'], ['', '(2) P2'], ['B go', '']]) },
+  };
+  const files = [
+    file('OLDER', 'LOL - Abyss - 20/08/26 - 13:00', '2026-08-20'),
+    file('OLD', 'LOL - Abyss - 03/09/26 - 13:00 - 55%', '2026-09-03', { editors: [user('me@x'), user('officer@x')], owner: user('boss@x') }),
+  ];
+  const props = { KEY: 'k', FOLDER: 'F1' };
+  const G = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null }) },
+    DriveApp: { getFolderById: (id) => { const it = files[Symbol.iterator](); let nx = it.next(); return { id, getFilesByType: () => ({ hasNext: () => !nx.done, next: () => { const v = nx.value; nx = it.next(); return v; } }) }; } },
+    SpreadsheetApp: { openById: (id) => ({ getSheetByName: (n) => books[id]?.[n] ?? null }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ text: s, setMimeType() { return this; } }) },
+    Session: { getEffectiveUser: () => user('me@x') },
+    MimeType: { GOOGLE_SHEETS: 'sheets' },
+  };
+  const gs = new Function(...Object.keys(G), `${src}\nreturn { doPost, eventName };`)(...Object.values(G));
+  const post = (body) => JSON.parse(gs.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+
+  check('event name: alliance and event kept, new date and time, the % dropped',
+    gs.eventName('LOL - Abyss - 03/09/26 - 13:00 - 55%', '2026-12-14', '9:30') === 'LOL - Abyss - 14/12/26 - 09:30', gs.eventName('LOL - Abyss - 03/09/26 - 13:00 - 55%', '2026-12-14', '9:30'));
+  check('a wrong key is refused, nothing done', same(post({ key: 'no', action: 'copy' }), { ok: false, error: 'Wrong key' }) && log.length === 0);
+  const c = post({ key: 'k', action: 'copy', date: '2026-12-14', time: '13:00' });
+  check('copy: the newest sheet of the folder, into the folder, under the new name', c.ok && c.from.startsWith('LOL - Abyss - 03/09/26') && c.name === 'LOL - Abyss - 14/12/26 - 13:00'
+    && same(log.find((l) => l[0] === 'copy'), ['copy', 'OLD', 'LOL - Abyss - 14/12/26 - 13:00', 'F1']), JSON.stringify(c));
+  check('... its editors and owner can edit the copy (not me twice)', same(log.find((l) => l[0] === 'editors'), ['editors', 'NEW', ['officer@x', 'boss@x']]), JSON.stringify(log.find((l) => l[0] === 'editors')));
+  const nb = books.NEW['Player Base'].cells;
+  check('... the signups (E, F, H) cleared, the roster and header kept', nb[1][4] === '' && nb[1][5] === '' && nb[1][7] === '' && nb[1][0] === 'Ann' && nb[0][4] === 'Active DROP');
+  const fl = post({ key: 'k', action: 'fill', id: 'NEW', active: [{ name: 'Cat', text: '210m!' }, { name: 'Bob', text: '60m' }], passive: ['P1', 'P2'] });
+  check('fill: E/F names and posts from row 2, H the passive names', fl.ok && nb[1][4] === 'Cat' && nb[2][5] === '60m' && nb[1][7] === 'P1' && nb[2][7] === 'P2', JSON.stringify(nb.slice(1, 3)));
+  const o = post({ key: 'k', action: 'orders', id: 'S1' });
+  check('orders: the cells under "active" / "passive", empty ones skipped', same(o, { active: ['[b]A[/b] go', 'B go'], passive: ['(1) P1', '(2) P2'], ok: true }), JSON.stringify(o));
+  check('a sheet without the tab: a clear error', /Orders/.test(post({ key: 'k', action: 'orders', id: 'OLD' }).error));
+  props.FOLDER = '';
+  check('no folder set: says so', /FOLDER/.test(post({ key: 'k', action: 'copy', date: '2026-12-14', time: '13:00' }).error));
+
+  // ======================= the floater =======================
+  section('the floater: More › Event');
+  const FKEYS = ['dotface:tools:game', 'dotface:tools:mode', 'dotface:tools:accounts', 'dotface:quick:list'];
+  async function moreRows(game) {
+    for (const k of FKEYS) localStorage.removeItem(k);
+    localStorage.setItem('dotface:tools:game', JSON.stringify(game));
+    localStorage.setItem('dotface:tools:mode', '1');
+    localStorage.setItem('dotface:tools:accounts', JSON.stringify(['ann@gmail.com']));
+    let fr = null;
+    const calls2 = [];
+    const note = (name, value) => (...x) => { calls2.push([name, ...x]); return value; };
+    const app = {
+      calls: calls2,
+      closeMenu: (...x) => { calls2.push(['closeMenu', ...x]); setTimeout(() => fr?.contentWindow?.dotface?.menu(false), 30); },
+      toast: note('toast'), camera: note('camera', false), mic: note('mic', false),
+      toolsState: note('toolsState', 'ready'), toolsSetup: note('toolsSetup'),
+      toolsPeek: (...x) => { calls2.push(['toolsPeek', ...x]); setTimeout(() => fr?.contentWindow?.dotface?.tools({ type: 'top', app: game, lastAccount: '' }), 30); },
+      toolsReadAccounts: note('toolsReadAccounts'),
+      toolsGames: note('toolsGames', JSON.stringify({ onlyGames: true, list: [game] })),
+      toolsRestart: note('toolsRestart'), toolsRestartAs: note('toolsRestartAs'),
+      gameMode: note('gameMode'), gameTexts: note('gameTexts', JSON.stringify({ texts: ['gg'], enter: true })),
+      gameSay: note('gameSay'), gameTaught: note('gameTaught', false),
+      discordState: note('discordState', JSON.stringify({ access: false })), openQuick: note('openQuick'), discordSetup: note('discordSetup'),
+      recipes: note('recipes', JSON.stringify({ active: '', list: [] })),
+      igEvent: note('igEvent'),
+    };
+    fr = await openOverlay({ app, parent: holder, width: 360, height: 640 });
+    const w = fr.contentWindow;
+    const labels = () => [...fr.contentDocument.querySelectorAll('#qlist .qrow')].map((r) => r.querySelector('span').textContent.trim());
+    w.dotface.quickForget();
+    w.dotface.quick(true, { x: 0, y: 200, w: 150, h: 188, side: 'right' });
+    await wait(300);
+    for (let i = 0; i < 4 && fr.contentDocument.getElementById('qbadge').dataset.list !== 'more'; i++) {
+      await tap(fr.contentDocument.getElementById('c'), { win: w });
+      await wait(300);
+    }
+    return { fr, app, w, labels };
+  }
+  let m = await moreRows({ pkg: 'com.camelgames.ig', label: 'Infinite Galaxy' });
+  check('Infinite Galaxy: More has Event', m.labels().includes('Event'), m.labels().join());
+  const ev = [...m.fr.contentDocument.querySelectorAll('#qlist .qrow')].find((r) => r.querySelector('span').textContent.trim() === 'Event');
+  if (ev) { await tap(ev, { win: m.w }); await wait(300); }
+  check('a tap on Event opens the event page in the app', m.app.calls.some((c) => c[0] === 'igEvent'));
+  check('no errors in the floater', frameErrors(m.fr).length === 0, frameErrors(m.fr)[0]);
+  m.fr.remove();
+  m = await moreRows({ pkg: 'com.example.game', label: 'Example' });
+  check('another game: no Event', m.labels().includes('Restart') && !m.labels().includes('Event'), m.labels().join());
+  m.fr.remove();
+  m = await moreRows({ pkg: 'com.other.store.ig', label: 'Infinite Galaxy' });
+  check('Infinite Galaxy from another store (by name): Event', m.labels().includes('Event'), m.labels().join());
+  m.fr.remove();
+} catch (e) {
+  check(`no crash: ${e?.message ?? e}`, false, e?.stack?.split('\n')[1]);
+} finally {
+  restore();
+  delete window.fakeIg;
+  t.done();
+}
+</script>

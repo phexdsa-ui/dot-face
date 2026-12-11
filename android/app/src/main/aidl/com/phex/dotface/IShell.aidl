@@ -18,4 +18,9 @@ interface IShell {
 
     // A part of the screen in colour as PNG, scaled to size x size (avatars).
     byte[] crop(int x, int y, int w, int h, int size) = 3;
+
+    // The whole screen in colour as JPEG (quality 1..100), for text
+    // recognition (the IG event, IgRun). A 2316 x 1080 screen at 80 is about
+    // 300 KB, under the binder's 1 MB. Empty if the screen could not be read.
+    byte[] jpeg(int quality) = 4;
 }

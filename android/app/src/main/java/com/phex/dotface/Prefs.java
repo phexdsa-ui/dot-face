@@ -163,5 +163,17 @@ final class Prefs {
                 + (featuresOff().isEmpty() ? "" : "&off=" + featuresOff());
     }
 
+    // ---------- IG event (IgEventActivity, IgRun) ----------
+
+    /** The sheet script's web app address ("" = not set up). */
+    String igUrl() { return p.getString("igUrl", ""); }
+    void igUrl(String url) { p.edit().putString("igUrl", url == null ? "" : url).apply(); }
+    /** The sheet script's key: stays in the app, the page only learns whether there is one. */
+    String igKey() { return p.getString("igKey", ""); }
+    void igKey(String key) { p.edit().putString("igKey", key == null ? "" : key).apply(); }
+    /** The last IG job's result (JSON, "" = none): the page reads it when it shows again. */
+    String igLast() { return p.getString("igLast", ""); }
+    void igLast(String json) { p.edit().putString("igLast", json == null ? "" : json).commit(); }
+
     static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
 }

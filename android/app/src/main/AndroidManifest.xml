@@ -70,6 +70,21 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
+        <!-- Infinite Galaxy event helper (game mode › More › Event): signups to the sheet, orders back. -->
+        <activity
+            android:name=".IgEventActivity"
+            android:exported="false"
+            android:label="Pointella event"
+            android:taskAffinity="com.phex.dotface.igevent"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <!-- ML Kit's text model comes with Play services: fetch it when the app is installed. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
         <!-- Discord in the menu: its Setup, and the small box to type an answer or a post in. -->
         <activity
             android:name=".DiscordActivity"
