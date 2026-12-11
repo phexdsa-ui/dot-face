@@ -860,6 +860,11 @@ final class GameTools {
                 if (recipe == null) throw new IllegalArgumentException("That account is gone: teach it again");
                 String google = recipe.optString("google");
                 String name = recipe.optString("name", "the account");
+                // Already on it: nothing to do (a game will not switch to the account it is on).
+                if (then == null && ScreenMatch.alreadyOn(rid, prefs.activeRecipe(pkg), google, prefs.activeGoogle(pkg))) {
+                    status("done", "Already on " + name);
+                    return;
+                }
                 if (ScreenMatch.needsRestart(google, prefs.activeGoogle(pkg))) {
                     status("stopping", "");
                     run("am force-stop " + pkg);

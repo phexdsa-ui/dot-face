@@ -120,6 +120,12 @@ final class TeachPill {
 
     void count(int n) { count.setText(String.valueOf(n)); }
 
+    /** Hidden while a dialog of the layer is open (it was drawn over the name box). */
+    void visible(boolean on) {
+        bar.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (!on) hint.setVisibility(View.GONE);
+    }
+
     /** The explanation's text; shown now if open. */
     void hint(String text) { hint.setText(text); place(); }
 

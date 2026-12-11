@@ -102,6 +102,12 @@ final class ScreenMatch {
         return new Found((bx + size / 2) * g.scale, (by + size / 2) * g.scale, best, second);
     }
 
+    /** A taught account is the one the game was switched to last (same id, same Google account). */
+    static boolean alreadyOn(String id, String activeId, String google, String activeGoogle) {
+        if (id == null || id.isEmpty() || !id.equals(activeId)) return false;
+        return google == null || google.isEmpty() || google.equalsIgnoreCase(activeGoogle);
+    }
+
     /** A recipe restarts the game (and picks in Play Games) only when its Google account is not the active one. */
     static boolean needsRestart(String google, String active) {
         return google != null && !google.isEmpty() && !google.equalsIgnoreCase(active == null ? "" : active);

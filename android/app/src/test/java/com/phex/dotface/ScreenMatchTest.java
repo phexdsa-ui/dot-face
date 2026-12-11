@@ -102,4 +102,13 @@ public class ScreenMatchTest {
         assertFalse("a Facebook slot never restarts", ScreenMatch.needsRestart("", "b@gmail.com"));
         assertFalse(ScreenMatch.needsRestart(null, null));
     }
+
+    // Phex 2026-12-11: a game will not switch to the account it is on.
+    @Test public void alreadyOnItNothingRuns() {
+        assertTrue(ScreenMatch.alreadyOn("r1", "r1", "a@gmail.com", "A@gmail.com"));
+        assertTrue("a Facebook slot", ScreenMatch.alreadyOn("r2", "r2", "", "a@gmail.com"));
+        assertFalse("another taught account", ScreenMatch.alreadyOn("r1", "r2", "a@gmail.com", "a@gmail.com"));
+        assertFalse("same one, Google account changed since", ScreenMatch.alreadyOn("r1", "r1", "a@gmail.com", "b@gmail.com"));
+        assertFalse("none active yet", ScreenMatch.alreadyOn("r1", "", "a@gmail.com", ""));
+    }
 }
