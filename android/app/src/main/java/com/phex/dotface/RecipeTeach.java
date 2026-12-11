@@ -99,7 +99,9 @@ final class RecipeTeach {
         TextView undo = pill.button("↶", "Undo", null);
         TextView save = pill.button("💾", "Save", null);
         TextView cancel = pill.button("✕", "Cancel", null);
-        // The name box, shown on Save.
+        // The name box, shown on Save. A fixed width, so the two buttons fit side by
+        // side (Phex 2026-12-11: wrapped to the field, Save account was cut off), and
+        // in a scroll view, so it fits above the keyboard in landscape.
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(14 * density);
@@ -109,6 +111,7 @@ final class RecipeTeach {
         box.setElevation(8 * density);
         TextView ask = new TextView(ctx);
         ask.setText("🙂  Name on the button");
+        ask.setSingleLine(false);
         Brand.body(ask, Brand.INK, 20);
         ask.setTypeface(Brand.text(ctx), android.graphics.Typeface.BOLD);
         box.addView(ask);
@@ -117,7 +120,6 @@ final class RecipeTeach {
         name.setSingleLine(true);
         Brand.body(name, Brand.INK, 16);
         name.setHintTextColor(Brand.INK_MUTED);
-        name.setMinWidth(Math.round(240 * density));
         int fp = Math.round(12 * density);
         name.setPadding(fp, fp, fp, fp);
         name.setBackground(Brand.round(ctx, Brand.NIGHT_700, Brand.RIM_STRONG, 1.5f, 10));
@@ -130,7 +132,7 @@ final class RecipeTeach {
         if (from == null) {
             JSONArray all = tools.recipeList(pkg);
             LinearLayout taught = new LinearLayout(ctx);
-            taught.setOrientation(LinearLayout.HORIZONTAL);
+            taught.setOrientation(LinearLayout.VERTICAL); // one full-width pill each: two characters per Google account
             for (int i = 0; i < all.length(); i++) {
                 JSONObject r = all.optJSONObject(i);
                 if (r == null || !r.optString("google").equals(google)) continue;
@@ -140,37 +142,45 @@ final class RecipeTeach {
                 b.setAllCaps(false);
                 Brand.button(b, false);
                 b.setOnClickListener(v -> { name.setText(n); name.setSelection(n.length()); });
-                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                bp.rightMargin = Math.round(8 * density);
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                bp.bottomMargin = Math.round(6 * density);
                 taught.addView(b, bp);
             }
             if (taught.getChildCount() > 0) {
                 TextView again = new TextView(ctx);
                 again.setText("Taught already: tap one to replace it, or type a new name");
                 Brand.body(again, Brand.INK_MUTED, 13);
-                box.addView(again);
-                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                box.addView(again, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 tp.topMargin = Math.round(6 * density);
                 tp.bottomMargin = Math.round(12 * density);
                 box.addView(taught, tp);
             }
         }
         LinearLayout row = new LinearLayout(ctx);
-        row.setGravity(Gravity.END);
+        row.setOrientation(LinearLayout.HORIZONTAL);
         Button back = new Button(ctx), ok = new Button(ctx);
         back.setText("Not now");
         ok.setText("Save account");
         Brand.button(back, false);
         Brand.button(ok, true);
-        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        // Two equal halves of the box's width: both always show.
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         gap.leftMargin = Math.round(8 * density);
-        row.addView(back);
+        row.addView(back, half);
         row.addView(ok, gap);
-        box.addView(row);
-        box.setVisibility(View.GONE);
+        box.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         box.setClickable(true); // a tap on it is no step
-        root.addView(box, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        android.widget.ScrollView dialog = new android.widget.ScrollView(ctx);
+        dialog.setFillViewport(false);
+        dialog.setClipToPadding(false);
+        int edge = Math.round(16 * density);
+        dialog.setPadding(edge, edge, edge, edge);
+        dialog.addView(box, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        dialog.setVisibility(View.GONE);
+        int boxW = Math.min(Math.round(400 * density), ctx.getResources().getDisplayMetrics().widthPixels);
+        root.addView(dialog, new FrameLayout.LayoutParams(boxW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         Runnable paint = () -> {
             kind.setText(find[0] ? "🔍" : "📍");
@@ -196,6 +206,7 @@ final class RecipeTeach {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE; // the name box stays above the keyboard
         if (Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
         Runnable close = () -> { try { wm.removeView(root); } catch (RuntimeException ignored) { } };
@@ -211,7 +222,8 @@ final class RecipeTeach {
             try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
         };
         Runnable askName = () -> {
-            box.setVisibility(View.VISIBLE);
+            dialog.setVisibility(View.VISIBLE);
+            pill.visible(false);
             lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             try { wm.updateViewLayout(root, lp); } catch (RuntimeException ignored) { }
             name.post(() -> { name.requestFocus(); name.selectAll(); if (ime != null) ime.showSoftInput(name, 0); });
@@ -241,7 +253,7 @@ final class RecipeTeach {
         };
 
         root.setOnTouchListener((v, ev) -> {
-            if (ev.getActionMasked() != MotionEvent.ACTION_UP || busy[0] || box.getVisibility() == View.VISIBLE) return true;
+            if (ev.getActionMasked() != MotionEvent.ACTION_UP || busy[0] || dialog.getVisibility() == View.VISIBLE) return true;
             int x = Math.round(ev.getRawX()), y = Math.round(ev.getRawY());
             busy[0] = true;
             paint.run();
@@ -276,7 +288,7 @@ final class RecipeTeach {
             paint.run();
         });
         cancel.setOnClickListener(v -> { unfocus.run(); close.run(); });
-        back.setOnClickListener(v -> { unfocus.run(); box.setVisibility(View.GONE); });
+        back.setOnClickListener(v -> { unfocus.run(); dialog.setVisibility(View.GONE); pill.visible(true); });
         save.setOnClickListener(v -> {
             if (busy[0]) { saveNext[0] = true; paint.run(); return; } // the last tap is still being read: save after it
             if (steps.isEmpty() && google.isEmpty()) {
