@@ -8,7 +8,7 @@
   opens the ring menu, every group's ring, Back, picks, Look colours,
   Darkness, a game in and out, tap outside to close.
   Twice: as in a plain browser, and as in the Android app, with a fake
-  window.Android that writes down every call (Close held 1 s, Settings,
+  window.Android that writes down every call (Close tapped and held 1 s, Settings,
   Wander, Singer, Music, Switcher with Shizuku "ready", Games). The real
   app (window, Shizuku, camera, mic) is not here: only what the page asks
   of it. Takes about a minute. The frames show what is being tapped.
@@ -226,15 +226,13 @@ try {
   check('opening the menu asks for Shizuku\'s state', app.called('toolsState').length === 1);
   check('Shizuku ready: it asks which app is under the floater', app.called('toolsPeek').length === 1);
 
-  const closeButton = f.button('Close'); // its name turns to "Hold" for a moment, so kept by reference
-  await tap(closeButton, { win: f.win(), hold: 150 });
-  await wait(100);
+  await f.press('Close', { hold: 150 });
   check('Close let go early does not quit', app.called('quit').length === 0);
-  check('... and says to hold it', /Hold/.test(closeButton?.textContent ?? ''), closeButton?.textContent);
-  await wait(1500); // its name comes back
+  check('... it just closes the menu', app.called('closeMenu').length === 1 && !f.has('menu'));
+  await f.open();
   await f.press('Close', { hold: 1400 });
   check('Close held 1 s quits', app.called('quit').length === 1);
-  check('... and closes the menu', app.called('closeMenu').length === 1);
+  check('... and closes the menu', app.called('closeMenu').length === 2);
   await wait(200);
 
   await f.open();

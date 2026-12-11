@@ -15,8 +15,9 @@
   off an edge (singerKick, singerWall from the app); the halo behind the face; six brand discs on one even ring (Full at
   the top, Close at the bottom); the face takes touches between the discs
   (a tap kicks it, it does not fold the ring) and smiles when the ring opens;
-  Mood swaps the discs for the moods and Back; Full, Small, Music and Mic do
-  what they say; Close only when held 1 s; the song card plays the built-in
+  Mood swaps the discs for the moods, Close and Back; Full, Small, Music and Mic do
+  what they say; Close: a short press folds the ring (small face), held 1 s
+  the app ends, slid off nothing, in the main ring and in Mood; the song card plays the built-in
   songs, back, next, a tap on its dots jumps, Play turns to Pause.
   Phone only: the window's size, a tap outside it going back to small
   (FLAG_WATCH_OUTSIDE_TOUCH), the small face's touches passed to the page
@@ -30,7 +31,7 @@
 <pre id="out">running…</pre>
 <div id="frames"></div>
 <script type="module">
-import { createChecks, wait, until, tap, keepStorage, safeCapture } from './test-touch.js';
+import { createChecks, wait, until, tap, drag, keepStorage, safeCapture } from './test-touch.js';
 import { SAMPLES } from '../media/samples.js';
 
 const t = createChecks(document.getElementById('out'));
@@ -132,9 +133,14 @@ try {
   section('Mood');
   await tap(disc('mood'), { win });
   await wait(100);
-  check('Mood: the discs are the moods, Back at the bottom',
-    discs().map((b) => b.dataset.id).join() === 'neutral,joy,surprise,sadness,back,anger,fear,disgust'
-    && centre(disc('back')).y > c.y && Math.abs(centre(disc('back')).x - c.x) < 2, discs().map((b) => b.dataset.id).join());
+  check('Mood: the discs are the moods, Close and Back',
+    discs().map((b) => b.dataset.id).join() === 'neutral,joy,surprise,sadness,close,back,anger,fear,disgust', discs().map((b) => b.dataset.id).join());
+  const cc = centre(disc('close')), bc = centre(disc('back'));
+  check('... Close and Back side by side at the bottom (Close on the right)',
+    cc.y > c.y + W / 4 && bc.y > c.y + W / 4 && cc.x > c.x && bc.x < c.x && Math.abs(cc.y - bc.y) < 2, JSON.stringify({ cc, bc }));
+  calls.length = 0;
+  await tap(disc('close'), { win, hold: 150 });
+  check('Mood: Close tapped folds the ring (small face), the app goes on', called('fold') === 1 && called('quit') === 0, JSON.stringify(calls));
   await tap(disc('surprise'), { win });
   check('a mood: the face takes it', last('expression:set')?.name === 'surprise' && last('expression:set')?.intensity === 1);
   check('... its disc is lit, the others not', disc('surprise').classList.contains('on') && !disc('joy').classList.contains('on'));
@@ -151,10 +157,15 @@ try {
   check('Full: the singer full screen again', called('unfold') === 1);
   await tap(disc('small'), { win });
   check('Small: the singer closes, the plain floater comes back', called('close') === 1);
+  await tap(disc('close'), { win });
+  check('Close tapped: the ring folds (small face), the app goes on', called('fold') === 1 && called('quit') === 0, JSON.stringify(calls));
   await tap(disc('close'), { win, hold: 400 });
-  check('Close tapped or held short: nothing', called('quit') === 0);
+  check('Close held short: folds too, no quit', called('fold') === 2 && called('quit') === 0);
+  const cb = disc('close'), cr0 = cb.getBoundingClientRect();
+  await drag(cb, { x: cr0.left + cr0.width / 2, y: cr0.top + cr0.height / 2 }, { x: cr0.left + cr0.width / 2, y: cr0.top - 80 });
+  check('Close slid off: nothing', called('fold') === 2 && called('quit') === 0);
   await tap(disc('close'), { win, hold: 1250 });
-  check('Close held 1 s: the app ends', called('quit') === 1);
+  check('Close held 1 s: the app ends, no fold', called('quit') === 1 && called('fold') === 2);
 
   section('Mic');
   await tap(disc('mic'), { win });

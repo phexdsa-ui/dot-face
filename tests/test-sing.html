@@ -215,7 +215,7 @@ if (overApps) {
   // Float (in the hot row) folds it into a floater: only the face (and what is
   // behind it) stays; tap, press and flick it as the floater. A long press on the floater brings it to the middle of
   // the screen with its ring (ui/float-ring.js, made on first use, below):
-  // Full, Mood, Music, Close (held 1 s: the app ends), Mic, Small (the singer
+  // Full, Mood, Music, Close (a short press: small again; held 1 s: the app ends), Mic, Small (the singer
   // closes, the plain floater comes back), and the song card under it. The
   // face stays live in the ring: tap, poke and flick it. A tap outside the
   // window stays the small singer (SingerOverlay.java). The app calls
@@ -271,19 +271,22 @@ const mainRing = () => [
   { id: 'full', icon: '🖥️', label: 'Full', run: () => singApp()?.unfold?.() },
   { id: 'mood', icon: '🎭', label: 'Mood', run: () => floatRing.setItems(moodRing()) },
   { id: 'music', icon: '🎵', label: 'Music', run: () => { singApp()?.unfold?.(); openLibrary(); } },
-  { id: 'close', icon: '✕', label: 'Close', run: () => singApp()?.quit?.(), hold: 1 },
+  closeDisc(),
   { id: 'mic', icon: '🎙️', label: 'Mic', run: toggleMic, on: state.mic },
   { id: 'small', icon: '🙂', label: 'Small', run: () => singApp()?.close?.() },
 ];
-// Mood: the discs become the moods (Back at the bottom, as in the floater's rings); the face takes one at once.
+// ✕ Close (Phex): a short press folds the ring away (the small singer face);
+// held 1 s (it fills red) the app ends. In the main ring and in Mood.
+const closeDisc = () => ({ id: 'close', icon: '✕', label: 'Close', tap: () => singApp()?.fold?.(), run: () => singApp()?.quit?.(), hold: 1 });
+// Mood: the discs become the moods, Close and Back side by side at the bottom; the face takes one at once.
 const moodRing = () => {
   const moods = MOODS.map(([icon, label, name]) => ({ id: name, icon, label, on: ringMood === name, run: () => {
     ringMood = name;
     core.events.emit('expression:set', { name, intensity: 1, duration: 0.3 });
     for (const [, , n] of MOODS) floatRing.set(n, { on: n === name });
   } }));
-  // Back sits at the bottom: half way round the ring.
-  return [...moods.slice(0, 4), { id: 'back', icon: '↩', label: 'Back', run: () => floatRing.setItems(mainRing()) }, ...moods.slice(4)];
+  // Close and Back sit at the bottom, either side of half way round the ring (Close on the right, as in the main ring's order).
+  return [...moods.slice(0, 4), closeDisc(), { id: 'back', icon: '↩', label: 'Back', run: () => floatRing.setItems(mainRing()) }, ...moods.slice(4)];
 };
 function openFloatRing() {
   floatRing ??= createFloatRing({

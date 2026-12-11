@@ -5,9 +5,10 @@
 // discs on one even ring, the first at the top, then clockwise. Only the
 // discs and the song card take touches: everything else goes to the face
 // below (tap, poke, flick). An item with `hold` (seconds) runs only once held
-// that long, filling red as you hold (Close).
+// that long, filling red as you hold (Close); let go early, it does `tap` if
+// it has one (Close: the ring folds away).
 //
-//   const ring = createFloatRing({ items: [{ id, icon, label, run, hold, on }], card });
+//   const ring = createFloatRing({ items: [{ id, icon, label, run, hold, tap, on }], card });
 //   ring.open() / ring.close()     show it (the page also sets html.float-menu)
 //   ring.setItems(items)           another layer of discs (Mood's moods, Back)
 //   ring.set(id, { on, icon, label })
@@ -100,7 +101,14 @@ export function createFloatRing({ items, card = null, doc = document, dotColour 
         };
         raf = win.requestAnimationFrame(step);
       });
-      for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
+      // Let go early: item.tap, when it has one (Close: the ring closes); slid off or cancelled: nothing.
+      b.addEventListener('pointerup', (e) => {
+        if (!raf) return;
+        stop();
+        const r = b.getBoundingClientRect(), m = 6;
+        if (item.tap && e.clientX >= r.left - m && e.clientX <= r.right + m && e.clientY >= r.top - m && e.clientY <= r.bottom + m) item.tap();
+      });
+      for (const ev of ['pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
       b.addEventListener('click', (e) => e.stopPropagation());
     }
     return b;
