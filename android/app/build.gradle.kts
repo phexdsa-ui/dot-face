@@ -91,5 +91,8 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     // JVM unit tests for plain Java logic (src/test, run by the workflow).
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's org.json is a stub in JVM tests
+    // On-device text reading for the IG event helper (model from Play services, small APK).
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }

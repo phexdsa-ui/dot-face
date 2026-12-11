@@ -72,6 +72,7 @@ public class OverlayService extends Service {
     static final String ACTION_SINGER_OVER_APPS = "com.phex.dotface.SINGER_OVER_APPS"; // full screen singer -> over apps
     /** Android answered the listen-along question (MainActivity): EXTRA_CODE, EXTRA_DATA. */
     static final String ACTION_LISTEN = "com.phex.dotface.LISTEN";
+    static final String ACTION_IG_RUN = "com.phex.dotface.IG_RUN"; // the IG event page asks for a job in the game (IgRun)
     static final String EXTRA_CODE = "code";
     static final String EXTRA_DATA = "data";
     private static final String CHANNEL = "overlay";
@@ -233,6 +234,10 @@ public class OverlayService extends Service {
         tools = new GameTools(this, json -> main.post(() -> {
             if (web != null) js("window.dotface && dotface.tools && dotface.tools(" + json + ")");
         }));
+        igRun = new IgRun(this, tools, new IgRun.Host() {
+            @Override public void hideFloater(boolean hide) { igHide(hide); }
+            @Override public void done(String result) { openIgEvent(); }
+        });
         // Discord's notifications changed (a message came, the voice buttons changed): tell the page.
         DiscordListener.watch(peek -> main.post(() -> {
             if (web == null) return;
@@ -275,6 +280,13 @@ public class OverlayService extends Service {
         }
         if (ACTION_LISTEN.equals(action)) {
             listen(intent);
+            return START_STICKY;
+        }
+        if (ACTION_IG_RUN.equals(action)) {
+            if (frame != null && igRun != null) {
+                String err = igRun.start(intent.getStringExtra(IgEventActivity.EXTRA_JOB));
+                if (!err.isEmpty()) { Toasts.show(this, err); openIgEvent(); }
+            }
             return START_STICKY;
         }
         if (ACTION_SINGER_OVER_APPS.equals(action)) {
@@ -737,6 +749,28 @@ public class OverlayService extends Service {
     // too: its (grown, see-through) window would take the taps meant for Start.
     // So it steps out of the way while the question is open.
     private boolean questionHidden;
+
+    // ---------- IG event: the floater out of the game's way while IgRun works ----------
+    private IgRun igRun;
+    private boolean igHidden;
+
+    private void igHide(boolean hide) {
+        if (frame == null || away || hide == igHidden) return;
+        igHidden = hide;
+        frame.setVisibility(hide ? android.view.View.INVISIBLE : android.view.View.VISIBLE);
+        if (hide) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        wm.updateViewLayout(frame, lp);
+    }
+
+    /** The IG event page (game mode › More › Event, and again after a job). */
+    private void openIgEvent() {
+        try {
+            startActivity(new Intent(this, IgEventActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        } catch (RuntimeException e) {
+            Toasts.show(this, "The event page did not open: " + e.getMessage());
+        }
+    }
     private final Runnable questionTimeout = this::unhideAfterQuestion;
 
     private void hideForQuestion() {
@@ -1357,6 +1391,8 @@ public class OverlayService extends Service {
             }), 400); });
         }
         /** Has that game's chat been taught (Say › Taps)? */
+        /** IG only: opens the event helper screen (IgEventActivity). */
+        @JavascriptInterface public void igEvent() { main.post(OverlayService.this::openIgEvent); }
         @JavascriptInterface public boolean gameTaught(String game) { return !new Prefs(OverlayService.this).chatTaps(game == null ? "" : game).isEmpty(); }
         /** Settings › Update: the newest build from the repo's "app" release (Updater). */
         @JavascriptInterface public void update() {
@@ -1376,6 +1412,7 @@ public class OverlayService extends Service {
     public void onDestroy() {
         running = false;
         appAudio.stop();
+        if (igRun != null) igRun.stop();
         tools.close();
         DiscordListener.watch(null);
         if (moving != null) moving.cancel();
