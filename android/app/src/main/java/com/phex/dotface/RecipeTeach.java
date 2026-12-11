@@ -186,7 +186,10 @@ final class RecipeTeach {
             kind.setText(find[0] ? "🔍" : "📍");
             pill.lit(face, avatarNext[0]);
             pill.count(steps.size());
-            String first = google.isEmpty() ? "" : "Be in " + gameLabel + " as " + google + " already. ";
+            // The steps switch TO this account, so teaching starts on another one: the
+            // game will not switch to the account it is on (Phex 2026-12-11).
+            String first = "Start on another account in " + gameLabel
+                    + (google.isEmpty() ? "" : " (signed in with " + google + ")") + ": the steps switch from there to this one. ";
             pill.hint(busy[0] ? (saveNext[0] ? "Reading the screen, then saving…" : "Reading the screen…")
                     : avatarNext[0] ? "Tap your character: its square becomes the button's picture."
                     : (kept > 0 ? "Its " + kept + " steps ran. Tap the steps that come next. " : first) + "Tap each step that switches to this account; each tap goes to the game. "
