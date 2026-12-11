@@ -1,0 +1,163 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="../test-errors.js"></script>
+<title>Pointella ring Close test</title>
+<!--
+  ✕ Close in the floater's rings (overlay.html), as in the Android app (a
+  fake window.Android that writes down every call). Phex: a short press on
+  Close just closes the menu; held 1 s it still ends the app.
+  Checks: the main ring's Close tapped closes the menu without quitting (and
+  does not turn into "Hold"); slid off it does nothing and the menu stays;
+  held 1 s it quits; every group's ring (Mood, Games, Settings, Switcher,
+  Discord) keeps a Close, small in the inner ring, and a tap on it closes,
+  held it quits; game mode's ring has Close at the bottom, tapped it closes.
+  The singer's ring over apps has its own checks in test-singer-ring.html.
+  Phone only: that the app shrinks its window again (OverlayService).
+-->
+<style>
+  html, body { margin: 0; background: #000; color: #cde; }
+  #out { margin: 0; padding: 8px; font: 11px monospace; white-space: pre-wrap; }
+  #frames { padding: 0 8px; }
+</style>
+<pre id="out">running…</pre>
+<div id="frames"></div>
+<script type="module">
+import { createChecks, wait, until, tap, drag, openOverlay, frameErrors, keepStorage } from './test-touch.js';
+
+const t = createChecks(document.getElementById('out'));
+const { check, section } = t;
+const restore = keepStorage();
+const holder = document.getElementById('frames');
+const MODE_KEYS = ['dotface:tools:game', 'dotface:tools:order', 'dotface:tools:accounts', 'dotface:tools:games',
+  'dotface:tools:modeGames', 'dotface:tools:gameAccounts', 'dotface:tools:mode', 'dotface:quick:list'];
+
+let frame = null;
+const calls = [];
+const called = (name) => calls.filter((c) => c[0] === name).length;
+const dotface = () => frame?.contentWindow?.dotface;
+const note = (name, value) => (...args) => { calls.push([name, ...args]); return value; };
+const app = {
+  // The app shrinks its window, then tells the page the menu is gone.
+  closeMenu: (...a) => { calls.push(['closeMenu', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+  gameOver: (...a) => { calls.push(['gameOver', ...a]); setTimeout(() => dotface()?.menu(false), 30); },
+  quit: note('quit'),
+  openSettings: note('openSettings'),
+  update: note('update'),
+  camera: note('camera', false),
+  mic: note('mic', false),
+  toast: note('toast'),
+  wander: note('wander'),
+  setDarkness: note('setDarkness'),
+  toolsState: note('toolsState', 'ready'),
+  toolsPeek: note('toolsPeek'),
+  toolsSetup: note('toolsSetup'),
+  toolsGames: note('toolsGames', JSON.stringify({ list: [{ pkg: 'com.example.game', label: 'Example' }], onlyGames: true })),
+  toolsRestart: note('toolsRestart'),
+  toolsSwitch: note('toolsSwitch'),
+  discordState: note('discordState', JSON.stringify({ access: true, connected: true, webhook: true, messages: [], posts: [], replies: [] })),
+  discordSetup: note('discordSetup'),
+  gameTexts: note('gameTexts', JSON.stringify({ texts: ['gg'], enter: true })),
+  gameSay: note('gameSay'),
+};
+
+const doc = () => frame.contentDocument;
+const win = () => frame.contentWindow;
+const isOpen = () => doc().documentElement.classList.contains('menu');
+const labelOf = (b) => b.textContent.slice(b.querySelector('b')?.textContent.length ?? 0).trim();
+const big = () => [...doc().querySelectorAll('#menu button:not(.small)')];
+const bigButton = (label) => big().find((b) => labelOf(b) === label);
+const smallClose = () => [...doc().querySelectorAll('#menu button.small')].find((b) => b.querySelector('b')?.textContent === '✕');
+const centre = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+async function open() {
+  dotface().menu(true, 120);
+  dotface().opened();
+  await until(() => doc().documentElement.classList.contains('open'), 2000);
+  await wait(700); // the buttons pop out
+}
+async function press(label, hold = 0) {
+  const b = bigButton(label);
+  if (!b) return false;
+  await tap(b, { win: win(), hold });
+  await wait(900); // rings swap in 120 ms, then pop out
+  return true;
+}
+// Taps (or holds) a button and waits for the menu to close; true when it did.
+async function closesWith(b, hold = 0) {
+  await tap(b, { win: win(), hold });
+  return until(() => !isOpen(), 1500);
+}
+
+try {
+  for (const k of MODE_KEYS) localStorage.removeItem(k);
+  frame = await openOverlay({ app, parent: holder });
+  check('the page finds the app', win().Android === app);
+
+  section('the main ring');
+  await open();
+  let close = bigButton('Close');
+  check('Close sits at the bottom of the main ring', close && centre(close).y > centre(bigButton('Games')).y
+    && Math.abs(centre(close).x - doc().documentElement.clientWidth / 2) < 3, close && JSON.stringify(centre(close)));
+  calls.length = 0;
+  check('Close tapped: the menu closes', await closesWith(close));
+  check('... the app is told to close the menu, not to quit', called('closeMenu') === 1 && called('quit') === 0, JSON.stringify(calls));
+  check('... and it did not say "Hold"', !/Hold/.test(close.textContent), close.textContent);
+
+  await open();
+  close = bigButton('Close');
+  check('Close held short (0.4 s): closes too, no quit', await closesWith(close, 400) && called('quit') === 0);
+
+  await open();
+  close = bigButton('Close');
+  const c = centre(close);
+  await drag(close, c, { x: c.x, y: c.y - 120 }, { win: win() });
+  await wait(300);
+  check('Close slid off: nothing, the menu stays open', isOpen() && called('quit') === 0 && called('closeMenu') === 2, JSON.stringify(calls));
+
+  check('Close held 1 s: the app ends', await closesWith(close, 1300) && called('quit') === 1);
+
+  section('every group\'s ring keeps a Close (small, in the inner ring)');
+  for (const group of ['Mood', 'Games', 'Settings', 'Switcher', 'Discord']) {
+    await open();
+    await press(group);
+    const sc = smallClose();
+    const backAt = bigButton('Back');
+    check(`${group}: a Close in the inner ring, under the face`, !!sc && centre(sc).y > doc().documentElement.clientHeight / 2 && !!backAt,
+      big().map(labelOf).join(', '));
+    if (!sc) { dotface().menu(false); await wait(200); continue; }
+    const before = called('closeMenu');
+    check(`${group}: Close tapped closes the menu, no quit`, await closesWith(sc) && called('closeMenu') === before + 1 && called('quit') === 1);
+  }
+  await open();
+  await press('Mood');
+  check('a group\'s small Close held 1 s: the app ends', await closesWith(smallClose(), 1300) && called('quit') === 2);
+
+  section('game mode\'s ring');
+  await open();
+  dotface().tools({ type: 'top', app: { pkg: 'com.example.game', label: 'Example' }, accounts: ['alpha@example.com'] });
+  await press('Switcher');
+  await press('Game mode');
+  dotface().menu(false);
+  await wait(200);
+  await open();
+  close = bigButton('Close');
+  check('the game\'s ring has Close at the bottom', !!close && bigButton('Say') && Math.abs(centre(close).x - doc().documentElement.clientWidth / 2) < 3,
+    big().map(labelOf).join(', '));
+  const quits = called('quit');
+  check('Close tapped: the menu closes, game mode goes on', close && await closesWith(close) && called('quit') === quits
+    && localStorage.getItem('dotface:tools:mode') === '1');
+  await open();
+  await press('Accounts');
+  const sc = smallClose();
+  check('the game\'s Accounts ring: a small Close tapped closes too', !!sc && await closesWith(sc) && called('quit') === quits);
+
+  check('no errors in the floater', frameErrors(frame).length === 0, frameErrors(frame)[0]);
+} catch (err) {
+  check('the test itself ran to the end', false, err?.stack ?? String(err));
+} finally {
+  frame?.remove();
+  for (const k of MODE_KEYS) localStorage.removeItem(k);
+  restore();
+  t.done();
+}
+</script>
